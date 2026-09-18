@@ -28,7 +28,7 @@
 - Consumes: existing CMake preset `debug` and the install rules in `apps/explorer/CMakeLists.txt`.
 - Produces: a native executable and runtime tree selected by `bin/astrea-explorer-open`.
 
-- [ ] **Step 1: Rebuild the in-place debug tree**
+- [x] **Step 1: Rebuild the in-place debug tree**
 
 Run:
 
@@ -39,7 +39,7 @@ cmake --build --preset debug
 Expected: exit status 0 and target `astrea-explorer` built under
 `build/debug`.
 
-- [ ] **Step 2: Install the rebuilt target into the existing native prefix**
+- [x] **Step 2: Install the rebuilt target into the existing native prefix**
 
 Run:
 
@@ -50,15 +50,19 @@ cmake --install build/debug --prefix /home/agony/.local/share/AstreaNative
 Expected: the executable and Explorer runtime files are updated under
 `/home/agony/.local/share/AstreaNative`.
 
-- [ ] **Step 3: Verify the shortcut's resolved binary**
+- [x] **Step 3: Verify the shortcut's resolved binary**
 
 Run:
 
 ```sh
-sha256sum build/debug/astrea-explorer /home/agony/.local/share/AstreaNative/bin/astrea-explorer
+readelf -n build/debug/astrea-explorer | rg 'Build ID'
+readelf -n /home/agony/.local/share/AstreaNative/bin/astrea-explorer | rg 'Build ID'
+sha256sum build/debug/apps/explorer/runtime/Astrea/Apps/Explorer/Main.qml /home/agony/.local/share/AstreaNative/share/Astrea/Apps/Explorer/Main.qml
 ```
 
-Expected: both paths report the same SHA-256 digest.
+Expected: both binaries report the same ELF build ID and both QML files report
+the same SHA-256 digest. The installed ELF may have a different raw hash
+because CMake rewrites its RUNPATH during installation.
 
 ### Task 2: Verify behavior and repository state
 
@@ -70,7 +74,7 @@ Expected: both paths report the same SHA-256 digest.
 - Consumes: the synchronized native runtime from Task 1.
 - Produces: fresh test evidence and a clean repository state.
 
-- [ ] **Step 1: Run the complete debug test preset**
+- [x] **Step 1: Run the complete debug test preset**
 
 Run:
 
@@ -80,7 +84,7 @@ ctest --preset debug --output-on-failure
 
 Expected: exit status 0 with all registered tests passing.
 
-- [ ] **Step 2: Confirm Git state**
+- [x] **Step 2: Confirm Git state**
 
 Run:
 

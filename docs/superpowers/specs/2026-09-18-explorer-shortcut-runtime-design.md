@@ -32,7 +32,8 @@ desktop entry, or launcher code changes are needed.
 1. Rebuild the in-place debug tree with `cmake --build --preset debug`.
 2. Install that build into the existing `AstreaNative` prefix.
 3. Confirm the installed executable and `build/debug/astrea-explorer` have the
-   same SHA-256 hash.
+   same ELF build ID. CMake rewrites the installed ELF RUNPATH, so raw file
+   hashes are expected to differ after installation.
 4. Run the debug CTest preset and confirm all tests pass.
 5. Confirm the Git worktree remains clean; the runtime install is outside the
    repository and therefore does not require a source commit.
