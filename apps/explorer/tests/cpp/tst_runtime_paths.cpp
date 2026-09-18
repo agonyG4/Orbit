@@ -116,6 +116,7 @@ private slots:
     void optionalRuntimePathsStayUnderResolvedRoot();
     void resourceAndExecutableCapabilitiesAreSeparate();
     void missingBackendDoesNotReportNormalRuntimeReady();
+    void missingFileDialogIsRejected();
 };
 
 void RuntimePathsTest::explicitRootWins()
@@ -322,6 +323,27 @@ void RuntimePathsTest::missingBackendDoesNotReportNormalRuntimeReady()
     QVERIFY(!result.normalRuntimeReady);
     QVERIFY(!result.portalRuntimeReady);
     QVERIFY(result.diagnostics.join(QLatin1Char('\n')).contains(QStringLiteral("backend")));
+}
+
+void RuntimePathsTest::missingFileDialogIsRejected()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QString root = fixture.filePath(QStringLiteral("runtime"));
+    createRuntimeRoot(root);
+    QVERIFY(QFile::remove(QDir(root).filePath(QStringLiteral("Apps/Explorer/FileDialog.qml"))));
+
+    QProcessEnvironment environment = environmentWithoutRoot();
+    environment.insert(QStringLiteral("ASTREA_ROOT"), root);
+    const ExplorerRuntimePaths result = ExplorerRuntimeResolver::resolve(
+        fixture.filePath(QStringLiteral("unused")),
+        fixture.filePath(QStringLiteral("unused-home")),
+        environment);
+
+    QVERIFY(!result.valid);
+    QVERIFY(!result.resourceRootValid);
+    QVERIFY(result.diagnostics.join(QLatin1Char('\n')).contains(
+        QStringLiteral("Apps/Explorer/FileDialog.qml")));
 }
 
 QTEST_APPLESS_MAIN(RuntimePathsTest)

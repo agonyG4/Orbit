@@ -386,6 +386,12 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
     def test_file_dialog_browser_loader_is_lifecycle_aware(self):
         file_dialog = (APP_ROOT / "FileDialog.qml").read_text(encoding="utf-8")
         self.assertIn("active: dialog.visible && AppState.dialogActive", file_dialog)
+
+    def test_clean_install_requires_the_file_dialog_runtime_asset(self):
+        verifier = (REPO_ROOT / "scripts/verify_explorer_clean_install.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('runtime / "Apps/Explorer/FileDialog.qml"', verifier)
         self.assertIn('lower.endsWith(QStringLiteral(".tzst"))', controller)
         self.assertIn('AppState.startArchiveCreation(compressionSources', menu)
 
