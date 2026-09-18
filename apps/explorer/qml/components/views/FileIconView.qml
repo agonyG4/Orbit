@@ -308,6 +308,7 @@ Item {
     Item {
         id: contextMenu
         anchors.fill: parent
+        z: 1000
 
         function openAt(x, y, path, isDir, url) {
             if (contextMenuLoader.item)

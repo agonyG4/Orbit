@@ -479,6 +479,20 @@ class ExplorerDateFormattingRegressionTests(unittest.TestCase):
 
 
 class ExplorerIconRenderingRegressionTests(unittest.TestCase):
+    def test_context_menu_layer_sits_above_file_views(self):
+        context_menu_layer = re.compile(
+            r"Item \{\s+id: contextMenu\s+anchors\.fill: parent\s+z:\s*1000",
+            re.DOTALL,
+        )
+
+        for relative_path in [
+            "components/views/FileListView.qml",
+            "components/views/FileIconView.qml",
+        ]:
+            source = (APP_ROOT / relative_path).read_text(encoding="utf-8")
+            with self.subTest(relative_path=relative_path):
+                self.assertRegex(source, context_menu_layer)
+
     def test_sidebar_symbolic_icons_use_alpha_mask_tinting(self):
         sidebar = (APP_ROOT / "components" / "layout" / "Sidebar.qml").read_text(
             encoding="utf-8"
