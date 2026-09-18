@@ -479,6 +479,22 @@ class ExplorerDateFormattingRegressionTests(unittest.TestCase):
 
 
 class ExplorerIconRenderingRegressionTests(unittest.TestCase):
+    def test_icon_view_uses_a_propagating_background_mouse_area_for_context_menu(self):
+        icon_view = (
+            APP_ROOT / "components" / "views" / "FileIconView.qml"
+        ).read_text(encoding="utf-8")
+
+        self.assertNotRegex(
+            icon_view,
+            r"TapHandler\s*\{\s*acceptedButtons:\s*Qt\.RightButton",
+        )
+        self.assertIn(
+            "acceptedButtons: Qt.RightButton\n"
+            "            propagateComposedEvents: true",
+            icon_view,
+        )
+        self.assertIn("if (grid.indexAt(mouse.x, mouse.y) !== -1)", icon_view)
+
     def test_context_menu_close_does_not_reference_removed_submenu_state(self):
         context_menu = (
             APP_ROOT / "components" / "common" / "FileContextMenu.qml"

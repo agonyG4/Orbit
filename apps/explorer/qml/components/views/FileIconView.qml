@@ -533,17 +533,22 @@ Item {
             }
         }
 
-        TapHandler {
+        MouseArea {
+            anchors.fill: parent
             acceptedButtons: Qt.RightButton
-            gesturePolicy: TapHandler.ReleaseWithinBounds
+            propagateComposedEvents: true
+            z: 2
 
-            onTapped: function(eventPoint, button) {
+            onPressed: function(mouse) {
+                if (grid.indexAt(mouse.x, mouse.y) !== -1) {
+                    mouse.accepted = false
+                    return
+                }
+
                 root.resetActivationCandidate()
                 ViewShared.focusFileSurface(root)
                 AppState.clearSelection()
-                const pt = grid.mapToItem(contextMenu,
-                                          eventPoint.position.x,
-                                          eventPoint.position.y)
+                const pt = mapToItem(contextMenu, mouse.x, mouse.y)
                 contextMenu.openAt(pt.x + 6, pt.y + 6,
                                    AppState.currentPath, true,
                                    AppState.fileUrlForPath(AppState.currentPath))
