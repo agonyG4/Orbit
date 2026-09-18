@@ -41,6 +41,7 @@ import "../../utils/ModelAdapters.js" as ModelAdapters
 
 Item {
     id: root
+    signal extractToRequested(string archivePath)
     property ListModel sectionModel: ListModel {}
     property string trackedPath: ""
     property bool scrollSyncReady: false
@@ -315,14 +316,26 @@ Item {
                 contextMenuLoader.item.openAt(x, y, path, isDir, url)
         }
 
+        Component {
+            id: contextMenuComponent
+            CommonComponents.FileContextMenu {}
+        }
+
         Loader {
             id: contextMenuLoader
             anchors.fill: parent
             active: !AppState.dialogActive
-            sourceComponent: CommonComponents.FileContextMenu
+            sourceComponent: contextMenuComponent
             onLoaded: {
                 item.clipboardProxy = clipboardProxy
                 item.menuOwner = "file-icon"
+            }
+        }
+
+        Connections {
+            target: contextMenuLoader.item
+            function onExtractToRequested(archivePath) {
+                root.extractToRequested(archivePath)
             }
         }
     }

@@ -21,6 +21,7 @@ const QStringList kRequiredFiles {
     QStringLiteral("Apps/Explorer/components/views/FileIconView.qml"),
     QStringLiteral("Apps/Explorer/components/common/NavButton.qml"),
     QStringLiteral("Apps/Explorer/components/common/FileContextMenu.qml"),
+    QStringLiteral("Apps/Explorer/FileDialog.qml"),
     QStringLiteral("Apps/Explorer/PortalDialog.qml"),
     QStringLiteral("Astrea/Components/qmldir"),
     QStringLiteral("Astrea/Components/theme/Theme.qml"),

@@ -37,10 +37,41 @@ ApplicationWindow {
     }
     readonly property bool modalTextInputActive: pasteConflictPopup.visible || archivePasswordPopup.visible || archiveConflictPopup.visible
     readonly property bool fileClipboardShortcutAllowed: !editableTextHasFocus && !modalTextInputActive
+    property string pendingExtractionPath: ""
 
     function focusFileSurface() {
         if (contentItem && contentItem.forceActiveFocus)
             contentItem.forceActiveFocus()
+    }
+
+    function requestExtractionDestination(archivePath) {
+        var sourcePath = String(archivePath || "")
+        if (sourcePath.trim() === "")
+            return
+        pendingExtractionPath = sourcePath
+        extractionFolderDialog.startFolder = AppState.currentPath || AppState.homePath
+        extractionFolderDialog.openDialog()
+    }
+
+    FileDialog {
+        id: extractionFolderDialog
+        mode: "select_folder"
+        dialogTitle: "Extract archive to…"
+        onFileChosen: function(path) {
+            var sourcePath = window.pendingExtractionPath
+            window.pendingExtractionPath = ""
+            if (sourcePath !== "" && path !== "")
+                AppState.startArchiveExtractionTo(sourcePath, path)
+        }
+        onRejected: window.pendingExtractionPath = ""
+        onClosed: window.pendingExtractionPath = ""
+    }
+
+    Connections {
+        target: mainViewLoader.item
+        function onExtractToRequested(archivePath) {
+            window.requestExtractionDestination(archivePath)
+        }
     }
 
     Action { id: zoomInAction; shortcut: "Ctrl++"; onTriggered: AppState.increaseZoom() }
@@ -434,6 +465,7 @@ ApplicationWindow {
                     color: Theme.bg
 
                     Loader {
+                        id: mainViewLoader
                         anchors.fill: parent
                         sourceComponent: AppState.viewMode === "list" ? listComp : iconComp
                     }

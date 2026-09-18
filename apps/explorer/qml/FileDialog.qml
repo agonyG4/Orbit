@@ -315,6 +315,7 @@ Dialog {
 
                         Loader {
                             anchors.fill: parent
+                            active: dialog.visible && AppState.dialogActive
                             sourceComponent: AppState.viewMode === "list" ? listComp : iconComp
                         }
 

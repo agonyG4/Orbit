@@ -30,6 +30,7 @@ def required_files(prefix: Path) -> list[Path]:
         runtime / "Core/bridge/apps/explorer_backend",
         runtime / "Apps/Explorer/Main.qml",
         runtime / "Apps/Explorer/qmldir",
+        runtime / "Apps/Explorer/FileDialog.qml",
         runtime / "Apps/Explorer/PortalDialog.qml",
         runtime / "Astrea/Components/qmldir",
         runtime / "Astrea/Files/qmldir",

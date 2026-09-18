@@ -12,6 +12,8 @@ Item {
     visible: menuFrame.menuOpen || creatingFolder || renamingItem || compressionDialogOpen
     z: 999
 
+    signal extractToRequested(string archivePath)
+
     property string itemPath: ""
     property string itemUrl: ""
     property bool itemIsDir: false
@@ -25,7 +27,6 @@ Item {
     property string compressionFormat: ""
     property string compressionProfile: "balanced"
     property bool compressionNameEdited: false
-    property string pendingExtractionPath: ""
     property string pendingFolderName: ""
     property string pendingRenameName: ""
     property int createFolderRequestId: 0
@@ -142,10 +143,9 @@ Item {
     function runExtractTo() {
         if (!isArchiveTarget || !archiveOperationAvailable)
             return
-        pendingExtractionPath = itemPath
+        var archivePath = itemPath
         closeMenu()
-        extractionFolderDialog.startFolder = AppState.currentPath || AppState.homePath
-        extractionFolderDialog.openDialog()
+        extractToRequested(archivePath)
     }
 
     function stripArchiveExtension(name) {
@@ -477,17 +477,6 @@ Item {
                 compressionFormatBox.currentIndex = Math.max(0, menuRoot.createCapabilities.findIndex(function(item) { return item.id === menuRoot.compressionFormat }))
                 compressionProfileBox.currentIndex = Math.max(0, compressionProfileBox.model.indexOf(menuRoot.compressionProfile))
             }
-        }
-    }
-
-    FileDialog {
-        id: extractionFolderDialog
-        mode: "select_folder"
-        dialogTitle: "Extract archive to…"
-        onFileChosen: function(path) {
-            if (path !== "" && menuRoot.pendingExtractionPath !== "")
-                AppState.startArchiveExtractionTo(menuRoot.pendingExtractionPath, path)
-            menuRoot.pendingExtractionPath = ""
         }
     }
 

@@ -370,6 +370,8 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
         self.assertIn("return capability ? capability.profiles : []", menu)
         self.assertIn("validArchiveName", menu)
         self.assertNotIn('label: "Merge"', menu)
+        self.assertIn('lower.endsWith(QStringLiteral(".tzst"))', controller)
+        self.assertIn('AppState.startArchiveCreation(compressionSources', menu)
 
     def test_file_views_forward_extract_requests_without_removing_dialog_gating(self):
         for relative in [
@@ -392,8 +394,6 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn('runtime / "Apps/Explorer/FileDialog.qml"', verifier)
-        self.assertIn('lower.endsWith(QStringLiteral(".tzst"))', controller)
-        self.assertIn('AppState.startArchiveCreation(compressionSources', menu)
 
     def test_dormant_archive_continuation_dialogs_follow_native_state(self):
         main_qml = (APP_ROOT / "Main.qml").read_text(encoding="utf-8")

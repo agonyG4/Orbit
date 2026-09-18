@@ -1,6 +1,7 @@
 #include <QFile>
 #include <QQmlComponent>
 #include <QQmlContext>
+#include <QQmlError>
 #include <QQmlEngine>
 #include <QSignalSpy>
 #include <QTimer>
@@ -803,6 +804,15 @@ void AppStateCompatibilityTest::normalFileViewsInstantiateContextMenus()
 
     QQmlEngine engine;
     engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
+    QStringList qmlWarnings;
+    QObject::connect(
+        &engine,
+        &QQmlEngine::warnings,
+        [&qmlWarnings](const QList<QQmlError> &warnings) {
+            for (const QQmlError &warning : warnings) {
+                qmlWarnings.append(warning.toString());
+            }
+        });
     const QString runtimeRoot = QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT)
         + QStringLiteral("/Apps/Explorer/");
 
@@ -819,9 +829,21 @@ void AppStateCompatibilityTest::normalFileViewsInstantiateContextMenus()
 
         QObject *loader = findLoaderObject(view);
         QVERIFY2(loader != nullptr, qPrintable(viewName + QStringLiteral(" has no context-menu Loader")));
-        QVERIFY2(
-            loader->property("item").value<QObject *>() != nullptr,
-            qPrintable(viewName + QStringLiteral(" did not create its context menu")));
+        QTRY_VERIFY_WITH_TIMEOUT(loader->property("item").value<QObject *>() != nullptr, 1000);
+        const QString loaderDetails = viewName
+            + QStringLiteral(" did not create its context menu (active=")
+            + (loader->property("active").toBool() ? QStringLiteral("true") : QStringLiteral("false"))
+            + QStringLiteral(", status=")
+            + QString::number(loader->property("status").toInt())
+            + QStringLiteral(", warnings=")
+            + qmlWarnings.join(QStringLiteral(" | "))
+            + QStringLiteral(")");
+        QVERIFY2(loader->property("item").value<QObject *>() != nullptr, qPrintable(loaderDetails));
+        for (const QString &warning : qmlWarnings) {
+            const bool lifecycleWarning = warning.contains(QStringLiteral("Loader"), Qt::CaseInsensitive)
+                || warning.contains(QStringLiteral("recurs"), Qt::CaseInsensitive);
+            QVERIFY2(!lifecycleWarning, qPrintable(warning));
+        }
         QVERIFY(
             view->metaObject()->indexOfSignal(
                 QMetaObject::normalizedSignature("extractToRequested(QString)")) >= 0);
@@ -856,6 +878,7 @@ void AppStateCompatibilityTest::closedFileDialogDoesNotInstantiateBrowserView()
     QObject *loader = findLoaderObject(dialog);
     QVERIFY(loader != nullptr);
     QVERIFY(!dialog->property("visible").toBool());
+    QVERIFY(!loader->property("active").toBool());
     QVERIFY(loader->property("item").value<QObject *>() == nullptr);
 
     delete dialog;
