@@ -34,6 +34,22 @@ QString readFile(const QString &path)
     return QString::fromUtf8(file.readAll());
 }
 
+QObject *findLoaderObject(QObject *root)
+{
+    if (root == nullptr) {
+        return nullptr;
+    }
+    if (QString::fromLatin1(root->metaObject()->className()).contains(QStringLiteral("Loader"))) {
+        return root;
+    }
+    for (QObject *child : root->children()) {
+        if (QObject *loader = findLoaderObject(child)) {
+            return loader;
+        }
+    }
+    return nullptr;
+}
+
 DirectoryEntry bridgeEntry(const QString &name, const QString &path)
 {
     DirectoryEntry entry;
@@ -89,6 +105,8 @@ private slots:
     void archiveAdmissionRejectsExtractionDuringConflictContinuation();
     void archiveAdmissionRejectsCompressionDuringConflictContinuation();
     void archiveWorkflowOccupancyReportsAllStates();
+    void normalFileViewsInstantiateContextMenus();
+    void closedFileDialogDoesNotInstantiateBrowserView();
 };
 
 void AppStateCompatibilityTest::directNativeBoundaryUsesRegisteredSingleton()
@@ -769,6 +787,78 @@ void AppStateCompatibilityTest::archiveWorkflowOccupancyReportsAllStates()
     conflict.state = QStringLiteral("destination-conflict");
     fixture.client.completeArchiveOperation(2, conflict);
     QVERIFY(fixture.facade->property("archiveWorkflowOccupied").toBool());
+}
+
+void AppStateCompatibilityTest::normalFileViewsInstantiateContextMenus()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    SelectionController selection(&model);
+    AppStateFacade facade(&navigation, &selection, &model);
+
+    qmlRegisterSingletonInstance<AppStateFacade>(
+        "Astrea.Explorer.Native", 1, 0, "NativeAppState", &facade);
+
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
+    const QString runtimeRoot = QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT)
+        + QStringLiteral("/Apps/Explorer/");
+
+    for (const QString &viewName : {QStringLiteral("FileListView.qml"),
+                                    QStringLiteral("FileIconView.qml")}) {
+        QQmlComponent component(
+            &engine,
+            QUrl::fromLocalFile(runtimeRoot + QStringLiteral("components/views/") + viewName));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+
+        QObject *view = component.create();
+        QVERIFY2(view != nullptr, qPrintable(component.errorString()));
+        QTest::qWait(0);
+
+        QObject *loader = findLoaderObject(view);
+        QVERIFY2(loader != nullptr, qPrintable(viewName + QStringLiteral(" has no context-menu Loader")));
+        QVERIFY2(
+            loader->property("item").value<QObject *>() != nullptr,
+            qPrintable(viewName + QStringLiteral(" did not create its context menu")));
+        QVERIFY(
+            view->metaObject()->indexOfSignal(
+                QMetaObject::normalizedSignature("extractToRequested(QString)")) >= 0);
+
+        delete view;
+    }
+}
+
+void AppStateCompatibilityTest::closedFileDialogDoesNotInstantiateBrowserView()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    SelectionController selection(&model);
+    AppStateFacade facade(&navigation, &selection, &model);
+
+    qmlRegisterSingletonInstance<AppStateFacade>(
+        "Astrea.Explorer.Native", 1, 0, "NativeAppState", &facade);
+
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
+    const QString fileDialogPath = QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT)
+        + QStringLiteral("/Apps/Explorer/FileDialog.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(fileDialogPath));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+
+    QObject *dialog = component.create();
+    QVERIFY2(dialog != nullptr, qPrintable(component.errorString()));
+    QTest::qWait(0);
+
+    QObject *loader = findLoaderObject(dialog);
+    QVERIFY(loader != nullptr);
+    QVERIFY(!dialog->property("visible").toBool());
+    QVERIFY(loader->property("item").value<QObject *>() == nullptr);
+
+    delete dialog;
 }
 
 QTEST_MAIN(AppStateCompatibilityTest)

@@ -39,6 +39,7 @@ void createRuntimeRoot(const QString &root, bool optionalFiles = true)
         QStringLiteral("Apps/Explorer/components/views/FileIconView.qml"),
         QStringLiteral("Apps/Explorer/components/common/NavButton.qml"),
         QStringLiteral("Apps/Explorer/components/common/FileContextMenu.qml"),
+        QStringLiteral("Apps/Explorer/FileDialog.qml"),
         QStringLiteral("Astrea/Files/qmldir"),
         QStringLiteral("Astrea/Files/DragDropSupport.js"),
         QStringLiteral("Astrea/Files/ui/OperationProgressCard.qml"),

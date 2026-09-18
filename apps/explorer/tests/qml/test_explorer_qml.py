@@ -341,6 +341,7 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
 
     def test_archive_menu_uses_capabilities_profiles_and_real_extract_actions(self):
         menu = (APP_ROOT / "components/common/FileContextMenu.qml").read_text(encoding="utf-8")
+        main = (APP_ROOT / "Main.qml").read_text(encoding="utf-8")
         controller = (EXPLORER_ROOT / "src/controllers/archive_controller.cpp").read_text(
             encoding="utf-8"
         )
@@ -357,13 +358,34 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
         self.assertIn("AppState.startArchiveExtractionHere(itemPath, AppState.currentPath)", menu)
         self.assertIn("function runExtractToNamedFolder()", menu)
         self.assertIn("AppState.startArchiveExtraction(itemPath, extractionFolderName())", menu)
-        self.assertIn('mode: "select_folder"', menu)
-        self.assertIn("AppState.startArchiveExtractionTo", menu)
+        self.assertIn('signal extractToRequested(string archivePath)', menu)
+        self.assertIn("extractToRequested(archivePath)", menu)
+        self.assertNotIn("pendingExtractionPath", menu)
+        self.assertNotIn("FileDialog {", menu)
+        self.assertIn('mode: "select_folder"', main)
+        self.assertIn('dialogTitle: "Extract archive to…"', main)
+        self.assertIn("AppState.startArchiveExtractionTo", main)
         self.assertIn("function canonicalArchiveStem(name)", (APP_ROOT / "AppState.qml").read_text(encoding="utf-8"))
         self.assertIn("model: {", menu)
         self.assertIn("return capability ? capability.profiles : []", menu)
         self.assertIn("validArchiveName", menu)
         self.assertNotIn('label: "Merge"', menu)
+
+    def test_file_views_forward_extract_requests_without_removing_dialog_gating(self):
+        for relative in [
+            "components/views/FileListView.qml",
+            "components/views/FileIconView.qml",
+        ]:
+            source = (APP_ROOT / relative).read_text(encoding="utf-8")
+            with self.subTest(relative=relative):
+                self.assertIn("signal extractToRequested(string archivePath)", source)
+                self.assertIn("target: contextMenuLoader.item", source)
+                self.assertIn("root.extractToRequested(archivePath)", source)
+                self.assertIn("active: !AppState.dialogActive", source)
+
+    def test_file_dialog_browser_loader_is_lifecycle_aware(self):
+        file_dialog = (APP_ROOT / "FileDialog.qml").read_text(encoding="utf-8")
+        self.assertIn("active: dialog.visible && AppState.dialogActive", file_dialog)
         self.assertIn('lower.endsWith(QStringLiteral(".tzst"))', controller)
         self.assertIn('AppState.startArchiveCreation(compressionSources', menu)
 
