@@ -1,4 +1,7 @@
 #include <QFile>
+#include <QCoreApplication>
+#include <QEventLoop>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlError>
@@ -49,6 +52,49 @@ QObject *findLoaderObject(QObject *root)
         }
     }
     return nullptr;
+}
+
+QObject *findLoaderWithItemSignal(QObject *root, const char *signalSignature)
+{
+    if (root == nullptr) {
+        return nullptr;
+    }
+    if (QString::fromLatin1(root->metaObject()->className()).contains(QStringLiteral("Loader"))) {
+        QObject *item = root->property("item").value<QObject *>();
+        if (item != nullptr
+            && item->metaObject()->indexOfSignal(
+                   QMetaObject::normalizedSignature(signalSignature)) >= 0) {
+            return root;
+        }
+    }
+    for (QObject *child : root->children()) {
+        if (QObject *loader = findLoaderWithItemSignal(child, signalSignature)) {
+            return loader;
+        }
+    }
+    return nullptr;
+}
+
+QObject *findObjectWithMethod(QObject *root, const char *methodSignature)
+{
+    if (root == nullptr) {
+        return nullptr;
+    }
+    if (root->metaObject()->indexOfMethod(QMetaObject::normalizedSignature(methodSignature)) >= 0) {
+        return root;
+    }
+    for (QObject *child : root->children()) {
+        if (QObject *object = findObjectWithMethod(child, methodSignature)) {
+            return object;
+        }
+    }
+    return nullptr;
+}
+
+void processQmlEvents()
+{
+    QCoreApplication::sendPostedEvents();
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
 }
 
 DirectoryEntry bridgeEntry(const QString &name, const QString &path)
@@ -108,6 +154,7 @@ private slots:
     void archiveWorkflowOccupancyReportsAllStates();
     void normalFileViewsInstantiateContextMenus();
     void closedFileDialogDoesNotInstantiateBrowserView();
+    void mainExtractionDialogLifecycleAndSignalPath();
 };
 
 void AppStateCompatibilityTest::directNativeBoundaryUsesRegisteredSingleton()
@@ -882,6 +929,113 @@ void AppStateCompatibilityTest::closedFileDialogDoesNotInstantiateBrowserView()
     QVERIFY(loader->property("item").value<QObject *>() == nullptr);
 
     delete dialog;
+}
+
+void AppStateCompatibilityTest::mainExtractionDialogLifecycleAndSignalPath()
+{
+    ArchiveFacadeFixture fixture;
+    fixture.navigation.navigateTo(QStringLiteral("/tmp"));
+
+    qmlRegisterSingletonInstance<AppStateFacade>(
+        "Astrea.Explorer.Native", 1, 0, "NativeAppState", fixture.facade.get());
+
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
+    const QString mainPath = QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT)
+        + QStringLiteral("/Apps/Explorer/Main.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(mainPath));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+
+    QObject *main = component.create();
+    QVERIFY2(main != nullptr, qPrintable(component.errorString()));
+    QPointer<QObject> mainGuard(main);
+    processQmlEvents();
+
+    const char *extractSignal = "extractToRequested(QString)";
+    QObject *mainViewLoader = findLoaderWithItemSignal(main, extractSignal);
+    QVERIFY(mainViewLoader != nullptr);
+    QObject *view = mainViewLoader->property("item").value<QObject *>();
+    QVERIFY(view != nullptr);
+    QVERIFY(QString::fromLatin1(view->metaObject()->className()).contains(QStringLiteral("File")));
+    QSignalSpy viewExtractSpy(view, SIGNAL(extractToRequested(QString)));
+    QVERIFY(viewExtractSpy.isValid());
+
+    QObject *contextMenuLoader = findLoaderWithItemSignal(view, extractSignal);
+    QVERIFY(contextMenuLoader != nullptr);
+    QObject *contextMenu = contextMenuLoader->property("item").value<QObject *>();
+    QVERIFY(contextMenu != nullptr);
+    QVERIFY(QString::fromLatin1(contextMenu->metaObject()->className()).contains(QStringLiteral("FileContextMenu")));
+
+    QObject *dialog = findObjectWithMethod(main, "openDialog()");
+    QVERIFY(dialog != nullptr);
+    QPointer<QObject> dialogGuard(dialog);
+    QObject *dialogBrowserLoader = findLoaderObject(dialog);
+    QVERIFY(dialogBrowserLoader != nullptr);
+    QVERIFY(!dialog->property("visible").toBool());
+    QVERIFY(!dialogBrowserLoader->property("active").toBool());
+    QVERIFY(dialogBrowserLoader->property("item").value<QObject *>() == nullptr);
+    QVERIFY(!fixture.facade->property("dialogActive").toBool());
+    QVERIFY(main->property("pendingExtractionPath").toString().isEmpty());
+
+    const QString sourcePath = QStringLiteral("/tmp/example.zip");
+    QVERIFY(QMetaObject::invokeMethod(
+        contextMenu,
+        "extractToRequested",
+        Q_ARG(QString, sourcePath)));
+    QCOMPARE(viewExtractSpy.count(), 1);
+    QCOMPARE(viewExtractSpy.at(0).at(0).toString(), sourcePath);
+    processQmlEvents();
+
+    QVERIFY(!mainGuard.isNull());
+    QVERIFY(!dialogGuard.isNull());
+    QVERIFY(fixture.facade->property("dialogActive").toBool());
+    QVERIFY(dialog->property("visible").toBool());
+    QVERIFY(main->property("pendingExtractionPath").toString() == sourcePath);
+    QVERIFY(!contextMenuLoader->property("active").toBool());
+    QVERIFY(contextMenuLoader->property("item").value<QObject *>() == nullptr);
+    QVERIFY(dialogBrowserLoader->property("active").toBool());
+    QVERIFY(dialogBrowserLoader->property("item").value<QObject *>() != nullptr);
+
+    QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+    processQmlEvents();
+
+    QVERIFY(!dialogGuard.isNull());
+    QVERIFY(!dialog->property("visible").toBool());
+    QVERIFY(!fixture.facade->property("dialogActive").toBool());
+    QVERIFY(main->property("pendingExtractionPath").toString().isEmpty());
+    QVERIFY(contextMenuLoader->property("active").toBool());
+    QVERIFY(contextMenuLoader->property("item").value<QObject *>() != nullptr);
+    QVERIFY(!dialogBrowserLoader->property("active").toBool());
+    QVERIFY(dialogBrowserLoader->property("item").value<QObject *>() == nullptr);
+
+    contextMenu = contextMenuLoader->property("item").value<QObject *>();
+    QVERIFY(contextMenu != nullptr);
+    const int requestCount = fixture.client.archiveOperationRequests().size();
+    QVERIFY(QMetaObject::invokeMethod(
+        contextMenu,
+        "extractToRequested",
+        Q_ARG(QString, sourcePath)));
+    processQmlEvents();
+
+    QVERIFY(fixture.facade->property("dialogActive").toBool());
+    const QString destinationPath = QStringLiteral("/tmp/example-destination");
+    fixture.navigation.navigateTo(destinationPath);
+    processQmlEvents();
+    QVERIFY(QMetaObject::invokeMethod(dialog, "chooseCurrentSelection"));
+    processQmlEvents();
+
+    QVERIFY(!dialog->property("visible").toBool());
+    QVERIFY(!dialogGuard.isNull());
+    QVERIFY(!fixture.facade->property("dialogActive").toBool());
+    QVERIFY(main->property("pendingExtractionPath").toString().isEmpty());
+    QCOMPARE(fixture.client.archiveOperationRequests().size(), requestCount + 1);
+    const ArchiveOperationRequest request = fixture.client.archiveOperationRequests().constLast();
+    QCOMPARE(request.kind, QStringLiteral("extract"));
+    QCOMPARE(request.archivePath, sourcePath);
+    QCOMPARE(request.destination, destinationPath);
+    QCOMPARE(request.destinationMode, QStringLiteral("into-directory"));
+
+    delete main;
 }
 
 QTEST_MAIN(AppStateCompatibilityTest)
