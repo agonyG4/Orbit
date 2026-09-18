@@ -479,6 +479,20 @@ class ExplorerDateFormattingRegressionTests(unittest.TestCase):
 
 
 class ExplorerIconRenderingRegressionTests(unittest.TestCase):
+    def test_context_menu_close_does_not_reference_removed_submenu_state(self):
+        context_menu = (
+            APP_ROOT / "components" / "common" / "FileContextMenu.qml"
+        ).read_text(encoding="utf-8")
+        close_menu = re.search(
+            r"function closeMenu\(\)\s*\{(?P<body>.*?)\n\s*\}",
+            context_menu,
+            re.DOTALL,
+        )
+
+        self.assertIsNotNone(close_menu)
+        self.assertIn("menuFrame.closeMenu()", close_menu.group("body"))
+        self.assertNotIn("compressionSubmenuOpen", close_menu.group("body"))
+
     def test_context_menu_layer_sits_above_file_views(self):
         context_menu_layer = re.compile(
             r"Item \{\s+id: contextMenu\s+anchors\.fill: parent\s+z:\s*1000",

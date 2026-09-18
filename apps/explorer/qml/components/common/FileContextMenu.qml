@@ -59,7 +59,6 @@ Item {
     }
 
     function closeMenu() {
-        compressionSubmenuOpen = false
         menuFrame.closeMenu()
     }
 
