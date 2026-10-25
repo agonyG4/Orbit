@@ -132,6 +132,17 @@ Rectangle {
     }
 
     // ── Layout ───────────────────────────────────────────────────
+    // Interactive children above this area retain their own mouse handling.
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton
+        onPressed: function(mouse) {
+            if (toolbar.Window.window)
+                toolbar.Window.window.startSystemMove()
+        }
+        onDoubleClicked: windowControls.toggleMaximized()
+    }
+
     RowLayout {
         anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
         spacing: 6
@@ -569,6 +580,13 @@ Rectangle {
                     settingsMenu.openAt(pt.x, pt.y)
                 }
             }
+        }
+
+        WindowControls {
+            id: windowControls
+            Layout.preferredWidth: implicitWidth
+            Layout.preferredHeight: implicitHeight
+            Layout.alignment: Qt.AlignVCenter
         }
     }
 

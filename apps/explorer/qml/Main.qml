@@ -14,6 +14,13 @@ ApplicationWindow {
     minimumWidth: 700; minimumHeight: 450
     title: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.title.finder"]) || "Finder")
     color: Theme.bg
+    flags: Qt.Window | Qt.FramelessWindowHint
+
+    LayoutComponents.WindowResizeHandles {
+        anchors.fill: parent
+        targetWindow: window
+        z: 100
+    }
 
     Component.onCompleted: {
         Qt.application.name = "Explorer"
@@ -134,6 +141,9 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
+
+            // Keep the integrated window controls above the tab strip.
+            LayoutComponents.Toolbar { Layout.fillWidth: true }
 
             // ── Tab Bar ──────────────────────────────────────
             Rectangle {
@@ -447,10 +457,6 @@ ApplicationWindow {
                 
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
             }
-
-            // ── Toolbar ──────────────────────────────────────
-            LayoutComponents.Toolbar { Layout.fillWidth: true }
-
 
             // ── View Area (Files) ────────────────────────────
             RowLayout {
