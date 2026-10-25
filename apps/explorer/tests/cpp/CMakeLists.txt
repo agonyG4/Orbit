@@ -113,3 +113,19 @@ target_compile_definitions(tst_window_chrome PRIVATE
     ASTREA_SHARED_QML_ROOT="${CMAKE_SOURCE_DIR}/shared/qml/Astrea/Components")
 add_test(NAME window_chrome COMMAND tst_window_chrome)
 set_tests_properties(window_chrome PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(tst_icon_view_runtime tst_icon_view_runtime.cpp)
+target_include_directories(tst_icon_view_runtime PRIVATE ../../src)
+target_link_libraries(tst_icon_view_runtime PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    astrea_explorer_native_navigation astrea_explorer_native_operations astrea_explorer_native_runtime)
+target_compile_definitions(tst_icon_view_runtime PRIVATE
+    ASTREA_EXPLORER_RUNTIME_ROOT="${ASTREA_EXPLORER_RUNTIME_ROOT}")
+add_dependencies(tst_icon_view_runtime astrea_explorer_runtime_stage)
+add_test(NAME icon_view_runtime COMMAND tst_icon_view_runtime)
+set_tests_properties(icon_view_runtime PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(tst_thumbnail_image_provider tst_thumbnail_image_provider.cpp)
+target_include_directories(tst_thumbnail_image_provider PRIVATE ../../src)
+target_link_libraries(tst_thumbnail_image_provider PRIVATE Qt6::Test astrea_explorer_native_runtime)
+add_test(NAME thumbnail_image_provider COMMAND tst_thumbnail_image_provider)

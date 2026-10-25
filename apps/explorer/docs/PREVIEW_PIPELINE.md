@@ -33,6 +33,25 @@ first and thumbnail preference. It retains at most eight directories and
 Search, Recent, Trash and remote listings are excluded. A refreshed directory
 that turns out to be remote invalidates any earlier local snapshot.
 
+## Rapid scrolling and decoded image reuse
+
+The icon view virtualizes individual rows rather than materializing an entire
+date group through one Repeater. Only rows near the viewport have live tiles.
+Metadata arrival updates those tiles in place, coalesced over a 16 ms interval;
+it does not replace a nested group model or clear Image sources. Viewport
+thumbnail requests are throttled at 80 ms and continue during scrolling.
+
+`ThumbnailImageProvider` keeps a per-engine, least-recently-used cache of
+decoded QImages with a 64 MiB cost limit. Reads/decoding run asynchronously.
+The key includes the full versioned thumbnail URL, PNG mtime/size and physical
+decode size. A returning row can reuse decoded pixels even after Qt releases
+its delegate. Changed sources and decode sizes cannot reuse an older image.
+This cache holds decoded CPU images; it does not claim to pin GPU textures.
+
+Runtime regression tests load the actual icon view, verify bounded tile counts
+for a 1,000-file group while oscillating the scroll position, and verify that a
+thumbnail arrival preserves the existing tile and renders through the provider.
+
 ## Lifecycle
 
 NavigationController advances a preview generation whenever the active

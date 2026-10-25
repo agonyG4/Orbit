@@ -176,7 +176,6 @@ class ExplorerQmlFeatureRemovalTests(unittest.TestCase):
 
         self.assertTrue(adapter.exists())
         self.assertIn("ModelAdapters.stringListEquals", list_view)
-        self.assertIn("ModelAdapters.stringListEquals", icon_view)
         self.assertIn("ModelAdapters.stringList", list_view)
         self.assertIn("ModelAdapters.stringList", icon_view)
         self.assertIn("ModelAdapters.listCount", icon_view)
@@ -630,7 +629,7 @@ class ExplorerIconRenderingRegressionTests(unittest.TestCase):
         self.assertIn("source: root.selectedPreviewSource", panel)
         self.assertIn("sourceSize: Qt.size(root.physicalDecodeSize(64), root.physicalDecodeSize(64))", panel)
         self.assertIn("root.effectiveDpr", sidebar)
-        self.assertIn("onEffectiveDprChanged: previewScheduleTimer.restart()", icon_view)
+        self.assertIn("onEffectiveDprChanged: root.schedulePreviewWork()", icon_view)
         self.assertIn("onEffectiveDprChanged: previewScheduleTimer.restart()", list_view)
         self.assertIn("function requestVisibleThumbnailRange", preview_state)
         self.assertIn("function requestSelectedThumbnail", preview_state)

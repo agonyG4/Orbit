@@ -1,0 +1,91 @@
+#include <QImage>
+#include <QFile>
+#include <QDateTime>
+#include <QTemporaryDir>
+#include <QUrl>
+#include <QtTest>
+#include "runtime/thumbnail_image_provider.h"
+
+using Astrea::Explorer::Native::Runtime::ThumbnailImageProvider;
+
+class ThumbnailImageProviderTest final : public QObject {
+    Q_OBJECT
+private slots:
+    void reusesDecodedPixels();
+    void respectsVersionSizeAndMemoryBudget();
+    void changedThumbnailInvalidatesDecodedPixels();
+};
+
+QString sourceId(const QString &file, const QString &version = QStringLiteral("1"))
+{
+    auto url = QUrl::fromLocalFile(file);
+    url.setQuery(QStringLiteral("sourceVersion=") + version);
+    return QString::fromLatin1(QUrl::toPercentEncoding(url.toString(QUrl::FullyEncoded)));
+}
+
+void ThumbnailImageProviderTest::reusesDecodedPixels()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto file = directory.filePath(QStringLiteral("space # percent%.png"));
+    QImage image(64, 32, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(file));
+    ThumbnailImageProvider provider;
+    QSize size;
+    const auto first = provider.requestImage(sourceId(file), &size, QSize(32, 32));
+    QVERIFY(!first.isNull());
+    QCOMPARE(size, QSize(32, 16));
+    const auto second = provider.requestImage(sourceId(file), &size, QSize(32, 32));
+    QCOMPARE(first.cacheKey(), second.cacheKey());
+    QCOMPARE(second.pixelColor(0, 0), QColor(Qt::red));
+}
+
+void ThumbnailImageProviderTest::respectsVersionSizeAndMemoryBudget()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto file = directory.filePath(QStringLiteral("preview.png"));
+    QImage image(32, 32, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(file));
+    ThumbnailImageProvider provider(8); // Two 32x32 RGBA images.
+    QSize size;
+    const auto first = provider.requestImage(sourceId(file), &size, QSize(32, 32));
+    const auto changedVersion = provider.requestImage(sourceId(file, QStringLiteral("2")), &size, QSize(32, 32));
+    QVERIFY(first.cacheKey() != changedVersion.cacheKey());
+    const auto third = provider.requestImage(sourceId(file, QStringLiteral("3")), &size, QSize(32, 32));
+    QVERIFY(!third.isNull());
+    const auto redecoded = provider.requestImage(sourceId(file), &size, QSize(32, 32));
+    QVERIFY(first.cacheKey() != redecoded.cacheKey());
+    const auto smaller = provider.requestImage(sourceId(file), &size, QSize(16, 16));
+    QCOMPARE(smaller.size(), QSize(16, 16));
+    QVERIFY(smaller.cacheKey() != redecoded.cacheKey());
+    QVERIFY(provider.requestImage(QStringLiteral("https://example.com/x.png"), &size, QSize(32, 32)).isNull());
+}
+
+void ThumbnailImageProviderTest::changedThumbnailInvalidatesDecodedPixels()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("changed.png"));
+    QImage image(32, 32, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(path));
+    ThumbnailImageProvider provider;
+    QSize size;
+    const auto before = provider.requestImage(sourceId(path), &size, QSize(32, 32));
+    image.fill(Qt::green);
+    QVERIFY(image.save(path));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadWrite));
+    QVERIFY(file.setFileTime(QDateTime::currentDateTimeUtc().addSecs(2), QFileDevice::FileModificationTime));
+    file.close();
+    const auto after = provider.requestImage(sourceId(path), &size, QSize(32, 32));
+    QCOMPARE(before.pixelColor(0, 0), QColor(Qt::red));
+    QCOMPARE(after.pixelColor(0, 0), QColor(Qt::green));
+    QVERIFY(before.cacheKey() != after.cacheKey());
+}
+
+QTEST_GUILESS_MAIN(ThumbnailImageProviderTest)
+#include "tst_thumbnail_image_provider.moc"

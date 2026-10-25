@@ -35,6 +35,7 @@
 #include "controllers/sidebar_favorites_controller.h"
 #include "models/directory_model.h"
 #include "runtime/astrea_icon_image_provider.h"
+#include "runtime/thumbnail_image_provider.h"
 #include "runtime/explorer_runtime_paths.h"
 #include "services/clipboard_service.h"
 #include "services/archive_operation_service.h"
@@ -292,6 +293,8 @@ int ExplorerApplication::run(int argc, char **argv)
     engine.addImageProvider(
         QStringLiteral("astrea-icons"),
         new Astrea::Explorer::Native::Runtime::AstreaIconImageProvider(&iconThemeService));
+    engine.addImageProvider(QStringLiteral("astrea-thumbnails"),
+        new Astrea::Explorer::Native::Runtime::ThumbnailImageProvider);
     const I18nContext i18n = loadI18nContext(runtimePaths.root);
     application.setProperty("astreaRuntimeRoot", runtimePaths.root);
     application.setProperty(

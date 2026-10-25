@@ -160,6 +160,8 @@ add_library(astrea_explorer_native_runtime STATIC
     src/runtime/explorer_runtime_paths.cpp
     src/runtime/astrea_icon_image_provider.h
     src/runtime/astrea_icon_image_provider.cpp
+    src/runtime/thumbnail_image_provider.h
+    src/runtime/thumbnail_image_provider.cpp
 )
 
 target_include_directories(astrea_explorer_native_runtime PUBLIC

@@ -1,4 +1,5 @@
 #include <QFile>
+#include <QDir>
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QPointer>
@@ -188,6 +189,11 @@ void AppStateCompatibilityTest::directNativeBoundaryUsesRegisteredSingleton()
 void AppStateCompatibilityTest::publicAppStateRequiresRegisteredNativeRuntime()
 {
     QQmlEngine engine;
+    // qt.conf includes the generated application module in normal imports.
+    // Exclude it when checking the intentionally missing native runtime.
+    QStringList importPaths = engine.importPathList();
+    importPaths.removeAll(QDir::cleanPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT "/../..")));
+    engine.setImportPathList(importPaths);
     engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
     const QString appStatePath = QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT)
         + QStringLiteral("/Apps/Explorer/AppState.qml");

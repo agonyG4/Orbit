@@ -8,41 +8,26 @@ import "../common" as CommonComponents
 import "ViewShared.js" as ViewShared
 import "../../utils/ModelAdapters.js" as ModelAdapters
 
-// ── FileGridView ──────────────────────────────────────────────────────────────
-// Icon-grid (thumbnail) view, paired with FileListView.
-//
-// Key changes vs. original:
-//  • `reuseItems: true` — the original already had this; kept and ensured
-//    all bindings are model-role-driven so reuse doesn't leave stale state.
-//  • ScrollView wrapper removed. It added an extra Flickable layer, causing
-//    double-scroll events and fighting with the GridView's own flicking.
-//    GridView is itself a Flickable — just attach ScrollBar directly.
-//  • `SmoothedAnimation` on contentY removed. It fought with finger-drag
-//    physics and caused rubber-banding on Wayland. Natural flick deceleration
-//    is smoother and more predictable.
-//  • Wheel handler moved onto the GridView itself (via WheelHandler) — no
-//    need for an extra MouseArea z-layer to intercept events. Background
-//    click / context-menu kept in a separate, narrow MouseArea so it doesn't
-//    steal from items.
-//  • Computed tile metrics (`tileWidth`, `columns`, etc.) are `readonly`
-//    on the GridView — unchanged, but now with inline comments explaining
-//    each value's role.
-//  • Preview Image replaced with a Loader (same pattern as list view) so
-//    the Image object doesn't exist in the scene graph until a preview URL
-//    is actually available — saves memory in dirs full of folders/plain text.
-//  • Removed duplicate `x: Math.round((parent.width - width) / 2)` from
-//    every child — replaced by a centring Column/Item approach so the math
-//    lives in one place.
-//  • Icon highlight (`Rectangle#highlight`) now has `Behavior on color` for
-//    a subtle hover fade rather than an instant jump.
-//  • The visible preview scheduler listens only to the GridView's vertical
-//    scroll changes, avoiding redundant scheduling during resize.
-// ─────────────────────────────────────────────────────────────────────────────
+// Icon grid backed by virtualized rows. Each live row owns only one row of
+// tiles, and visual metadata updates keep existing tile/Image instances alive.
 
 Item {
     id: root
     signal extractToRequested(string archivePath)
     property ListModel sectionModel: ListModel {}
+    property int visualRevision: AppState.fileModelRevision
+
+    function schedulePreviewWork() {
+        if (!previewScheduleTimer.running)
+            previewScheduleTimer.start()
+    }
+
+    Timer {
+        id: visualMetadataTimer
+        interval: 16
+        repeat: false
+        onTriggered: root.visualRevision = AppState.fileModelRevision
+    }
     property string trackedPath: ""
     property bool scrollSyncReady: false
     property bool restoringScroll: false
@@ -64,7 +49,7 @@ Item {
     function physicalDecodeSize(logicalSize) {
         return Math.max(1, Math.ceil(logicalSize * root.effectiveDpr))
     }
-    onEffectiveDprChanged: previewScheduleTimer.restart()
+    onEffectiveDprChanged: root.schedulePreviewWork()
 
     // ── Activation ────────────────────────────────────────────────────────
     property string lastActivationCandidatePath: ""
@@ -101,7 +86,7 @@ Item {
             function() { root.rebuildSectionModel() },
             function() { root.applyPendingScrollRestore() }
         )
-        previewScheduleTimer.restart()
+        root.schedulePreviewWork()
     }
 
     function normalizedKind(kind, isDir, name) {
@@ -190,119 +175,37 @@ Item {
         sectionModel.clear()
         var groups = []
         var currentGroup = ""
-        var currentItems = []
-        for (var i = 0; i < AppState.fileModel.count; i++) {
-            var item = AppState.fileModel.get(i)
-            var groupLabel = groupLabelForItem(item)
-            if (groupLabel !== currentGroup) {
-                if (currentItems.length > 0 || currentGroup !== "") {
-                    groups.push({
-                        title: currentGroup,
-                        items: currentItems
-                    })
-                }
-                currentGroup = groupLabel
-                currentItems = []
+        var firstIndex = 0
+        var count = AppState.fileModel.count
+        for (var i = 0; i < count; i++) {
+            var groupLabel = groupLabelForItem(AppState.fileModel.get(i))
+            if (i > 0 && groupLabel !== currentGroup) {
+                groups.push({ title: currentGroup, first: firstIndex, count: i - firstIndex })
+                firstIndex = i
             }
-            currentItems.push({
-                sourceIndex: i,
-                fileName: item.fileName,
-                filePath: item.filePath,
-                fileUrl: item.fileUrl,
-                fileIsDir: item.fileIsDir,
-                fileExecutable: Boolean(item.fileExecutable),
-                fileHidden: item.fileHidden,
-                fileSize: item.fileSize,
-                fileModified: item.fileModified,
-                fileKind: item.fileKind,
-                fileIconName: item.fileIconName || "",
-                fileIconNames: item.fileIconNames || [],
-                fileIconFileUrl: item.fileIconFileUrl || "",
-                fileIconFileVersion: item.fileIconFileVersion || "",
-                fileEmblemNames: item.fileEmblemNames || [],
-                fileIconMetadataReady: Boolean(item.fileIconMetadataReady),
-                fileIsSymlink: Boolean(item.fileIsSymlink),
-                fileSymlinkBroken: Boolean(item.fileSymlinkBroken),
-                filePreviewUrl: item.filePreviewUrl
-            })
+            currentGroup = groupLabel
         }
-        if (currentItems.length > 0 || currentGroup !== "") {
-            groups.push({
-                title: currentGroup,
-                items: currentItems
-            })
-        }
-        for (var j = 0; j < groups.length; j++)
-            sectionModel.append(groups[j])
-    }
+        if (count > 0)
+            groups.push({ title: currentGroup, first: firstIndex, count: count - firstIndex })
 
-    function itemWithMetadata(item, source) {
-        return {
-            sourceIndex: item.sourceIndex,
-            fileName: item.fileName,
-            filePath: item.filePath,
-            fileUrl: item.fileUrl,
-            fileIsDir: item.fileIsDir,
-            fileExecutable: Boolean(source.fileExecutable),
-            fileHidden: item.fileHidden,
-            fileSize: source.fileSize,
-            fileModified: source.fileModified,
-            fileKind: source.fileKind,
-            fileIconName: source.fileIconName || "",
-            fileIconNames: source.fileIconNames || [],
-            fileIconFileUrl: source.fileIconFileUrl || "",
-            fileIconFileVersion: source.fileIconFileVersion || "",
-            fileEmblemNames: source.fileEmblemNames || [],
-            fileIconMetadataReady: Boolean(source.fileIconMetadataReady),
-            fileIsSymlink: Boolean(source.fileIsSymlink),
-            fileSymlinkBroken: Boolean(source.fileSymlinkBroken),
-            filePreviewUrl: source.filePreviewUrl
+        var columns = Math.max(1, grid.columns)
+        for (var j = 0; j < groups.length; j++) {
+            var group = groups[j]
+            for (var offset = 0; offset < group.count; offset += columns) {
+                sectionModel.append({
+                    title: offset === 0 ? group.title : "",
+                    lastInGroup: offset + columns >= group.count,
+                    firstSourceIndex: group.first + offset,
+                    itemCount: Math.min(columns, group.count - offset)
+                })
+            }
         }
+        root.visualRevision = AppState.fileModelRevision
     }
 
     function syncSectionModelMetadata() {
-        if (AppState.fileModelFilling || sectionModel.count === 0)
-            return
-
-        for (var sectionIndex = 0; sectionIndex < sectionModel.count; sectionIndex++) {
-            var section = sectionModel.get(sectionIndex)
-            var items = section && section.items ? section.items : []
-            var updatedItems = []
-            var changed = false
-
-            for (var i = 0; i < ModelAdapters.listCount(items); i++) {
-                var item = ModelAdapters.listAt(items, i)
-                var updatedItem = item
-                if (!item || item.sourceIndex === undefined)
-                    updatedItems.push(updatedItem)
-                else if (item.sourceIndex < 0 || item.sourceIndex >= AppState.fileModel.count)
-                    updatedItems.push(updatedItem)
-                else {
-                    var source = AppState.fileModel.get(item.sourceIndex)
-                    if (source && source.filePath === item.filePath
-                            && (item.filePreviewUrl !== source.filePreviewUrl
-                                || item.fileKind !== source.fileKind
-                                || item.fileSize !== source.fileSize
-                                || item.fileModified !== source.fileModified
-                                || item.fileIconName !== (source.fileIconName || "")
-                                || !ModelAdapters.stringListEquals(item.fileIconNames, source.fileIconNames)
-                                || item.fileIconFileUrl !== (source.fileIconFileUrl || "")
-                                || item.fileIconFileVersion !== (source.fileIconFileVersion || "")
-                                || !ModelAdapters.stringListEquals(item.fileEmblemNames, source.fileEmblemNames)
-                                || Boolean(item.fileIconMetadataReady) !== Boolean(source.fileIconMetadataReady)
-                                || Boolean(item.fileIsSymlink) !== Boolean(source.fileIsSymlink)
-                                || Boolean(item.fileSymlinkBroken) !== Boolean(source.fileSymlinkBroken)
-                                || Boolean(item.fileExecutable) !== Boolean(source.fileExecutable))) {
-                        updatedItem = itemWithMetadata(item, source)
-                        changed = true
-                    }
-                    updatedItems.push(updatedItem)
-                }
-            }
-
-            if (changed)
-                sectionModel.setProperty(sectionIndex, "items", updatedItems)
-        }
+        if (!AppState.fileModelFilling && !visualMetadataTimer.running)
+            visualMetadataTimer.start()
     }
 
     // ── Shared helpers ────────────────────────────────────────────────────
@@ -374,7 +277,7 @@ Item {
                 AppState.rememberScrollPosition(root.trackedPath, "icon", grid.contentY)
             root.prepareScrollRestore(AppState.currentPath)
             root.rebuildSectionModel()
-            previewScheduleTimer.restart()
+            root.schedulePreviewWork()
         }
     }
 
@@ -432,9 +335,8 @@ Item {
         anchors { fill: parent; margins: grid.sideMargin }
         model: root.sectionModel
         clip: true
-        // With section delegates that each host a Repeater, delegate reuse can
-        // briefly paint stale section/item data during fast back-navigation +
-        // scroll. Disabling reuse here avoids the transient duplicated icons.
+        // Virtualize by row. Section/header geometry remains independent of
+        // Qt's delegate pool, while decoded thumbnails live in the provider cache.
         reuseItems: false
         cacheBuffer: Math.max(height * 2, tileHeight * 10)
         flickDeceleration: compactLayout ? 4200 : 3500
@@ -488,12 +390,12 @@ Item {
                 var tiles = block.flowRef.children || []
                 for (var tileIndex = 0; tileIndex < tiles.length; tileIndex++) {
                     var tile = tiles[tileIndex]
-                    if (!tile || !tile.modelData || tile.modelData.sourceIndex === undefined)
+                    if (!tile || tile.itemSourceIndex === undefined)
                         continue
                     var tilePosition = tile.mapToItem(grid, 0, 0)
                     if (tilePosition.y + tile.height < 0 || tilePosition.y > grid.height)
                         continue
-                    var sourceIndex = tile.modelData.sourceIndex
+                    var sourceIndex = tile.itemSourceIndex
                     if (firstSource < 0)
                         firstSource = sourceIndex
                     else
@@ -514,20 +416,21 @@ Item {
         }
 
         onContentYChanged: {
-            previewScheduleTimer.restart()
+            root.schedulePreviewWork()
             if (root.scrollSyncReady && !root.restoringScroll && root.trackedPath === AppState.currentPath)
                 AppState.rememberScrollPosition(root.trackedPath, "icon", contentY)
         }
+        onColumnsChanged: Qt.callLater(root.refreshAfterModelChange)
         onWidthChanged: {
-            previewScheduleTimer.restart()
+            root.schedulePreviewWork()
             root.applyPendingScrollRestore()
         }
         onHeightChanged: {
-            previewScheduleTimer.restart()
+            root.schedulePreviewWork()
             root.applyPendingScrollRestore()
         }
         onContentHeightChanged: root.applyPendingScrollRestore()
-        Component.onCompleted: previewScheduleTimer.restart()
+        Component.onCompleted: root.schedulePreviewWork()
 
         Timer { id: previewScheduleTimer; interval: 80; repeat: false; onTriggered: grid.scheduleVisible() }
 
@@ -595,11 +498,13 @@ Item {
         delegate: Item {
             id: sectionBlock
             required property string title
-            required property var items
+            required property int firstSourceIndex
+            required property int itemCount
+            required property bool lastInGroup
             readonly property var flowRef: sectionFlow
 
             width: grid.width
-            height: sectionHeader.height + sectionFlow.implicitHeight + 8
+            height: sectionHeader.height + (title !== "" ? 8 : 0) + grid.tileHeight + (lastInGroup ? 8 : 0)
 
             Text {
                 id: sectionHeader
@@ -609,6 +514,7 @@ Item {
                     top: parent.top
                 }
                 visible: title !== ""
+                height: visible ? implicitHeight : 0
                 text: title
                 color: Theme.accent
                 font.pixelSize: 12
@@ -626,32 +532,31 @@ Item {
                 spacing: 0
 
                 Repeater {
-                    model: sectionBlock.items
+                    model: sectionBlock.itemCount
 
                     delegate: Item {
                         id: tile
-                        required property var modelData
+                        required property int index
 
-                        readonly property int itemSourceIndex: modelData.sourceIndex
-                        readonly property string itemPath:  modelData.filePath
-                        readonly property string itemUrl:   modelData.fileUrl
-                        readonly property bool   itemIsDir: modelData.fileIsDir
-                        readonly property bool   itemExecutable: Boolean(modelData.fileExecutable)
-                        readonly property string itemName:  modelData.fileName
-                        readonly property string cachedIconName: modelData.fileIconName || ""
-                        readonly property var    itemIconNames: modelData.fileIconNames || []
-                        readonly property var    itemIconFileUrl: modelData.fileIconFileUrl || ""
-                        readonly property string itemIconFileVersion: modelData.fileIconFileVersion || ""
-                        readonly property var    itemEmblemNames: ModelAdapters.stringList(modelData.fileEmblemNames)
-                        readonly property int    modelRevision: AppState.fileModelRevision
-                        readonly property string livePreviewUrl: {
-                            if (itemSourceIndex < 0 || itemSourceIndex >= AppState.fileModel.count)
-                                return modelData.filePreviewUrl || ""
-                            var item = AppState.fileModel.get(itemSourceIndex)
-                            if (!item || item.filePath !== itemPath)
-                                return modelData.filePreviewUrl || ""
-                            return item.filePreviewUrl || ""
+                        readonly property int itemSourceIndex: sectionBlock.firstSourceIndex + index
+                        readonly property string itemPath: liveItem.filePath || ""
+                        readonly property string itemUrl: liveItem.fileUrl || ""
+                        readonly property bool itemIsDir: Boolean(liveItem.fileIsDir)
+                        readonly property bool itemExecutable: Boolean(liveItem.fileExecutable)
+                        readonly property string itemName: liveItem.fileName || ""
+                        readonly property var liveItem: {
+                            var revision = root.visualRevision
+                            if (itemSourceIndex >= 0 && itemSourceIndex < AppState.fileModel.count) {
+                                return AppState.fileModel.get(itemSourceIndex) || ({})
+                            }
+                            return ({})
                         }
+                        readonly property string cachedIconName: liveItem.fileIconName || ""
+                        readonly property var    itemIconNames: liveItem.fileIconNames || []
+                        readonly property var    itemIconFileUrl: liveItem.fileIconFileUrl || ""
+                        readonly property string itemIconFileVersion: liveItem.fileIconFileVersion || ""
+                        readonly property var    itemEmblemNames: ModelAdapters.stringList(liveItem.fileEmblemNames)
+                        readonly property string livePreviewUrl: liveItem.filePreviewUrl || ""
                         readonly property bool   isPreviewable: AppState.previewsEnabled &&
                                                                 !itemIsDir &&
                                                                 livePreviewUrl !== ""
@@ -664,9 +569,11 @@ Item {
                                                    hasPreview && activePreviewUrl ? activePreviewUrl : "",
                                                     AppState.richFileIconSource(itemPath, itemIsDir, itemExecutable, dragPreviewSize, cachedIconName, itemIconNames, itemIconFileUrl, itemIconFileVersion, root.effectiveDpr))
 
-                        onModelDataChanged: {
-                            activePreviewUrl = ""
-                            activePreviewUrl = Qt.binding(function() { return livePreviewUrl })
+                        onItemPathChanged: {
+                            // Reset pointer state when a row refers to a different file.
+                            dragging = false
+                            pressX = 0
+                            pressY = 0
                         }
 
                         property bool dragging: false
@@ -675,7 +582,7 @@ Item {
 
                         width: grid.tileWidth
                         height: grid.hlHeight + grid.tilePad * 2
-                        opacity: (AppState.isCutPathPending(itemPath) || modelData.fileHidden) ? 0.4 : 1.0
+                        opacity: (AppState.isCutPathPending(itemPath) || liveItem.fileHidden) ? 0.4 : 1.0
 
                         Rectangle {
                             id: hl
@@ -713,7 +620,8 @@ Item {
                                 anchors.centerIn: parent
                                 visible: tile.isPreviewable && status === Image.Ready
                                 width: tile.previewDisplaySize; height: tile.previewDisplaySize
-                                source: tile.activePreviewUrl
+                                source: tile.activePreviewUrl.toString() !== ""
+                                    ? "image://astrea-thumbnails/" + encodeURIComponent(tile.activePreviewUrl.toString()) : ""
                                 asynchronous: true
                                 cache: true
                                 smooth: true
