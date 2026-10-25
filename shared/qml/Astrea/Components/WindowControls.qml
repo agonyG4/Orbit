@@ -47,9 +47,11 @@ Row {
             enabled: !!controls.targetWindow
             focusPolicy: Qt.StrongFocus
             Accessible.name: actionLabel
-            ToolTip.visible: hovered
-            ToolTip.delay: 600
-            ToolTip.text: actionLabel
+
+            ControlToolTip {
+                visible: button.hovered && !button.down
+                text: button.actionLabel
+            }
 
             background: Rectangle {
                 anchors.centerIn: parent

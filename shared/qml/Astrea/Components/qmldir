@@ -32,3 +32,4 @@ TextLabel 1.0 TextLabel.qml
 DisplayLabel 1.0 DisplayLabel.qml
 Divider 1.0 Divider.qml
 WindowControls 1.0 WindowControls.qml
+ControlToolTip 1.0 ControlToolTip.qml
