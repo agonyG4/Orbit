@@ -457,7 +457,7 @@ Item {
 
             onPressed: function(mouse) {
                 // Let item delegates handle their own area
-                if (list.indexAt(mouse.x, mouse.y) !== -1) {
+                if (list.indexAt(mouse.x + list.contentX, mouse.y + list.contentY) !== -1) {
                     mouse.accepted = false
                     return
                 }
@@ -733,9 +733,7 @@ Item {
                         row.dragging = false
                         ViewShared.focusFileSurface(root)
                         AppState.handleSelection(
-                            itemName, itemSourceIndex,
-                            Boolean(mouse.modifiers & Qt.ControlModifier),
-                            Boolean(mouse.modifiers & Qt.ShiftModifier), true)
+                            itemName, itemSourceIndex, false, false, true)
                         root.resetActivationCandidate()
                         const pt = hover.mapToItem(contextMenu, mouse.x, mouse.y)
                         contextMenu.openAt(pt.x + 6, pt.y + 6, itemPath, itemIsDir, itemUrl)

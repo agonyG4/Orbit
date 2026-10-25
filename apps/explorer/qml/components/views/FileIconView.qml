@@ -253,7 +253,14 @@ Item {
 
     Connections {
         target: AppState.fileModel
-        function onCountChanged() { root.refreshAfterModelChange() }
+        function onCountChanged() {
+            // Cold navigation clears the native model while loading. Remove
+            // stale rows immediately instead of displaying empty file tiles.
+            if (AppState.fileModel.count === 0)
+                root.sectionModel.clear()
+            else
+                root.refreshAfterModelChange()
+        }
     }
 
     Connections {
@@ -438,7 +445,7 @@ Item {
             gesturePolicy: TapHandler.ReleaseWithinBounds
 
             onTapped: function(eventPoint, button) {
-                var idx = grid.indexAt(eventPoint.position.x, eventPoint.position.y)
+                var idx = grid.indexAt(eventPoint.position.x + grid.contentX, eventPoint.position.y + grid.contentY)
                 if (idx !== -1)
                     return
                 root.resetActivationCandidate()
@@ -454,7 +461,7 @@ Item {
             z: 2
 
             onPressed: function(mouse) {
-                if (grid.indexAt(mouse.x, mouse.y) !== -1) {
+                if (grid.indexAt(mouse.x + grid.contentX, mouse.y + grid.contentY) !== -1) {
                     mouse.accepted = false
                     return
                 }
@@ -672,9 +679,7 @@ Item {
                                     tile.dragging = false
                                     ViewShared.focusFileSurface(root)
                                     AppState.handleSelection(
-                                        itemName, itemSourceIndex,
-                                        Boolean(mouse.modifiers & Qt.ControlModifier),
-                                        Boolean(mouse.modifiers & Qt.ShiftModifier), true)
+                                        itemName, itemSourceIndex, false, false, true)
                                     root.resetActivationCandidate()
                                     const pt = tileMouse.mapToItem(contextMenu, mouse.x, mouse.y)
                                     contextMenu.openAt(pt.x + 6, pt.y + 6, itemPath, itemIsDir, itemUrl)

@@ -111,6 +111,11 @@ class IconViewRuntimeTest final : public QObject {
 private slots:
     void largeDateGroupHasBoundedLiveTilesDuringScroll();
     void thumbnailArrivalPreservesExistingTile();
+    void navigationDoesNotShowEmptyTiles();
+    void rightClickSelectsOnlyTarget_data();
+    void rightClickSelectsOnlyTarget();
+    void mouseSelectsFile_data();
+    void mouseSelectsFile();
     void wheelUsesSystemDefaults_data();
     void wheelUsesSystemDefaults();
 };
@@ -171,6 +176,105 @@ void IconViewRuntimeTest::thumbnailArrivalPreservesExistingTile()
     QQuickItem *preview = nullptr;
     QTRY_VERIFY((preview = thumbnailImage(first)) != nullptr);
     QTRY_COMPARE(preview->property("status").toInt(), 1); // Image.Ready
+}
+
+void IconViewRuntimeTest::navigationDoesNotShowEmptyTiles()
+{
+    ViewFixture fixture;
+    auto *view = fixture.load(30);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QVERIFY(!tiles(view).isEmpty());
+    const auto request = fixture.navigation.navigateTo(QStringLiteral("/other"));
+    QTest::qWait(30);
+    for (auto *tile : tiles(view))
+        QVERIFY2(!tile->property("itemPath").toString().isEmpty(), "Navigation left an empty placeholder tile on screen");
+    DirectoryEntry entry;
+    entry.fileName = QStringLiteral("new-folder");
+    entry.filePath = QStringLiteral("/other/new-folder");
+    entry.fileUrl = QUrl::fromLocalFile(entry.filePath);
+    entry.fileIsDir = true;
+    fixture.client.completeList(request, {entry});
+    QTRY_COMPARE(tiles(view).size(), 1);
+    QCOMPARE(tiles(view).first()->property("itemPath").toString(), entry.filePath);
+}
+
+void IconViewRuntimeTest::rightClickSelectsOnlyTarget_data()
+{
+    QTest::addColumn<QString>("viewFile");
+    QTest::addColumn<bool>("alreadySelected");
+    QTest::newRow("icons-new-target") << QStringLiteral("FileIconView.qml") << false;
+    QTest::newRow("icons-preserve-multiple") << QStringLiteral("FileIconView.qml") << true;
+    QTest::newRow("list-new-target") << QStringLiteral("FileListView.qml") << false;
+    QTest::newRow("list-preserve-multiple") << QStringLiteral("FileListView.qml") << true;
+}
+
+void IconViewRuntimeTest::rightClickSelectsOnlyTarget()
+{
+    QFETCH(QString, viewFile);
+    QFETCH(bool, alreadySelected);
+    ViewFixture fixture;
+    auto *view = fixture.load(30, viewFile);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTest::qWait(30);
+    auto items = tiles(view);
+    items.removeIf([](QQuickItem *item) { return item->property("itemPath").toString().isEmpty(); });
+    QVERIFY(items.size() > 2);
+    fixture.selection.selectByPath(items[0]->property("itemPath").toString());
+    auto *target = items[1];
+    if (alreadySelected)
+        fixture.selection.handleSelection(target->property("itemName").toString(), target->property("itemSourceIndex").toInt(), true, false, false);
+    const auto expected = alreadySelected ? fixture.selection.selectedPaths()
+        : QStringList{target->property("itemPath").toString()};
+    const auto point = target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint();
+    QTest::mousePress(&fixture.window, Qt::RightButton, Qt::ControlModifier, point);
+    QCOMPARE(fixture.selection.selectedPaths(), expected);
+    QTest::mouseRelease(&fixture.window, Qt::RightButton, Qt::ControlModifier, point);
+}
+
+void IconViewRuntimeTest::mouseSelectsFile_data()
+{
+    QTest::addColumn<QString>("viewFile");
+    QTest::addColumn<Qt::MouseButton>("button");
+    QTest::addColumn<bool>("scrolled");
+    QTest::newRow("left-top") << QStringLiteral("FileIconView.qml") << Qt::LeftButton << false;
+    QTest::newRow("right-top") << QStringLiteral("FileIconView.qml") << Qt::RightButton << false;
+    QTest::newRow("left-scrolled") << QStringLiteral("FileIconView.qml") << Qt::LeftButton << true;
+    QTest::newRow("right-scrolled") << QStringLiteral("FileIconView.qml") << Qt::RightButton << true;
+    QTest::newRow("list-right-top") << QStringLiteral("FileListView.qml") << Qt::RightButton << false;
+    QTest::newRow("list-right-scrolled") << QStringLiteral("FileListView.qml") << Qt::RightButton << true;
+    QTest::newRow("list-left-scrolled") << QStringLiteral("FileListView.qml") << Qt::LeftButton << true;
+}
+
+void IconViewRuntimeTest::mouseSelectsFile()
+{
+    QFETCH(QString, viewFile);
+    QFETCH(Qt::MouseButton, button);
+    QFETCH(bool, scrolled);
+    ViewFixture fixture;
+    auto *view = fixture.load(1000, viewFile);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    auto *surface = scrollSurface(view);
+    QVERIFY(surface);
+    if (scrolled)
+        surface->setProperty("contentY", 2500);
+    QTest::qWait(60);
+    QQuickItem *target = nullptr;
+    QPoint point;
+    for (auto *tile : tiles(view)) {
+        const auto center = tile->mapToScene(QPointF(tile->width() / 2, tile->height() / 2));
+        if (!tile->property("itemPath").toString().isEmpty() && center.y() > 40 && center.y() < 300) {
+            target = tile;
+            point = center.toPoint();
+            break;
+        }
+    }
+    QVERIFY(target);
+    const auto path = target->property("itemPath").toString();
+    QTest::mouseClick(&fixture.window, button, Qt::NoModifier, point);
+    QCOMPARE(fixture.selection.selectedPaths(), QStringList{path});
 }
 
 void IconViewRuntimeTest::wheelUsesSystemDefaults_data()

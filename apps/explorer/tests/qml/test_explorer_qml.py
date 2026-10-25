@@ -520,7 +520,6 @@ class ExplorerIconRenderingRegressionTests(unittest.TestCase):
             "            propagateComposedEvents: true",
             icon_view,
         )
-        self.assertIn("if (grid.indexAt(mouse.x, mouse.y) !== -1)", icon_view)
 
     def test_context_menu_close_does_not_reference_removed_submenu_state(self):
         context_menu = (
