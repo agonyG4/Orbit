@@ -582,7 +582,7 @@ Rectangle {
             }
         }
 
-        WindowControls {
+        UI.WindowControls {
             id: windowControls
             Layout.preferredWidth: implicitWidth
             Layout.preferredHeight: implicitHeight

@@ -875,7 +875,7 @@ install(DIRECTORY "${ASTREA_EXPLORER_RUNTIME_ROOT}/Apps/Explorer"
 install(DIRECTORY "${ASTREA_EXPLORER_RUNTIME_ROOT}/Core/components"
     DESTINATION "${ASTREA_INSTALL_RUNTIME_ROOT}/Core"
     FILES_MATCHING PATTERN "*.qml" PATTERN "*.js" PATTERN "qmldir"
-        PATTERN "*.json" PATTERN "*.svg" PATTERN "*.png"
+        PATTERN "*.json" PATTERN "*.svg" PATTERN "*.png" PATTERN "NOTICE"
         PATTERN "__pycache__" EXCLUDE
         PATTERN "*.pyc" EXCLUDE
         PATTERN "*.pyo" EXCLUDE)
@@ -895,7 +895,7 @@ install(DIRECTORY "${ASTREA_EXPLORER_RUNTIME_ROOT}/System/i18n"
 install(DIRECTORY "${ASTREA_EXPLORER_RUNTIME_ROOT}/Astrea/Components"
     DESTINATION "${ASTREA_INSTALL_RUNTIME_ROOT}/Astrea"
     FILES_MATCHING PATTERN "*.qml" PATTERN "*.js" PATTERN "qmldir"
-        PATTERN "*.json" PATTERN "*.svg" PATTERN "*.png"
+        PATTERN "*.json" PATTERN "*.svg" PATTERN "*.png" PATTERN "NOTICE"
         PATTERN "__pycache__" EXCLUDE
         PATTERN "*.pyc" EXCLUDE
         PATTERN "*.pyo" EXCLUDE)

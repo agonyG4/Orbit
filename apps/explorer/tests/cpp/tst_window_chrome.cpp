@@ -11,6 +11,7 @@ class WindowChromeTest final : public QObject
 private slots:
     void controlsChangeRealWindowState();
     void maximizeKeepsKeyboardFocus();
+    void sharedControlsUseCompactThemeArtwork();
     void resizeRegionsFollowWindowState();
 };
 
@@ -18,7 +19,7 @@ void WindowChromeTest::controlsChangeRealWindowState()
 {
     QQmlEngine engine;
     QQmlComponent component(&engine, QUrl::fromLocalFile(
-        QStringLiteral(ASTREA_EXPLORER_QML_ROOT "/components/layout/WindowControls.qml")));
+        QStringLiteral(ASTREA_SHARED_QML_ROOT "/WindowControls.qml")));
     QVERIFY2(component.isReady(), qPrintable(component.errorString()));
     std::unique_ptr<QObject> object(component.create());
     auto *controls = qobject_cast<QQuickItem *>(object.get());
@@ -57,7 +58,7 @@ void WindowChromeTest::maximizeKeepsKeyboardFocus()
 {
     QQmlEngine engine;
     QQmlComponent component(&engine, QUrl::fromLocalFile(
-        QStringLiteral(ASTREA_EXPLORER_QML_ROOT "/components/layout/WindowControls.qml")));
+        QStringLiteral(ASTREA_SHARED_QML_ROOT "/WindowControls.qml")));
     QVERIFY2(component.isReady(), qPrintable(component.errorString()));
     std::unique_ptr<QObject> object(component.create());
     auto *controls = qobject_cast<QQuickItem *>(object.get());
@@ -79,6 +80,37 @@ void WindowChromeTest::maximizeKeepsKeyboardFocus()
     QTRY_COMPARE(window.visibility(), QWindow::Maximized);
     QTest::keyClick(&window, Qt::Key_Space);
     QTRY_COMPARE(window.visibility(), QWindow::Windowed);
+}
+
+void WindowChromeTest::sharedControlsUseCompactThemeArtwork()
+{
+    QQmlEngine engine;
+    QQmlComponent component(&engine, QUrl::fromLocalFile(
+        QStringLiteral(ASTREA_SHARED_QML_ROOT "/WindowControls.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    std::unique_ptr<QObject> object(component.create());
+    auto *controls = qobject_cast<QQuickItem *>(object.get());
+    QVERIFY(controls);
+    QQuickWindow window;
+    controls->setParentItem(window.contentItem());
+    window.resize(300, 100);
+    window.show();
+    window.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QTRY_COMPARE(controls->implicitWidth(), 66);
+    int count = 0;
+    for (auto *button : controls->childItems()) {
+        if (!button->objectName().endsWith(QStringLiteral("WindowButton")))
+            continue;
+        ++count;
+        auto *artwork = button->findChild<QQuickItem *>(QStringLiteral("windowControlArtwork"));
+        QVERIFY(artwork);
+        QCOMPARE(artwork->width(), 16);
+        QCOMPARE(artwork->height(), 16);
+        QTRY_COMPARE(artwork->property("status").toInt(), 1); // Image.Ready
+        QVERIFY(artwork->property("source").toUrl().toString().contains(QStringLiteral("MacTahoe-Dark/assets/")));
+    }
+    QCOMPARE(count, 3);
 }
 
 void WindowChromeTest::resizeRegionsFollowWindowState()

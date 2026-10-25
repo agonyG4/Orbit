@@ -109,6 +109,7 @@ set_tests_properties(qml_warning_lifetime PROPERTIES
 qt_add_executable(tst_window_chrome tst_window_chrome.cpp)
 target_link_libraries(tst_window_chrome PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
 target_compile_definitions(tst_window_chrome PRIVATE
-    ASTREA_EXPLORER_QML_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../../qml")
+    ASTREA_EXPLORER_QML_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../../qml"
+    ASTREA_SHARED_QML_ROOT="${CMAKE_SOURCE_DIR}/shared/qml/Astrea/Components")
 add_test(NAME window_chrome COMMAND tst_window_chrome)
 set_tests_properties(window_chrome PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
