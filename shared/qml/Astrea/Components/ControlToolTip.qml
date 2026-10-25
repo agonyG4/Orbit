@@ -6,10 +6,10 @@ Controls.ToolTip {
     id: root
 
     delay: 600
-    leftPadding: 8
-    rightPadding: 8
-    topPadding: 4
-    bottomPadding: 4
+    leftPadding: 10
+    rightPadding: 10
+    topPadding: 6
+    bottomPadding: 6
     margins: 6
     x: parent ? (parent.width - width) / 2 : 0
     y: parent ? parent.height + 6 : 0
@@ -28,7 +28,7 @@ Controls.ToolTip {
         text: root.text
         color: Components.Theme.textPrimary
         font.family: Components.Theme.fontFamily
-        font.pixelSize: Components.Theme.fontSizeSmall
+        font.pixelSize: Components.Theme.fontSizeLarge
         font.weight: Components.Theme.fontWeightMedium
     }
 }
