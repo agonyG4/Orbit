@@ -339,8 +339,6 @@ Item {
         // Qt's delegate pool, while decoded thumbnails live in the provider cache.
         reuseItems: false
         cacheBuffer: Math.max(height * 2, tileHeight * 10)
-        flickDeceleration: compactLayout ? 4200 : 3500
-        maximumFlickVelocity: compactLayout ? 6200 : 8000
 
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -471,26 +469,19 @@ Item {
             }
         }
 
+        // Ordinary wheel/trackpad input is handled by ListView and system
+        // style hints. Intercept only Ctrl+wheel for the existing zoom shortcut.
         WheelHandler {
+            target: null
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            acceptedModifiers: Qt.ControlModifier
             onWheel: function(event) {
-                if (AppState.isPortalDialog) { event.accepted = false; return }
-
-                if (event.modifiers & Qt.ControlModifier) {
-                    event.angleDelta.y > 0 ? AppState.increaseZoom() : AppState.decreaseZoom()
-                    event.accepted = true
+                const delta = event.angleDelta.y || event.pixelDelta.y
+                if (AppState.isPortalDialog || delta === 0) {
+                    event.accepted = false
                     return
                 }
-
-                const maxY = Math.max(0, grid.contentHeight - grid.height)
-                if (event.pixelDelta.y !== 0) {
-                    grid.contentY = root.clamp(grid.contentY - event.pixelDelta.y * 1.1, 0, maxY)
-                } else if (event.angleDelta.y !== 0) {
-                    const notches = Math.max(1, Math.abs(event.angleDelta.y) / 120)
-                    const dir     = event.angleDelta.y > 0 ? -1 : 1
-                    grid.contentY = root.clamp(
-                        grid.contentY + dir * grid.tileHeight * 1.05 * notches, 0, maxY)
-                }
+                delta > 0 ? AppState.increaseZoom() : AppState.decreaseZoom()
                 event.accepted = true
             }
         }

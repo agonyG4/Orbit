@@ -490,20 +490,8 @@ Item {
                     return
                 }
 
-                // Forward pixel-delta directly (trackpad momentum); fall back to
-                // notch-based step for mice.
-                if (wheel.pixelDelta.y !== 0) {
-                    list.contentY = root.clamp(
-                        list.contentY - wheel.pixelDelta.y, 0,
-                        Math.max(0, list.contentHeight - list.height))
-                } else if (wheel.angleDelta.y !== 0) {
-                    const notches = Math.max(1, Math.abs(wheel.angleDelta.y) / 120)
-                    const dir     = wheel.angleDelta.y > 0 ? -1 : 1
-                    list.contentY = root.clamp(
-                        list.contentY + dir * root.rowHeight * 0.9 * notches, 0,
-                        Math.max(0, list.contentHeight - list.height))
-                }
-                wheel.accepted = true
+                // Let ListView honor the system wheel distance and touchpad physics.
+                wheel.accepted = false
             }
         }
 

@@ -1,4 +1,8 @@
 #include <QImage>
+#include <QGuiApplication>
+#include <QScopeGuard>
+#include <QStyleHints>
+#include <QWheelEvent>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -63,7 +67,7 @@ struct ViewFixture {
     std::unique_ptr<QObject> object;
     QString error;
 
-    QQuickItem *load(int count)
+    QQuickItem *load(int count, const QString &viewFile = QStringLiteral("FileIconView.qml"))
     {
         navigation.setSortField(QStringLiteral("date"));
         QVector<DirectoryEntry> entries;
@@ -82,7 +86,7 @@ struct ViewFixture {
         engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
         engine.addImageProvider(QStringLiteral("astrea-thumbnails"),
             new Astrea::Explorer::Native::Runtime::ThumbnailImageProvider);
-        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT "/Apps/Explorer/components/views/FileIconView.qml")));
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT "/Apps/Explorer/components/views/") + viewFile));
         if (!component.isReady()) {
             error = component.errorString();
             return nullptr;
@@ -107,6 +111,8 @@ class IconViewRuntimeTest final : public QObject {
 private slots:
     void largeDateGroupHasBoundedLiveTilesDuringScroll();
     void thumbnailArrivalPreservesExistingTile();
+    void wheelUsesSystemDefaults_data();
+    void wheelUsesSystemDefaults();
 };
 
 void IconViewRuntimeTest::largeDateGroupHasBoundedLiveTilesDuringScroll()
@@ -165,6 +171,50 @@ void IconViewRuntimeTest::thumbnailArrivalPreservesExistingTile()
     QQuickItem *preview = nullptr;
     QTRY_VERIFY((preview = thumbnailImage(first)) != nullptr);
     QTRY_COMPARE(preview->property("status").toInt(), 1); // Image.Ready
+}
+
+void IconViewRuntimeTest::wheelUsesSystemDefaults_data()
+{
+    QTest::addColumn<QString>("viewFile");
+    QTest::newRow("icons") << QStringLiteral("FileIconView.qml");
+    QTest::newRow("list") << QStringLiteral("FileListView.qml");
+}
+
+void IconViewRuntimeTest::wheelUsesSystemDefaults()
+{
+    QFETCH(QString, viewFile);
+    auto *hints = QGuiApplication::styleHints();
+    const int previousLines = hints->wheelScrollLines();
+    const auto restore = qScopeGuard([hints, previousLines] { hints->setWheelScrollLines(previousLines); });
+    QList<qreal> distances;
+    for (const int lines : {1, 5}) {
+        hints->setWheelScrollLines(lines);
+        ViewFixture fixture;
+        auto *view = fixture.load(1000, viewFile);
+        QVERIFY2(view, qPrintable(fixture.error));
+        QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+        auto *surface = scrollSurface(view);
+        QVERIFY(surface);
+        QQmlComponent baseline(&fixture.engine);
+        baseline.setData("import QtQuick\nListView {}", QUrl());
+        QVERIFY2(baseline.isReady(), qPrintable(baseline.errorString()));
+        std::unique_ptr<QObject> defaults(baseline.create());
+        QVERIFY(defaults);
+        QCOMPARE(surface->property("flickDeceleration"), defaults->property("flickDeceleration"));
+        QCOMPARE(surface->property("maximumFlickVelocity"), defaults->property("maximumFlickVelocity"));
+        QTest::qWait(50);
+        const qreal before = surface->property("contentY").toReal();
+        const QPointF local = surface->mapToScene(QPointF(surface->width() / 2, surface->height() / 2));
+        QWheelEvent wheel(local, fixture.window.mapToGlobal(local.toPoint()), {}, QPoint(0, -120),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&fixture.window, &wheel);
+        QTRY_VERIFY(surface->property("contentY").toReal() > before);
+        QTest::qWait(250);
+        distances.append(surface->property("contentY").toReal() - before);
+    }
+    QVERIFY2(distances[1] > distances[0] * 1.5,
+             qPrintable(QStringLiteral("1 line: %1; 5 lines: %2").arg(distances[0]).arg(distances[1])));
+
 }
 
 QTEST_MAIN(IconViewRuntimeTest)

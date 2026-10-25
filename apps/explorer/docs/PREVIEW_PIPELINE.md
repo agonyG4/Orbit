@@ -41,6 +41,11 @@ Metadata arrival updates those tiles in place, coalesced over a 16 ms interval;
 it does not replace a nested group model or clear Image sources. Viewport
 thumbnail requests are throttled at 80 ms and continue during scrolling.
 
+Ordinary mouse-wheel and touchpad input is delegated to ListView, including
+the system wheel-scroll-lines preference and default flick physics. Only
+Ctrl+wheel is intercepted for zoom; no tile-height multipliers override the
+system scroll distance.
+
 `ThumbnailImageProvider` keeps a per-engine, least-recently-used cache of
 decoded QImages with a 64 MiB cost limit. Reads/decoding run asynchronously.
 The key includes the full versioned thumbnail URL, PNG mtime/size and physical
