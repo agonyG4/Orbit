@@ -46,6 +46,7 @@ private slots:
     void delegatesQmlModelMutationsToNativeBoundary();
     void routesRecentOperationsToNativeBoundary();
     void delegatesPreviewSchedulingToNativeController();
+    void closingPreviewPanelKeepsThumbnailScheduling();
     void selectedUriListUsesCanonicalEncodingAndSelectionOrder();
     void projectsArchiveCompletionThroughFilesystemActionFinished();
     void resetsArchivePresentationStateAcrossOperations();
@@ -1162,6 +1163,36 @@ void AppStateFacadeTest::delegatesPreviewSchedulingToNativeController()
     QCOMPARE(
         fixture.client.utilityRequests().constLast().arguments,
         expectedSelectedArguments);
+}
+
+void AppStateFacadeTest::closingPreviewPanelKeepsThumbnailScheduling()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings(directory.filePath(QStringLiteral("explorer.conf")));
+    ExplorerSettingsController settingsController(&settings);
+    FacadeFixture fixture;
+    settingsController.bindNavigation(&fixture.navigation);
+    fixture.navigation.setPreviewController(&fixture.preview);
+    fixture.model.applyEntries({facadeSelectionEntry(
+        QStringLiteral("image.jpg"), QStringLiteral("/fixture/image.jpg"))}, 0);
+    AppStateFacade facade(facadeDependencies(fixture, &settingsController));
+
+    QVERIFY(!facade.showPreview());
+    QVERIFY(facade.previewsEnabled());
+    facade.setShowPreview(true);
+    facade.setShowPreview(false);
+    QVERIFY(facade.previewsEnabled());
+    facade.requestVisibleThumbnailRange(0, 0, 256);
+    QTRY_COMPARE(fixture.client.utilityRequests().size(), 1);
+
+    facade.setShowPreview(true);
+    facade.setPreviewsEnabled(false);
+    QVERIFY(facade.showPreview());
+    QVERIFY(!facade.previewsEnabled());
+    facade.setPreviewsEnabled(true);
+    QVERIFY(facade.previewsEnabled());
+    QVERIFY(facade.showPreview());
 }
 
 void AppStateFacadeTest::selectedUriListUsesCanonicalEncodingAndSelectionOrder()

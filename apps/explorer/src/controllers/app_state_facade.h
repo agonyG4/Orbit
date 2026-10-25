@@ -115,7 +115,7 @@ class AppStateFacade final : public QObject
     Q_PROPERTY(int fileModelRevision READ fileModelRevision NOTIFY fileModelRevisionChanged)
     Q_PROPERTY(bool fileModelFilling READ fileModelFilling NOTIFY loadingDirChanged)
     Q_PROPERTY(bool showPreview READ showPreview WRITE setShowPreview NOTIFY showPreviewChanged)
-    Q_PROPERTY(bool previewsEnabled READ previewsEnabled WRITE setPreviewsEnabled NOTIFY showPreviewChanged)
+    Q_PROPERTY(bool previewsEnabled READ previewsEnabled WRITE setPreviewsEnabled NOTIFY previewsEnabledChanged)
     Q_PROPERTY(QString viewMode READ viewMode WRITE setViewMode NOTIFY viewModeChanged)
     Q_PROPERTY(QString sortField READ sortField WRITE setSortField NOTIFY sortFieldChanged)
     Q_PROPERTY(bool sortAsc READ sortAsc WRITE setSortAsc NOTIFY sortAscChanged)
@@ -543,6 +543,7 @@ signals:
     void lastSelectedIndexChanged();
     void fileModelRevisionChanged();
     void showPreviewChanged();
+    void previewsEnabledChanged();
     void viewModeChanged();
     void sortFieldChanged();
     void sortAscChanged();
@@ -588,6 +589,7 @@ private:
     DirectoryModel *m_model = nullptr;
     PreviewController *m_previewController = nullptr;
     ExplorerSettingsController *m_settingsController = nullptr;
+    bool m_showPreview = false;
     SidebarFavoritesController *m_sidebarFavorites = nullptr;
     ArchiveController *m_archive = nullptr;
     FileOperationsController *m_fileOperations = nullptr;

@@ -94,13 +94,14 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
             &NavigationController::listingOptionsChanged,
             this,
             [this]() {
-                emit showPreviewChanged();
                 emit sortFieldChanged();
                 emit sortAscChanged();
                 emit showHiddenChanged();
                 emit foldersFirstChanged();
             });
     }
+    connect(m_navigation, &NavigationController::listingOptionsChanged,
+            this, &AppStateFacade::previewsEnabledChanged);
     if (m_sidebarFavorites != nullptr) {
         connect(m_sidebarFavorites, &SidebarFavoritesController::favoritesJsonChanged, this, &AppStateFacade::sidebarFavoritesJsonChanged);
         connect(m_sidebarFavorites, &SidebarFavoritesController::hiddenDefaultFavoritesJsonChanged, this, &AppStateFacade::sidebarHiddenDefaultFavoritesJsonChanged);
@@ -676,12 +677,12 @@ bool AppStateFacade::fileModelFilling() const
 
 bool AppStateFacade::showPreview() const
 {
-    return m_settingsController == nullptr ? m_navigation->previews() : m_settingsController->showPreview();
+    return m_settingsController == nullptr ? m_showPreview : m_settingsController->showPreview();
 }
 
 bool AppStateFacade::previewsEnabled() const
 {
-    return showPreview();
+    return m_navigation->previews();
 }
 
 QString AppStateFacade::viewMode() const
@@ -1023,22 +1024,23 @@ bool AppStateFacade::wallpaperApplyRunning() const { return m_wallpaperApplyRunn
 
 void AppStateFacade::setShowPreview(bool showPreviewValue)
 {
-    if (m_previewController != nullptr) {
-        m_previewController->setEnabled(showPreviewValue);
-    }
     if (m_settingsController != nullptr) {
         m_settingsController->setShowPreview(showPreviewValue);
         return;
     }
-    if (m_navigation->previews() == showPreviewValue) {
+    if (m_showPreview == showPreviewValue) {
         return;
     }
-    m_navigation->setPreviews(showPreviewValue);
+    m_showPreview = showPreviewValue;
+    emit showPreviewChanged();
 }
 
 void AppStateFacade::setPreviewsEnabled(bool enabled)
 {
-    setShowPreview(enabled);
+    if (m_previewController != nullptr) {
+        m_previewController->setEnabled(enabled);
+    }
+    m_navigation->setPreviews(enabled);
 }
 
 void AppStateFacade::setViewMode(const QString &viewModeValue)

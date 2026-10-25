@@ -12,6 +12,12 @@ debounce timers around visibility changes. It does not own thumbnail
 generation, directory-offset warming, extension allowlists, cache paths, or
 retry policy.
 
+The details sidebar (`showPreview`) and folder thumbnails (`previewsEnabled`)
+are independent. Hiding the sidebar must not disable thumbnail scheduling or
+thumbnail rendering in the grid/list. Thumbnails are enabled by default for
+local files; the explicit `previewsEnabled` switch controls the native
+scheduler independently of the persisted sidebar visibility setting.
+
 ## Lifecycle
 
 NavigationController advances a preview generation whenever the active

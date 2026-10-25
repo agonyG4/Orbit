@@ -20,6 +20,7 @@ class ExplorerSettingsControllerTest final : public QObject
 
 private slots:
     void startupSettingsApplyToNavigationAndDevice();
+    void previewPanelDoesNotDisableThumbnails();
     void navigationChangesPersist();
     void controllerSettingsWritesPersist();
     void zoomLevelIsClamped();
@@ -77,6 +78,28 @@ void ExplorerSettingsControllerTest::startupSettingsApplyToNavigationAndDevice()
     QCOMPARE(fixture.navigation.foldersFirst(), false);
     QVERIFY(fixture.devices.isAutoMount(QStringLiteral("usb-1")));
     QCOMPARE(fixture.devices.autoMountDeviceIdsJson(), QStringLiteral("[\"usb-1\"]"));
+}
+
+void ExplorerSettingsControllerTest::previewPanelDoesNotDisableThumbnails()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    SettingsFixture fixture;
+    ExplorerSettingsController controller(&settings);
+    controller.bindNavigation(&fixture.navigation);
+
+    QVERIFY(!controller.showPreview());
+    QVERIFY(fixture.navigation.previews());
+    controller.setShowPreview(true);
+    controller.setShowPreview(false);
+    QVERIFY(fixture.navigation.previews());
+    QVERIFY(!settings.load().showPreview);
+
+    controller.setShowPreview(true);
+    fixture.navigation.setPreviews(false);
+    QVERIFY(controller.showPreview());
+    QVERIFY(settings.load().showPreview);
 }
 
 void ExplorerSettingsControllerTest::navigationChangesPersist()
