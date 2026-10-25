@@ -72,6 +72,7 @@ public:
     int removePaths(const QStringList &paths, quint64 generation);
     static QVector<DirectoryEntry> entriesFromVariantList(const QVariantList &items);
     QVector<QString> paths() const;
+    QVector<DirectoryEntry> entries() const;
 
     quint64 generation() const;
 

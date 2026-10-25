@@ -169,6 +169,9 @@ private:
     void setCurrentPath(const QString &path);
     void setLoading(bool loading);
     void setLoadError(const QString &error);
+    QString directoryCacheKey(const QString &path) const;
+    void rememberDisplayedDirectory();
+    void discardCachedDirectory(const QString &key);
 
     IRustBackendClient *m_client = nullptr;
     DirectoryModel *m_model = nullptr;
@@ -182,6 +185,9 @@ private:
     QTimer m_visualMetadataTimer;
     BackendRequestId m_activeRequest = 0;
     quint64 m_generation = 0;
+    QHash<QString, QVector<DirectoryEntry>> m_directoryCache;
+    QStringList m_directoryCacheOrder;
+    QString m_displayedDirectoryKey;
     QString m_currentPath;
     QStringList m_history;
     int m_historyIndex = -1;

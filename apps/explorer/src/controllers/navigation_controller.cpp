@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QVariantMap>
 #include <QUrl>
 
@@ -597,11 +598,57 @@ int NavigationController::removePathsFromFileModel(const QStringList &paths)
     return m_model->removePaths(paths, m_generation);
 }
 
+QString NavigationController::directoryCacheKey(const QString &path) const
+{
+    if (!QDir::isAbsolutePath(path) || isRemotePath(path)) {
+        return {};
+    }
+    const QJsonArray key {path, m_showHidden, m_sortField, m_sortAscending,
+                          m_foldersFirst, m_previews};
+    return QString::fromUtf8(QJsonDocument(key).toJson(QJsonDocument::Compact));
+}
+
+void NavigationController::discardCachedDirectory(const QString &key)
+{
+    m_directoryCache.remove(key);
+    m_directoryCacheOrder.removeAll(key);
+}
+
+void NavigationController::rememberDisplayedDirectory()
+{
+    if (m_displayedDirectoryKey.isEmpty()) {
+        return;
+    }
+    const auto entries = m_model->entries();
+    discardCachedDirectory(m_displayedDirectoryKey);
+    // Bound both the number of directories and the total number of cached rows.
+    if (entries.size() > 5000) {
+        return;
+    }
+    m_directoryCache.insert(m_displayedDirectoryKey, entries);
+    m_directoryCacheOrder.append(m_displayedDirectoryKey);
+    qsizetype totalEntries = 0;
+    for (auto it = m_directoryCache.cbegin(); it != m_directoryCache.cend(); ++it) {
+        totalEntries += it.value().size();
+    }
+    while (m_directoryCacheOrder.size() > 8 || totalEntries > 20000) {
+        const QString oldest = m_directoryCacheOrder.constFirst();
+        totalEntries -= m_directoryCache.value(oldest).size();
+        discardCachedDirectory(oldest);
+    }
+}
+
 BackendRequestId NavigationController::startList(const QString &path)
 {
+    rememberDisplayedDirectory();
+    m_displayedDirectoryKey.clear();
     cancelVisualMetadata();
     const quint64 generation = ++m_generation;
-    setLoading(true);
+    const QString cacheKey = directoryCacheKey(path);
+    const bool cached = !cacheKey.isEmpty() && m_directoryCache.contains(cacheKey);
+    if (!cached) {
+        setLoading(true);
+    }
     setLoadError(QString());
     m_remoteDirectoryActive = isRemotePath(path);
     emit remoteStateChanged();
@@ -630,7 +677,15 @@ BackendRequestId NavigationController::startList(const QString &path)
         return requestId;
     }
 
-    m_model->applyEntries({}, generation);
+    if (cached) {
+        m_directoryCacheOrder.removeAll(cacheKey);
+        m_directoryCacheOrder.append(cacheKey);
+        m_displayedDirectoryKey = cacheKey;
+        m_model->applyEntries(m_directoryCache.value(cacheKey), generation);
+        setLoading(false);
+    } else {
+        m_model->applyEntries({}, generation);
+    }
 
     ListRequest request;
     request.path = path;
@@ -649,6 +704,8 @@ BackendRequestId NavigationController::startSearch(
     const QString &root,
     const QString &query)
 {
+    rememberDisplayedDirectory();
+    m_displayedDirectoryKey.clear();
     cancelVisualMetadata();
     const quint64 generation = ++m_generation;
     setLoading(true);
@@ -931,7 +988,32 @@ void NavigationController::handleListReady(
 
     m_activeRequest = 0;
     updateRemoteState(entries);
-    m_model->applyEntries(entries, pending.generation);
+    QVector<DirectoryEntry> refreshed = entries;
+    if (m_remoteDirectoryActive) {
+        discardCachedDirectory(directoryCacheKey(pending.path));
+    }
+    const QString cacheKey = m_remoteDirectoryActive ? QString() : directoryCacheKey(pending.path);
+    if (!cacheKey.isEmpty() && m_displayedDirectoryKey == cacheKey) {
+        QHash<QString, DirectoryEntry> previous;
+        for (const auto &entry : m_model->entries()) {
+            if (!entry.filePreviewUrl.isEmpty()) {
+                previous.insert(entry.filePath, entry);
+            }
+        }
+        for (auto &entry : refreshed) {
+            const auto old = previous.constFind(entry.filePath);
+            if (old != previous.cend() && !entry.fileRemote && !entry.fileMetadataLimited
+                && entry.fileIsDir == old->fileIsDir
+                && entry.fileIsSymlink == old->fileIsSymlink
+                && entry.fileSymlinkBroken == old->fileSymlinkBroken
+                && entry.fileModified == old->fileModified && entry.fileSize == old->fileSize
+                && entry.filePreviewUrl.isEmpty()) {
+                entry.filePreviewUrl = old->filePreviewUrl;
+            }
+        }
+    }
+    m_displayedDirectoryKey = cacheKey;
+    m_model->applyEntries(std::move(refreshed), pending.generation);
     setLoading(false);
     setLoadError(QString());
 }
@@ -1044,6 +1126,10 @@ void NavigationController::handleBackendFailure(const BackendError &error)
     }
 
     m_activeRequest = 0;
+    if (pending.kind == RequestKind::List) {
+        discardCachedDirectory(directoryCacheKey(pending.path));
+    }
+    m_displayedDirectoryKey.clear();
     m_model->applyEntries({}, pending.generation);
     setLoading(false);
     setLoadError(error.message);

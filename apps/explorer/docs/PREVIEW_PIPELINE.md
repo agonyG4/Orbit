@@ -18,6 +18,21 @@ thumbnail rendering in the grid/list. Thumbnails are enabled by default for
 local files; the explicit `previewsEnabled` switch controls the native
 scheduler independently of the persisted sidebar visibility setting.
 
+## Returning to a local directory
+
+Navigation retains snapshots of recently visited local directories, including
+already hydrated icons and thumbnail URLs. On return, it restores the snapshot
+in the current generation immediately and re-lists the directory in the
+background. The visible view stays available rather than clearing to Loading.
+Fresh results replace the listing; thumbnail URLs survive only when the path,
+mtime, size and symlink state still match. Listing errors clear the snapshot.
+
+The cache is partitioned by path, hidden-file preference, sort order, folders
+first and thumbnail preference. It retains at most eight directories and
+20,000 rows total, skipping individual directories larger than 5,000 rows.
+Search, Recent, Trash and remote listings are excluded. A refreshed directory
+that turns out to be remote invalidates any earlier local snapshot.
+
 ## Lifecycle
 
 NavigationController advances a preview generation whenever the active

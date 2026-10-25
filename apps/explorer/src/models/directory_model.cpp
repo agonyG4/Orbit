@@ -420,6 +420,11 @@ bool DirectoryModel::entryForPath(const QString &filePath, DirectoryEntry *entry
     return false;
 }
 
+QVector<DirectoryEntry> DirectoryModel::entries() const
+{
+    return m_entries;
+}
+
 void DirectoryModel::setEntries(QVector<DirectoryEntry> entries, quint64 generation)
 {
     applyEntries(std::move(entries), generation);

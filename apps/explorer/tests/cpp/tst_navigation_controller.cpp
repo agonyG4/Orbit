@@ -22,6 +22,13 @@ class NavigationControllerTest final : public QObject
 
 private slots:
     void rejectsLateNavigationResult();
+    void returningToDirectoryRestoresHydratedEntriesImmediately();
+    void refreshedSourceDropsCachedThumbnail();
+    void directoryCacheSeparatesListingOptions();
+    void failedRefreshInvalidatesCachedDirectory();
+    void searchResultsDoNotReplaceDirectoryCache();
+    void directoryCacheEvictsLeastRecentlyUsedEntries();
+    void remoteRevalidationDiscardsPreviouslyLocalCache();
     void cancelsSupersededSearch();
     void preservesTabsAndHistory();
     void reportsInaccessiblePath();
@@ -84,6 +91,151 @@ void NavigationControllerTest::rejectsLateNavigationResult()
     QCOMPARE(navigation.currentPath(), QStringLiteral("/B"));
     QCOMPARE(model.paths(), QVector<QString>({QStringLiteral("/B/b.txt")}));
     QCOMPARE(navigation.loadError(), QString());
+}
+
+void NavigationControllerTest::returningToDirectoryRestoresHydratedEntriesImmediately()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    auto entry = navigationEntry(QStringLiteral("photo.jpg"), QStringLiteral("/A/photo.jpg"));
+    entry.fileSize = 100;
+    const auto first = navigation.navigateTo(QStringLiteral("/A"));
+    client.completeList(first, {entry});
+    QTRY_VERIFY(!navigation.loading());
+    const QUrl thumbnail(QStringLiteral("file:///cache/photo.png"));
+    QVERIFY(model.updatePreview(entry.filePath, thumbnail, model.generation()));
+
+    const auto second = navigation.navigateTo(QStringLiteral("/B"));
+    client.completeList(second, {});
+    QTRY_VERIFY(!navigation.loading());
+    const auto refresh = navigation.navigateTo(QStringLiteral("/A"));
+    // No backend completion/event-loop turn is needed to display the cached view.
+    QVERIFY(!navigation.loading());
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), thumbnail);
+    QVERIFY(refresh != 0); // Cached views are still revalidated.
+    client.completeList(refresh, {entry, navigationEntry(QStringLiteral("new.txt"), QStringLiteral("/A/new.txt"))});
+    QTRY_COMPARE(model.count(), 2);
+    QCOMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), thumbnail);
+}
+
+void NavigationControllerTest::refreshedSourceDropsCachedThumbnail()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    auto entry = navigationEntry(QStringLiteral("photo.jpg"), QStringLiteral("/A/photo.jpg"));
+    entry.fileSize = 100;
+    entry.filePreviewUrl = QUrl(QStringLiteral("file:///cache/old.png"));
+    client.completeList(navigation.navigateTo(QStringLiteral("/A")), {entry});
+    QTRY_VERIFY(!navigation.loading());
+    client.completeList(navigation.navigateTo(QStringLiteral("/B")), {});
+    QTRY_VERIFY(!navigation.loading());
+    const auto refresh = navigation.navigateTo(QStringLiteral("/A"));
+    QCOMPARE(model.count(), 1);
+    entry.fileSize = 200;
+    entry.filePreviewUrl = QUrl();
+    client.completeList(refresh, {entry});
+    QTRY_COMPARE(model.get(0).value(QStringLiteral("fileSize")).toLongLong(), 200);
+    QVERIFY(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl().isEmpty());
+}
+
+void NavigationControllerTest::directoryCacheSeparatesListingOptions()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    client.completeList(navigation.navigateTo(QStringLiteral("/A")),
+                        {navigationEntry(QStringLiteral("visible.txt"), QStringLiteral("/A/visible.txt"))});
+    QTRY_VERIFY(!navigation.loading());
+    navigation.setShowHidden(true);
+    QVERIFY(navigation.loading());
+    QCOMPARE(model.count(), 0);
+}
+
+void NavigationControllerTest::failedRefreshInvalidatesCachedDirectory()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    client.completeList(navigation.navigateTo(QStringLiteral("/A")),
+                        {navigationEntry(QStringLiteral("a.txt"), QStringLiteral("/A/a.txt"))});
+    QTRY_VERIFY(!navigation.loading());
+    client.completeList(navigation.navigateTo(QStringLiteral("/B")), {});
+    QTRY_VERIFY(!navigation.loading());
+    const auto refresh = navigation.navigateTo(QStringLiteral("/A"));
+    QCOMPARE(model.count(), 1);
+    BackendError error;
+    error.requestId = refresh;
+    error.message = QStringLiteral("Permission denied");
+    client.failRequest(refresh, QStringLiteral("permission_denied"), error.message);
+    QTRY_COMPARE(navigation.loadError(), error.message);
+    QCOMPARE(model.count(), 0);
+    navigation.navigateTo(QStringLiteral("/B"));
+    navigation.navigateTo(QStringLiteral("/A"));
+    QVERIFY(navigation.loading());
+    QCOMPARE(model.count(), 0);
+}
+
+void NavigationControllerTest::searchResultsDoNotReplaceDirectoryCache()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    client.completeList(navigation.navigateTo(QStringLiteral("/A")),
+                        {navigationEntry(QStringLiteral("all.txt"), QStringLiteral("/A/all.txt"))});
+    QTRY_VERIFY(!navigation.loading());
+    client.completeSearch(navigation.submitSearch(QStringLiteral("/A"), QStringLiteral("query")),
+                          {navigationEntry(QStringLiteral("query.txt"), QStringLiteral("/A/query.txt"))});
+    QTRY_VERIFY(!navigation.loading());
+    client.completeList(navigation.navigateTo(QStringLiteral("/B")), {});
+    QTRY_VERIFY(!navigation.loading());
+    navigation.navigateTo(QStringLiteral("/A"));
+    QCOMPARE(model.paths(), QVector<QString>({QStringLiteral("/A/all.txt")}));
+}
+
+void NavigationControllerTest::directoryCacheEvictsLeastRecentlyUsedEntries()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    for (int i = 0; i < 9; ++i) {
+        const auto path = QStringLiteral("/folder-%1").arg(i);
+        client.completeList(navigation.navigateTo(path),
+                            {navigationEntry(QStringLiteral("file.txt"), path + QStringLiteral("/file.txt"))});
+        QTRY_VERIFY(!navigation.loading());
+    }
+    navigation.navigateTo(QStringLiteral("/folder-0"));
+    QVERIFY(navigation.loading());
+    QCOMPARE(model.count(), 0);
+}
+
+void NavigationControllerTest::remoteRevalidationDiscardsPreviouslyLocalCache()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    auto entry = navigationEntry(QStringLiteral("file.txt"), QStringLiteral("/A/file.txt"));
+    client.completeList(navigation.navigateTo(QStringLiteral("/A")), {entry});
+    QTRY_VERIFY(!navigation.loading());
+    client.completeList(navigation.navigateTo(QStringLiteral("/B")), {});
+    QTRY_VERIFY(!navigation.loading());
+    const auto refresh = navigation.navigateTo(QStringLiteral("/A"));
+    entry.fileRemote = true;
+    client.completeList(refresh, {entry});
+    QTRY_VERIFY(navigation.remoteDirectoryActive());
+    navigation.navigateTo(QStringLiteral("/B"));
+    navigation.navigateTo(QStringLiteral("/A"));
+    QVERIFY(navigation.loading());
+    QCOMPARE(model.count(), 0);
 }
 
 void NavigationControllerTest::cancelsSupersededSearch()
