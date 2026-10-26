@@ -1,8 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use gio::prelude::*;
+
+use crate::visual_icon::{
+    append_icon_names, normalize_icon, normalize_icon_and_emblems, normalize_themed_icon,
+    NormalizedIcon,
+};
 
 const MAX_BATCH_SIZE: usize = 64;
 const MAX_ARGUMENT_BYTES: usize = 256 * 1024;
@@ -12,12 +16,6 @@ const GIO_ATTRIBUTES: &str = concat!(
     "metadata::custom-icon,metadata::custom-icon-name,metadata::emblems"
 );
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct NormalizedIcon {
-    pub names: Vec<String>,
-    pub file_url: Option<String>,
-    pub file_version: Option<String>,
-}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct VisualMetadata {
@@ -167,35 +165,7 @@ fn resolve_custom_icon_file(item: &gio::File, path: &Path, raw: &str) -> Option<
     icon_path.is_file().then_some(icon_file)
 }
 
-fn normalize_icon(icon: &gio::Icon, path: &Path) -> NormalizedIcon {
-    if let Some(themed) = icon.downcast_ref::<gio::ThemedIcon>() {
-        return NormalizedIcon {
-            names: normalize_themed_icon(themed),
-            ..NormalizedIcon::default()
-        };
-    }
-    if let Some(file_icon) = icon.downcast_ref::<gio::FileIcon>() {
-        return normalize_file_icon(file_icon, path);
-    }
-    if let Some(emblemed) = icon.downcast_ref::<gio::EmblemedIcon>() {
-        return normalize_icon(&emblemed.icon(), path);
-    }
-    NormalizedIcon::default()
-}
 
-fn normalize_icon_and_emblems(icon: &gio::Icon, path: &Path) -> (NormalizedIcon, Vec<String>) {
-    if let Some(emblemed) = icon.downcast_ref::<gio::EmblemedIcon>() {
-        let mut emblems = Vec::new();
-        for emblem in emblemed.emblems() {
-            let normalized = normalize_icon(&emblem.icon(), path);
-            if let Some(name) = normalized.names.first() {
-                append_icon_names(&mut emblems, vec![name.clone()]);
-            }
-        }
-        return (normalize_icon(&emblemed.icon(), path), emblems);
-    }
-    (normalize_icon(icon, path), Vec::new())
-}
 
 fn normalize_visual_icon_with_emblems(
     custom: Option<&gio::Icon>,
@@ -219,34 +189,7 @@ fn normalize_visual_icon_with_emblems(
         .unwrap_or_default()
 }
 
-fn normalize_file_icon(icon: &gio::FileIcon, _path: &Path) -> NormalizedIcon {
-    let file = icon.file();
-    if !file.is_native() {
-        return NormalizedIcon::default();
-    }
-    let Some(path) = file.path() else {
-        return NormalizedIcon::default();
-    };
-    if !path.is_file() {
-        return NormalizedIcon::default();
-    }
-    let Some(version) = file_version(&path) else {
-        return NormalizedIcon::default();
-    };
-    NormalizedIcon {
-        names: Vec::new(),
-        file_url: Some(file.uri().to_string()),
-        file_version: Some(version),
-    }
-}
 
-fn normalize_themed_icon(icon: &gio::ThemedIcon) -> Vec<String> {
-    icon.names()
-        .into_iter()
-        .map(|name| name.to_string())
-        .filter(|name| !name.trim().is_empty())
-        .collect()
-}
 
 fn normalize_custom_themed_name(
     custom_name: Option<&str>,
@@ -265,13 +208,6 @@ fn normalize_custom_themed_name(
     }
 }
 
-fn append_icon_names(names: &mut Vec<String>, candidates: Vec<String>) {
-    for name in candidates {
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-}
 
 fn canonical_emblem_key(name: &str) -> String {
     name.trim()
@@ -310,16 +246,6 @@ fn automatic_emblem_names(info: &gio::FileInfo, is_symlink: bool, path: &Path) -
     automatic
 }
 
-fn file_version(path: &Path) -> Option<String> {
-    let metadata = fs::metadata(path).ok()?;
-    let modified = metadata
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
-    Some(format!("{modified}-{}", metadata.len()))
-}
 
 fn trash_root() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
@@ -378,6 +304,65 @@ fn visual_metadata_to_json(item: &VisualMetadata) -> String {
 mod tests {
     use super::*;
     use std::fs;
+
+    // The listing names icons without the metadata pass, so it must agree with the pass for every common entry.
+    #[test]
+    fn listing_icon_names_match_the_metadata_pass() {
+        let dir = std::env::temp_dir().join(format!("explorer-icon-parity-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut paths = Vec::new();
+        // An empty file: GIO names it by its emptiness, so the listing must query it too.
+        let empty = dir.join("empty.mp4");
+        fs::write(&empty, b"").unwrap();
+        paths.push(empty);
+        for name in [
+            "photo.png",
+            "report.pdf",
+            "notes.txt",
+            "archive.zip",
+            "clip.mp4",
+            "song.mp3",
+            "page.html",
+            "data.json",
+            "image.JPG",
+            "shot.webp",
+            "script.sh",
+            "README",
+            "Makefile",
+            "unknown.xyz9",
+        ] {
+            let path = dir.join(name);
+            fs::write(&path, b"not sniffed by the listing").unwrap();
+            paths.push(path);
+        }
+        let plain_folder = dir.join("plain-folder");
+        fs::create_dir_all(&plain_folder).unwrap();
+        paths.push(plain_folder);
+        // The XDG special folders and the home folder are the directories GIO gives their own icons.
+        for directory in [
+            gio::glib::user_special_dir(gio::glib::UserDirectory::Downloads),
+            gio::glib::user_special_dir(gio::glib::UserDirectory::Pictures),
+            Some(gio::glib::home_dir()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if directory.is_dir() {
+                paths.push(directory);
+            }
+        }
+
+        for path in &paths {
+            let is_dir = path.is_dir();
+            let size = if is_dir { 0 } else { fs::metadata(path).unwrap().len() };
+            let listed = crate::visual_icon::listing_icon_names(path, is_dir, false, size);
+            let metadata = query_visual_metadata(&path.to_string_lossy()).icon.names;
+            assert!(!listed.is_empty(), "no listing icon for {}", path.display());
+            assert_eq!(listed, metadata, "listing and metadata icons differ for {}", path.display());
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn themed_icon_normalization_preserves_gio_name_order() {

@@ -529,7 +529,7 @@ BackendRequestId NavigationController::refreshCurrentFolder()
     if (m_searchActive) {
         return startSearch(m_searchRoot, m_searchQuery);
     }
-    return startList(m_currentPath);
+    return startList(m_currentPath, true);
 }
 
 bool NavigationController::replaceFileModel(const QVariantList &items)
@@ -642,17 +642,21 @@ void NavigationController::rememberDisplayedDirectory()
     }
 }
 
-BackendRequestId NavigationController::startList(const QString &path)
+BackendRequestId NavigationController::startList(const QString &path, bool refreshing)
 {
+    // Refreshing the folder on screen keeps its rows until the new listing arrives; it never blanks the view.
+    refreshing = refreshing && m_model->count() > 0 && !m_searchActive;
     rememberDisplayedDirectory();
     m_displayedDirectoryKey.clear();
     cancelVisualMetadata();
     const quint64 generation = ++m_generation;
     const QString cacheKey = directoryCacheKey(path);
     const bool cached = !cacheKey.isEmpty() && m_directoryCache.contains(cacheKey);
-    // Readiness is per navigation: a cold folder must earn its first screen again, a cached one is ready.
-    m_awaitingInitialMetadata = false;
-    setInitialContentReady(cached, cached ? QStringLiteral("cached") : QStringLiteral("cold"));
+    // Readiness is per navigation: a cold folder must earn its first screen again, a cached or refreshed one
+    // already has its rows on screen.
+    setInitialContentReady(
+        cached || refreshing,
+        cached ? QStringLiteral("cached") : refreshing ? QStringLiteral("refresh") : QStringLiteral("cold"));
     if (!cached) {
         setLoading(true);
     }
@@ -696,6 +700,9 @@ BackendRequestId NavigationController::startList(const QString &path)
         Astrea::Explorer::Native::Runtime::StartupTrace::mark(
             QStringLiteral("nav.cached_entries_applied"),
             QStringLiteral("gen=%1 entries=%2").arg(generation).arg(m_model->count()));
+    } else if (refreshing) {
+        Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+            QStringLiteral("nav.refresh_keeps_rows"), QStringLiteral("gen=%1 rows=%2").arg(generation).arg(m_model->count()));
     } else {
         m_model->applyEntries({}, generation);
         Astrea::Explorer::Native::Runtime::StartupTrace::mark(
@@ -1037,21 +1044,16 @@ void NavigationController::handleListReady(
         QStringLiteral("gen=%1 entries=%2").arg(pending.generation).arg(m_model->count()));
     setLoading(false);
     setLoadError(QString());
-    if (!m_initialContentReady && !m_remoteDirectoryActive) {
-        // Only the first screen decides when the window may show; rows beyond it load later.
+    if (!m_initialContentReady) {
+        // The listing already names every entry's icon, so the first screen is complete as soon as it is applied.
+        // The first-screen metadata pass follows as a silent refinement (custom icons, emblems, access flags),
+        // requested now rather than after the view's debounced scheduling.
         constexpr int firstScreenRows = 64;
         const int rows = qMin(m_model->count(), firstScreenRows);
-        bool needsMetadata = false;
-        for (int row = 0; row < rows && !needsMetadata; ++row) {
-            needsMetadata = rowNeedsVisualMetadata(row);
-        }
-        if (needsMetadata) {
-            // Ask now rather than waiting for the QML view's debounced scheduling, which adds ~80 ms.
-            m_awaitingInitialMetadata = true;
+        if (rows > 0) {
             requestFileVisualMetadata(0, rows - 1);
-        } else {
-            completeInitialContent(QStringLiteral("no_metadata_needed"));
         }
+        completeInitialContent(QStringLiteral("listing_icons"));
     }
 }
 
@@ -1084,20 +1086,8 @@ void NavigationController::setInitialContentReady(bool ready, const QString &rea
     emit initialContentReadyChanged();
 }
 
-bool NavigationController::rowNeedsVisualMetadata(int row) const
-{
-    const QModelIndex modelIndex = m_model->index(row, 0);
-    return modelIndex.isValid()
-        && !m_model->data(modelIndex, DirectoryModel::FileRemoteRole).toBool()
-        && !m_model->data(modelIndex, DirectoryModel::FileMetadataLimitedRole).toBool()
-        && m_model->data(modelIndex, DirectoryModel::FileUrlRole).toUrl().isLocalFile()
-        && !m_model->data(modelIndex, DirectoryModel::FileIconMetadataReadyRole).toBool()
-        && !m_model->data(modelIndex, DirectoryModel::FilePathRole).toString().isEmpty();
-}
-
 void NavigationController::completeInitialContent(const QString &reason)
 {
-    m_awaitingInitialMetadata = false;
     setInitialContentReady(true, reason);
 }
 
@@ -1247,10 +1237,6 @@ void NavigationController::handleUtilityReady(
                     QStringLiteral("items=%1").arg(items.toArray().size()));
             }
         }
-    }
-
-    if (m_awaitingInitialMetadata && pending.generation == m_generation) {
-        completeInitialContent(QStringLiteral("visual_metadata_applied"));
     }
 
     if (pending.generation == m_generation && !m_queuedVisualMetadataPaths.isEmpty()) {

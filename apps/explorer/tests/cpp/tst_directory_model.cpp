@@ -23,6 +23,7 @@ private slots:
     void removesPathsWithStableRowsAndGenerationChecks();
     void exposesRecentOnlyRoles();
     void looksUpEntryByPath();
+    void sameIconMetadataDoesNotChangeIconRoles();
 };
 
 DirectoryEntry makeEntry(
@@ -384,3 +385,43 @@ void DirectoryModelTest::looksUpEntryByPath()
 QTEST_MAIN(DirectoryModelTest)
 
 #include "tst_directory_model.moc"
+
+void DirectoryModelTest::sameIconMetadataDoesNotChangeIconRoles()
+{
+    DirectoryModel model;
+    DirectoryEntry entry = makeEntry(QStringLiteral("a.png"), QStringLiteral("/fixture/a.png"));
+    entry.fileIconNames = {QStringLiteral("image-png"), QStringLiteral("image-x-generic")};
+    model.applyEntries({entry}, 1);
+    QSignalSpy changedSpy(&model, &QAbstractItemModel::dataChanged);
+
+    // The metadata pass names the same icon: only the refinement flag may change.
+    QVariantMap sameIcon;
+    sameIcon.insert(QStringLiteral("filePath"), QStringLiteral("/fixture/a.png"));
+    sameIcon.insert(QStringLiteral("fileIconNames"), QVariantList {QStringLiteral("image-png"), QStringLiteral("image-x-generic")});
+    sameIcon.insert(QStringLiteral("fileIconFileUrl"), QString());
+    sameIcon.insert(QStringLiteral("fileIconFileVersion"), QString());
+    sameIcon.insert(QStringLiteral("fileEmblemNames"), QVariantList {});
+    sameIcon.insert(QStringLiteral("fileIconMetadataReady"), true);
+    model.updateMetadata({sameIcon}, 1);
+
+    for (const QList<QVariant> &signalArguments : std::as_const(changedSpy)) {
+        const QVector<int> roles = signalArguments.at(2).value<QVector<int>>();
+        QVERIFY(!roles.contains(DirectoryModel::FileIconNamesRole));
+        QVERIFY(!roles.contains(DirectoryModel::FileIconNameRole));
+        QVERIFY(!roles.contains(DirectoryModel::FileIconFileUrlRole));
+        QVERIFY(!roles.contains(DirectoryModel::FileIconFileVersionRole));
+    }
+
+    // Emblems are the refinement the pass adds: they change, and only the emblem role is reported.
+    changedSpy.clear();
+    QVariantMap emblem = sameIcon;
+    emblem.insert(QStringLiteral("fileEmblemNames"), QVariantList {QStringLiteral("readonly-symbolic")});
+    model.updateMetadata({emblem}, 1);
+    QCOMPARE(changedSpy.count(), 1);
+    const QVector<int> emblemRoles = changedSpy.constFirst().at(2).value<QVector<int>>();
+    QVERIFY(emblemRoles.contains(DirectoryModel::FileEmblemNamesRole));
+    QVERIFY(!emblemRoles.contains(DirectoryModel::FileIconNamesRole));
+    QCOMPARE(model.data(model.index(0, 0), DirectoryModel::FileIconNamesRole).toStringList(),
+             (QStringList {QStringLiteral("image-png"), QStringLiteral("image-x-generic")}));
+}
+

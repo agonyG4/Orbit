@@ -487,7 +487,14 @@ Item {
         onContentHeightChanged: root.applyPendingScrollRestore()
         Component.onCompleted: root.schedulePreviewWork()
 
-        Timer { id: previewScheduleTimer; interval: 80; repeat: false; onTriggered: grid.scheduleVisible() }
+        // While a cover waits for this folder's first screen, schedule its previews on the next frame instead of
+        // after the 80 ms debounce that only coalesces scrolling.
+        Timer {
+            id: previewScheduleTimer
+            interval: AppState.covering ? 16 : 80
+            repeat: false
+            onTriggered: grid.scheduleVisible()
+        }
 
         // Content-coordinate point to file tile. Rows are looked up first, then
         // the tile inside the row's Flow, so gaps after a partial row stay background.

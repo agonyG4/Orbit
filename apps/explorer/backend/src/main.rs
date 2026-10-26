@@ -9,6 +9,7 @@ mod json;
 mod thumbnail_cache;
 mod thumbnails;
 mod utility;
+mod visual_icon;
 mod worker;
 
 use std::env;

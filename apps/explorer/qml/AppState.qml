@@ -348,10 +348,36 @@ QtObject {
     function selectByPath(path) { nativeAppState.selectByPath(path) }
     function prepareSelectionForDrag(name, index) { nativeAppState.prepareSelectionForDrag(name, index) }
 
-    function createTab(initialPath) { nativeAppState.createTab(initialPath || "") }
-    function closeTab(index) { nativeAppState.closeTab(index) }
-    function closeTabById(tabId) { nativeAppState.closeTabById(tabId) }
-    function switchTabById(tabId) { nativeAppState.switchTabById(tabId) }
+    function tabIndexForId(tabId) {
+        var all = nativeAppState.tabs
+        for (var index = 0; index < all.length; index++) {
+            if (all[index].id === tabId)
+                return index
+        }
+        return -1
+    }
+    // Folder the tab strip shows after closing the tab at index (only the active tab changes folder).
+    function closeTarget(index) {
+        var all = nativeAppState.tabs
+        if (index < 0 || index >= all.length || all.length <= 1 || index !== nativeAppState.activeTabIndex)
+            return ""
+        var others = all.slice(0, index).concat(all.slice(index + 1))
+        return others[Math.min(index, others.length - 1)].path
+    }
+    function createTab(initialPath) {
+        coverThen(initialPath || "", function() { nativeAppState.createTab(initialPath || "") })
+    }
+    function closeTab(index) {
+        coverThen(closeTarget(index), function() { nativeAppState.closeTab(index) })
+    }
+    function closeTabById(tabId) {
+        var index = tabIndexForId(tabId)
+        coverThen(closeTarget(index), function() { nativeAppState.closeTabById(tabId) })
+    }
+    function switchTabById(tabId) {
+        var index = tabIndexForId(tabId)
+        coverThen(index >= 0 ? nativeAppState.tabs[index].path : "", function() { nativeAppState.switchTabById(tabId) })
+    }
     function tabIndexById(tabId) { return nativeAppState.tabIndexById(tabId) }
     function activeTabId() {
         if (activeTabIndex < 0 || activeTabIndex >= tabs.length)
@@ -359,10 +385,13 @@ QtObject {
         return tabs[activeTabIndex].id
     }
     function moveTab(fromIndex, toIndex) { nativeAppState.moveTab(fromIndex, toIndex) }
-    function switchTab(index) { nativeAppState.switchTab(index) }
+    function switchTab(index) {
+        var all = nativeAppState.tabs
+        coverThen(index >= 0 && index < all.length ? all[index].path : "", function() { nativeAppState.switchTab(index) })
+    }
     // ── Cold-navigation cover ────────────────────────────────────────────
-    // Navigating to an uncached folder first snapshots the file area, so the old folder stays on screen
-    // while the new listing, icon metadata and previews load underneath. Main.qml ends the cover.
+    // Any navigation to an uncached folder first snapshots the file area, so the previous folder stays on
+    // screen while the new listing, icons and previews load underneath. Main.qml ends the cover.
     property var coverTarget: null
     property url coverSource: ""
     property bool covering: false
@@ -371,37 +400,47 @@ QtObject {
     // Timer owned by Main.qml; it commits a navigation whose snapshot never arrived (no frame rendered).
     property var coverFallbackTimer: null
 
-    function navigateTo(path) {
+    // Runs commit() once the cover is in place when targetPath is an uncached folder; otherwise runs it at once.
+    function coverThen(targetPath, commit) {
         var token = ++state.coverRequestToken
-        var coverable = coverTarget !== null && nativeAppState.navigationNeedsCover(path)
+        var coverable = coverTarget !== null && targetPath !== "" && nativeAppState.navigationNeedsCover(targetPath)
         if (!coverable) {
-            // Cached, recent, remote and search-like targets show their content immediately.
+            // Cached, recent, remote and current targets show their content immediately.
             covering = false
-            return nativeAppState.navigateTo(path)
+            return commit()
         }
         if (covering)
-            return nativeAppState.navigateTo(path) // keep the snapshot taken for the cold navigation in flight
-        var commit = function(snapshotUrl) {
-            if (token !== state.coverRequestToken || state.pendingCoverCommit !== commit)
+            return commit() // keep the snapshot taken for the cold navigation in flight
+        var done = function(snapshotUrl) {
+            if (token !== state.coverRequestToken || state.pendingCoverCommit !== done)
                 return
             state.pendingCoverCommit = null
             if (snapshotUrl !== "") {
                 state.coverSource = snapshotUrl
-                state.nativeAppState.navigateTo(path)
+                commit()
                 state.covering = true
             } else {
-                state.nativeAppState.navigateTo(path)
+                commit()
             }
         }
-        pendingCoverCommit = commit
+        pendingCoverCommit = done
         if (coverFallbackTimer)
             coverFallbackTimer.restart()
-        if (!coverTarget.grabToImage(function(result) { commit(result && result.url ? result.url : "") }))
-            commit("")
+        if (!coverTarget.grabToImage(function(result) { done(result && result.url ? result.url : "") }))
+            done("")
         return 0
     }
-    function goBack() { nativeAppState.goBack() }
-    function goForward() { nativeAppState.goForward() }
+
+    function navigateTo(path) { return coverThen(path, function() { return nativeAppState.navigateTo(path) }) }
+    function goBack() {
+        var index = nativeAppState.historyIdx - 1
+        coverThen(index >= 0 ? nativeAppState.history[index] : "", function() { nativeAppState.goBack() })
+    }
+    function goForward() {
+        var index = nativeAppState.historyIdx + 1
+        coverThen(index < nativeAppState.history.length ? nativeAppState.history[index] : "",
+                  function() { nativeAppState.goForward() })
+    }
     function pathComponents() { return nativeAppState.breadcrumbParts }
     function rebuildBreadcrumbs() { return nativeAppState.breadcrumbParts }
     function refreshCurrentFolder() { return nativeAppState.refreshCurrentFolder() }

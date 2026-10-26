@@ -9,6 +9,7 @@ use std::time::UNIX_EPOCH;
 
 use crate::json;
 use crate::thumbnails;
+use crate::visual_icon;
 
 const SEARCH_MAX_DEPTH: usize = 8;
 const SEARCH_MAX_RESULTS: usize = 2_000;
@@ -29,6 +30,7 @@ pub struct Entry {
     pub remote: bool,
     pub metadata_limited: bool,
     pub filesystem: String,
+    pub icon_names: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -533,6 +535,12 @@ fn entry_from_parts_with_link_state(
         remote: false,
         metadata_limited: false,
         filesystem: String::new(),
+        icon_names: visual_icon::listing_icon_names(
+            path,
+            is_dir,
+            is_symlink,
+            if is_dir { 0 } else { meta.len() },
+        ),
     }
 }
 
@@ -572,6 +580,7 @@ fn entry_from_remote_parts(
         remote: true,
         metadata_limited: true,
         filesystem: profile.filesystem.clone(),
+        icon_names: Vec::new(),
     }
 }
 
@@ -628,7 +637,8 @@ fn entry_to_json(e: &Entry) -> String {
          \"fileIsDir\":{},\"fileExecutable\":{},\"fileHidden\":{},\
          \"fileIsSymlink\":{},\"fileSymlinkBroken\":{},\"fileSize\":{},\"fileModified\":{},\
          \"fileKind\":\"{}\",\"filePreviewUrl\":\"{}\",\
-         \"fileRemote\":{},\"fileMetadataLimited\":{},\"fileFilesystem\":\"{}\"}}",
+         \"fileRemote\":{},\"fileMetadataLimited\":{},\"fileFilesystem\":\"{}\",\
+         \"fileIconNames\":[{}]}}",
         json::escape(&e.name),
         json::escape(&e.path),
         json::escape(&file_url),
@@ -644,6 +654,11 @@ fn entry_to_json(e: &Entry) -> String {
         e.remote,
         e.metadata_limited,
         json::escape(&e.filesystem),
+        e.icon_names
+            .iter()
+            .map(|name| format!("\"{}\"", json::escape(name)))
+            .collect::<Vec<_>>()
+            .join(","),
     )
 }
 
@@ -1189,6 +1204,7 @@ mod tests {
             remote: false,
             metadata_limited: false,
             filesystem: String::new(),
+            icon_names: Vec::new(),
         }
     }
 

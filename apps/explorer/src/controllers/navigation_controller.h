@@ -131,7 +131,6 @@ private slots:
     void handleUtilityReady(
         BackendRequestId requestId,
         const UtilityResult &result);
-    bool rowNeedsVisualMetadata(int row) const;
     void completeInitialContent(const QString &reason);
     void setInitialContentReady(bool ready, const QString &reason);
     void handleDirectoryChanged(const QString &path);
@@ -165,7 +164,8 @@ private:
         int historyIndex = -1;
     };
 
-    BackendRequestId startList(const QString &path);
+    // refreshing: the folder on screen is re-listed in place, so its rows stay until the new listing arrives.
+    BackendRequestId startList(const QString &path, bool refreshing = false);
     BackendRequestId startSearch(const QString &root, const QString &query);
     void cancelActiveRequest();
     void cancelVisualMetadata();
@@ -195,7 +195,6 @@ private:
     QStringList m_queuedVisualMetadataOrder;
     QTimer m_visualMetadataTimer;
     bool m_initialContentReady = false;
-    bool m_awaitingInitialMetadata = false;
     BackendRequestId m_activeRequest = 0;
     quint64 m_generation = 0;
     QHash<QString, QVector<DirectoryEntry>> m_directoryCache;

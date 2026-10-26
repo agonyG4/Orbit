@@ -49,20 +49,44 @@ ApplicationWindow {
         AppState.covering = false
     }
 
-    // Startup trace driver (ASTREA_EXPLORER_TRACE_NAVIGATE): navigation(s) 1.5 s after the first screen.
+    // Startup trace driver (ASTREA_EXPLORER_TRACE_NAVIGATE). Steps are separated by "|" and run 900 ms apart,
+    // starting 1.5 s after the first screen. A step token is a folder, "back" or "forward"; "A+B" inside one
+    // step navigates to A and B in the same tick (rapid double navigation).
+    property var traceSteps: typeof astreaTraceNavigateTarget !== "undefined" && astreaTraceNavigateTarget !== ""
+        ? astreaTraceNavigateTarget.split("|") : []
+    property int traceStepIndex: 0
+
+    function runTraceStep() {
+        if (traceStepIndex >= traceSteps.length)
+            return
+        var step = traceSteps[traceStepIndex++]
+        AppState.nativeAppState.traceStartupMilestone("trace.step " + step)
+        var actions = step.split("+")
+        for (var index = 0; index < actions.length; index++) {
+            var action = actions[index]
+            if (action === "back")
+                AppState.goBack()
+            else if (action === "forward")
+                AppState.goForward()
+            else
+                AppState.navigateTo(action)
+        }
+        traceStepTimer.restart()
+    }
+
     Timer {
         id: traceNavigateTimer
         interval: 1500
-        running: typeof astreaTraceNavigateTarget !== "undefined" && astreaTraceNavigateTarget !== ""
+        running: window.traceSteps.length > 0
         repeat: false
-        // "A|B" navigates to A and then to B in the same tick (rapid double navigation).
-        onTriggered: {
-            var targets = astreaTraceNavigateTarget.split("|")
-            for (var index = 0; index < targets.length; index++) {
-                AppState.nativeAppState.traceStartupMilestone("trace.navigate_requested " + targets[index])
-                AppState.navigateTo(targets[index])
-            }
-        }
+        onTriggered: window.runTraceStep()
+    }
+
+    Timer {
+        id: traceStepTimer
+        interval: 900
+        repeat: false
+        onTriggered: window.runTraceStep()
     }
 
     Timer {
@@ -80,8 +104,10 @@ ApplicationWindow {
     // Upper bound on how long the first screen may stay covered (slow disks, failed listings, huge folders).
     Timer {
         id: startupRevealCap
-        // Measured cover durations were 22-172 ms (warm); 250 ms keeps the wait under a perceptible beat.
-        interval: 250
+        // Image-heavy folders need their visible thumbnails decoded before the cover can drop: measured 150-220 ms
+        // after the listing for 13 full-size screenshots. A 250 ms cap fired in 1 of 3 runs and revealed bare
+        // tiles, so the cap stays at 300 ms.
+        interval: 300
         running: true
         repeat: false
         onTriggered: {

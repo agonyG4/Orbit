@@ -46,12 +46,14 @@ private slots:
     void duplicateVisibleRangeSchedulingDoesNotDuplicateRequests();
     void ignoresStaleVisualMetadataAfterNavigation();
     void skipsRemoteVisualMetadataRequests();
-    void initialContentWaitsForFirstScreenMetadata();
+    void initialContentIsReadyWhenListingCarriesIcons();
     void initialContentIsReadyForEmptyListing();
     void coldNavigationRestartsReadinessForEachFolder();
     void cachedNavigationIsReadyWithoutCover();
     void supersededColdListingDoesNotCompleteNewNavigation();
     void navigationNeedsCoverOnlyForUncachedExistingFolders();
+    void refreshKeepsRowsUntilTheNewListingArrives();
+    void evictedFolderIsCoveredAndCachedFoldersAreNot();
 };
 
 DirectoryEntry navigationEntry(const QString &name, const QString &path)
@@ -62,6 +64,17 @@ DirectoryEntry navigationEntry(const QString &name, const QString &path)
     entry.fileUrl = QUrl::fromLocalFile(path);
     entry.fileKind = QStringLiteral("TXT");
     return entry;
+}
+
+namespace {
+UtilityResult metadataResult()
+{
+    UtilityResult result;
+    result.operation = QStringLiteral("file-visual-metadata");
+    result.ok = true;
+    result.data.insert(QStringLiteral("items"), QJsonArray {});
+    return result;
+}
 }
 
 class NavigationManualDispatch final
@@ -160,7 +173,8 @@ void NavigationControllerTest::directoryCacheSeparatesListingOptions()
     QTRY_VERIFY(!navigation.loading());
     navigation.setShowHidden(true);
     QVERIFY(navigation.loading());
-    QCOMPARE(model.count(), 0);
+    // A listing-option refresh keeps the rows on screen until the new listing arrives; it never blanks the view.
+    QCOMPARE(model.count(), 1);
 }
 
 void NavigationControllerTest::failedRefreshInvalidatesCachedDirectory()
@@ -793,7 +807,7 @@ QTEST_MAIN(NavigationControllerTest)
 
 #include "tst_navigation_controller.moc"
 
-void NavigationControllerTest::initialContentWaitsForFirstScreenMetadata()
+void NavigationControllerTest::initialContentIsReadyWhenListingCarriesIcons()
 {
     FakeRustBackendClient client;
     DirectoryModel model;
@@ -807,20 +821,15 @@ void NavigationControllerTest::initialContentWaitsForFirstScreenMetadata()
         navigationEntry(QStringLiteral("a.txt"), QStringLiteral("/fixture/a.txt")),
         navigationEntry(QStringLiteral("b.txt"), QStringLiteral("/fixture/b.txt")),
     });
-    QTRY_COMPARE(model.count(), 2);
+    // The listing already names the icons, so the first screen is ready without waiting for metadata.
+    QTRY_VERIFY(navigation.initialContentReady());
+    QCOMPARE(readySpy.count(), 1);
 
-    // The first screen's metadata is requested straight from the listing, not after the view debounces.
+    // The first-screen metadata pass still runs, as a refinement.
     QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 1, 1000);
     QCOMPARE(client.utilityRequests().constFirst().operation, QStringLiteral("file-visual-metadata"));
-    QVERIFY(!navigation.initialContentReady());
-
-    UtilityResult result;
-    result.operation = QStringLiteral("file-visual-metadata");
-    result.ok = true;
-    result.data.insert(QStringLiteral("items"), QJsonArray {});
-    client.completeUtility(BackendRequestId(2), result);
-
-    QTRY_VERIFY(navigation.initialContentReady());
+    client.completeUtility(BackendRequestId(2), metadataResult());
+    QVERIFY(navigation.initialContentReady());
     QCOMPARE(readySpy.count(), 1);
 }
 
@@ -838,17 +847,6 @@ void NavigationControllerTest::initialContentIsReadyForEmptyListing()
     QCOMPARE(client.utilityRequests().size(), 0);
 }
 
-namespace {
-UtilityResult metadataResult()
-{
-    UtilityResult result;
-    result.operation = QStringLiteral("file-visual-metadata");
-    result.ok = true;
-    result.data.insert(QStringLiteral("items"), QJsonArray {});
-    return result;
-}
-}
-
 void NavigationControllerTest::coldNavigationRestartsReadinessForEachFolder()
 {
     FakeRustBackendClient client;
@@ -858,18 +856,14 @@ void NavigationControllerTest::coldNavigationRestartsReadinessForEachFolder()
 
     const BackendRequestId firstList = navigation.navigateTo(QStringLiteral("/fixture/a"));
     client.completeList(firstList, {navigationEntry(QStringLiteral("a.txt"), QStringLiteral("/fixture/a/a.txt"))});
-    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 1, 1000);
-    client.completeUtility(BackendRequestId(firstList + 1), metadataResult());
     QTRY_VERIFY(navigation.initialContentReady());
 
     // A cold navigation must not inherit the previous folder's readiness.
     const BackendRequestId secondList = navigation.navigateTo(QStringLiteral("/fixture/b"));
     QVERIFY(!navigation.initialContentReady());
     client.completeList(secondList, {navigationEntry(QStringLiteral("b.txt"), QStringLiteral("/fixture/b/b.txt"))});
-    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 2, 1000);
-    QVERIFY(!navigation.initialContentReady());
-    client.completeUtility(BackendRequestId(secondList + 1), metadataResult());
     QTRY_VERIFY(navigation.initialContentReady());
+    QCOMPARE(model.count(), 1);
 }
 
 void NavigationControllerTest::cachedNavigationIsReadyWithoutCover()
@@ -925,9 +919,6 @@ void NavigationControllerTest::supersededColdListingDoesNotCompleteNewNavigation
     QCOMPARE(client.utilityRequests().size(), 0);
 
     client.completeList(listB, {navigationEntry(QStringLiteral("b.txt"), QStringLiteral("/fixture/b/b.txt"))});
-    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 1, 1000);
-    QVERIFY(!navigation.initialContentReady());
-    client.completeUtility(BackendRequestId(listB + 1), metadataResult());
     QTRY_VERIFY(navigation.initialContentReady());
     QCOMPARE(model.count(), 1);
     QCOMPARE(model.data(model.index(0, 0), DirectoryModel::FileNameRole).toString(), QStringLiteral("b.txt"));
@@ -964,5 +955,64 @@ void NavigationControllerTest::navigationNeedsCoverOnlyForUncachedExistingFolder
     QVERIFY(!navigation.navigationNeedsCover(folderA));   // cached
     QVERIFY(!navigation.navigationNeedsCover(folderB));   // current folder
     QVERIFY(navigation.navigationNeedsCover(folderC));    // uncached and existing
+}
+
+void NavigationControllerTest::refreshKeepsRowsUntilTheNewListingArrives()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    const BackendRequestId firstList = navigation.navigateTo(QStringLiteral("/fixture/a"));
+    client.completeList(firstList, {
+        navigationEntry(QStringLiteral("a1.txt"), QStringLiteral("/fixture/a/a1.txt")),
+        navigationEntry(QStringLiteral("a2.txt"), QStringLiteral("/fixture/a/a2.txt")),
+        navigationEntry(QStringLiteral("a3.txt"), QStringLiteral("/fixture/a/a3.txt")),
+    });
+    QTRY_COMPARE(model.count(), 3);
+
+    // Refreshing the folder on screen is not a navigation: it neither covers nor blanks the view.
+    QVERIFY(!navigation.navigationNeedsCover(QStringLiteral("/fixture/a")));
+    const BackendRequestId refresh = navigation.refreshCurrentFolder();
+    QVERIFY(refresh != 0);
+    QCOMPARE(model.count(), 3);
+    QVERIFY(navigation.initialContentReady());
+
+    client.completeList(refresh, {navigationEntry(QStringLiteral("b1.txt"), QStringLiteral("/fixture/a/b1.txt"))});
+    QTRY_COMPARE(model.count(), 1);
+    QCOMPARE(model.data(model.index(0, 0), DirectoryModel::FileNameRole).toString(), QStringLiteral("b1.txt"));
+}
+
+void NavigationControllerTest::evictedFolderIsCoveredAndCachedFoldersAreNot()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QStringList folders;
+    for (int index = 0; index < 10; ++index) {
+        folders.append(root.filePath(QStringLiteral("folder-%1").arg(index)));
+        QVERIFY(QDir().mkpath(folders.constLast()));
+    }
+
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    // Visiting ten folders leaves nine behind, so the first one falls out of the eight-folder cache.
+    for (const QString &folder : folders) {
+        const BackendRequestId list = navigation.navigateTo(folder);
+        client.completeList(list, {navigationEntry(QStringLiteral("f.txt"), folder + QStringLiteral("/f.txt"))});
+        QTRY_VERIFY(navigation.initialContentReady());
+    }
+
+    // Back to an evicted folder must be covered; back to a cached one must not.
+    QVERIFY(navigation.navigationNeedsCover(folders.constFirst()));
+    QVERIFY(!navigation.navigationNeedsCover(folders.at(8)));
+
+    navigation.goBack();
+    QVERIFY(navigation.initialContentReady());   // folder 8 is cached: its content is ready at once
+    navigation.goForward();
+    QVERIFY(navigation.initialContentReady());   // folder 9 is cached as well
 }
 

@@ -879,11 +879,15 @@ void IconViewRuntimeTest::coldNavigationStaysUnreadyUntilFirstScreenIsComplete()
     QTRY_VERIFY(visibleSourceIndexes(view).isEmpty());
     QVERIFY(!view->property("firstScreenPreviewsSettled").toBool());
 
-    fixture.client.completeList(request, fixtureEntries(6));
+    // The listing names every icon, so the rows are complete as soon as they are applied.
+    QVector<DirectoryEntry> entries = fixtureEntries(6);
+    for (DirectoryEntry &entry : entries)
+        entry.fileIconNames = {QStringLiteral("image-x-generic")};
+    fixture.client.completeList(request, entries);
     QTRY_VERIFY(!visibleSourceIndexes(view).isEmpty());
-    // Visible direct images owe a preview until their URLs arrive, so the first screen is not settled yet.
+    QVERIFY(fixture.facade.property("initialContentReady").toBool());
+    // Visible direct images still owe a preview until their URLs arrive, so the first screen is not settled.
     QVERIFY(!view->property("firstScreenPreviewsSettled").toBool());
-    QVERIFY(!fixture.facade.property("initialContentReady").toBool());
 
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -895,31 +899,13 @@ void IconViewRuntimeTest::coldNavigationStaysUnreadyUntilFirstScreenIsComplete()
             QStringLiteral("/fixture/file-%1.jpg").arg(index), url, fixture.model.generation()));
     }
     QTRY_VERIFY_WITH_TIMEOUT(view->property("firstScreenPreviewsSettled").toBool(), 5000);
-    // The metadata pass has not answered yet: readiness must still wait for it.
-    QVERIFY(!fixture.facade.property("initialContentReady").toBool());
 
-    UtilityResult result;
-    result.operation = QStringLiteral("file-visual-metadata");
-    result.ok = true;
-    QJsonArray items;
-    for (int index = 0; index < 6; ++index) {
-        QJsonObject item;
-        item.insert(QStringLiteral("filePath"), QStringLiteral("/fixture/file-%1.jpg").arg(index));
-        item.insert(QStringLiteral("fileIconNames"), QJsonArray {QStringLiteral("image-x-generic")});
-        item.insert(QStringLiteral("fileIconMetadataReady"), true);
-        items.append(item);
-    }
-    result.data.insert(QStringLiteral("items"), items);
-    fixture.client.completeUtility(BackendRequestId(request + 1), result);
-    QTRY_VERIFY(fixture.facade.property("initialContentReady").toBool());
-
-    // When the cover would drop, every visible row has its real icon metadata and every previewable tile
-    // shows its preview: no zero-tile, bare or fallback-icon frame remains.
+    // Every visible row shows its listed icon and every previewable tile shows its preview.
     const QList<int> finalScreen = visibleSourceIndexes(view);
     QVERIFY(!finalScreen.isEmpty());
     for (const int index : finalScreen) {
-        QVERIFY(fixture.model.data(fixture.model.index(index, 0),
-            DirectoryModel::FileIconMetadataReadyRole).toBool());
+        QVERIFY(!fixture.model.data(fixture.model.index(index, 0),
+            DirectoryModel::FileIconNamesRole).toStringList().isEmpty());
         QQuickItem *tile = tileForIndex(view, index);
         QVERIFY(tile);
         if (tile->property("isPreviewable").toBool())

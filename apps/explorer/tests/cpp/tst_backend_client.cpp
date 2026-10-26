@@ -112,6 +112,7 @@ private slots:
     void initTestCase();
     void decodesRoleCompatibleListPayload();
     void decodesOptionalVisualMetadataFields();
+    void decodesListingIconNames();
     void rejectsMalformedJsonPayload();
     void forwardsLegacyCliArgumentsForListAndSearch();
     void decodesDevicesAndForwardsDeviceOperations();
@@ -1052,3 +1053,39 @@ void BackendClientTest::oneShotTransportCapsOutput()
 QTEST_MAIN(BackendClientTest)
 
 #include "tst_backend_client.moc"
+
+void BackendClientTest::decodesListingIconNames()
+{
+    InMemoryTransport transport;
+    RustBackendClient client(&transport);
+    QSignalSpy readySpy(&client, &IRustBackendClient::listReady);
+
+    ListRequest request;
+    request.path = QStringLiteral("/tmp/example");
+    const BackendRequestId requestId = client.list(request);
+    transport.succeed(
+        requestId,
+        QByteArrayLiteral(
+            "[{\"fileName\":\"Downloads\",\"filePath\":\"/tmp/example/Downloads\","
+            "\"fileUrl\":\"file:///tmp/example/Downloads\",\"fileIsDir\":true,"
+            "\"fileExecutable\":false,\"fileHidden\":false,\"fileSize\":0,"
+            "\"fileModified\":1723265945000,\"fileKind\":\"Folder\","
+            "\"filePreviewUrl\":\"\",\"fileRemote\":false,\"fileMetadataLimited\":false,"
+            "\"fileFilesystem\":\"ext4\",\"fileIconNames\":[\"folder-download\",\"folder\"]},"
+            "{\"fileName\":\"a.png\",\"filePath\":\"/tmp/example/a.png\","
+            "\"fileUrl\":\"file:///tmp/example/a.png\",\"fileIsDir\":false,"
+            "\"fileExecutable\":false,\"fileHidden\":false,\"fileSize\":1,"
+            "\"fileModified\":1723265945000,\"fileKind\":\"PNG\","
+            "\"filePreviewUrl\":\"\",\"fileRemote\":false,\"fileMetadataLimited\":false,"
+            "\"fileFilesystem\":\"ext4\",\"fileIconNames\":[\"image-png\",\"image-x-generic\"]}]"));
+
+    QTRY_COMPARE(readySpy.count(), 1);
+    const QVector<DirectoryEntry> entries =
+        readySpy.takeFirst().at(1).value<QVector<DirectoryEntry>>();
+    QCOMPARE(entries.size(), 2);
+    // The listing carries the icon names, so the first frame needs no visual-metadata pass.
+    QCOMPARE(entries.at(0).fileIconNames, (QStringList {QStringLiteral("folder-download"), QStringLiteral("folder")}));
+    QCOMPARE(entries.at(1).fileIconNames, (QStringList {QStringLiteral("image-png"), QStringLiteral("image-x-generic")}));
+    QCOMPARE(entries.at(1).fileIconMetadataReady, false);
+}
+
