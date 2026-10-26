@@ -155,6 +155,19 @@ add_library(astrea_explorer_native_backend STATIC
     src/models/sidebar_favorites_model.cpp
 )
 
+add_library(astrea_explorer_startup_trace STATIC
+    src/runtime/startup_trace.h
+    src/runtime/startup_trace.cpp
+)
+
+target_include_directories(astrea_explorer_startup_trace PUBLIC
+    src
+)
+
+target_link_libraries(astrea_explorer_startup_trace PUBLIC
+    Qt6::Core
+)
+
 add_library(astrea_explorer_native_runtime STATIC
     src/runtime/explorer_runtime_paths.h
     src/runtime/explorer_runtime_paths.cpp
@@ -173,6 +186,7 @@ target_link_libraries(astrea_explorer_native_runtime PUBLIC
     Qt6::Gui
     Qt6::Quick
     astrea_explorer_native_icons
+    astrea_explorer_startup_trace
 )
 
 add_library(astrea_explorer_native_operations STATIC
@@ -218,6 +232,7 @@ target_include_directories(astrea_explorer_native_backend PUBLIC
 
 target_link_libraries(astrea_explorer_native_backend PUBLIC
     Qt6::Core
+    astrea_explorer_startup_trace
 )
 
 add_library(astrea_explorer_native_settings STATIC

@@ -121,6 +121,22 @@ QVector<DirectoryEntry> datedEntries(int count)
     return entries;
 }
 
+// Source indexes of the tiles currently inside the scroll viewport.
+QList<int> visibleSourceIndexes(QQuickItem *view)
+{
+    QList<int> result;
+    auto *surface = scrollSurface(view);
+    if (!surface)
+        return result;
+    for (auto *tile : tiles(view)) {
+        const qreal y = tile->mapToItem(surface, 0, 0).y();
+        if (y + tile->height() <= 0 || y >= surface->height())
+            continue;
+        result.append(tile->property("itemSourceIndex").toInt());
+    }
+    return result;
+}
+
 QQuickItem *tileForIndex(QQuickItem *root, int sourceIndex)
 {
     for (auto *tile : tiles(root)) {
@@ -254,6 +270,7 @@ private slots:
     void backgroundLeftClickClearsSelection();
     void wheelUsesSystemDefaults_data();
     void wheelUsesSystemDefaults();
+    void firstScreenPreviewsSettleAfterVisiblePreviewsAndLatch();
 };
 
 void IconViewRuntimeTest::largeDateGroupHasBoundedLiveTilesDuringScroll()
@@ -810,3 +827,39 @@ void IconViewRuntimeTest::wheelUsesSystemDefaults()
 
 QTEST_MAIN(IconViewRuntimeTest)
 #include "tst_icon_view_runtime.moc"
+
+void IconViewRuntimeTest::firstScreenPreviewsSettleAfterVisiblePreviewsAndLatch()
+{
+    QTest::failOnWarning(QRegularExpression(QStringLiteral(".*Failed to get image from provider.*")));
+    ViewFixture fixture;
+    auto *view = fixture.load(60);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTRY_VERIFY(!visibleSourceIndexes(view).isEmpty());
+
+    // Direct images owe their preview until its URL arrives, so the first screen is not settled yet.
+    QVERIFY(!view->property("firstScreenPreviewsSettled").toBool());
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<int> onScreen = visibleSourceIndexes(view);
+    for (const int index : onScreen) {
+        const QUrl url = writePng(directory, QStringLiteral("shot-%1.png").arg(index), Qt::red);
+        QVERIFY(url.isValid());
+        QVERIFY(fixture.model.updatePreview(
+            QStringLiteral("/fixture/file-%1.jpg").arg(index), url, fixture.model.generation()));
+    }
+    // URLs are assigned, but the PNGs have not decoded yet, so the flag must still be false.
+    QVERIFY(!view->property("firstScreenPreviewsSettled").toBool());
+
+    QTRY_VERIFY_WITH_TIMEOUT(view->property("firstScreenPreviewsSettled").toBool(), 5000);
+
+    // Latched: scrolling to tiles whose previews are still pending must not clear the flag.
+    auto *surface = scrollSurface(view);
+    QVERIFY(surface);
+    surface->setProperty("contentY", surface->property("contentHeight").toReal());
+    QTRY_VERIFY(visibleSourceIndexes(view) != onScreen);
+    QTest::qWait(100);
+    QVERIFY(view->property("firstScreenPreviewsSettled").toBool());
+}
+

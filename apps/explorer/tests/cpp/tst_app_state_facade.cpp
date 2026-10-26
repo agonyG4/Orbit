@@ -321,7 +321,7 @@ void AppStateFacadeTest::exposesCoreQmlContract()
     const QMetaObject &metaObject = AppStateFacade::staticMetaObject;
     for (const char *propertyName : {
              "fileModel", "currentPath", "history", "historyIdx", "tabs",
-             "breadcrumbParts", "activeTabIndex", "loadingDir", "loadError",
+             "breadcrumbParts", "activeTabIndex", "loadingDir", "initialContentReady", "loadError",
              "searchActive", "searchQuery", "selectedFile", "selectedFiles",
              "fileModelRevision", "showPreview", "viewMode", "sortField",
              "sortAsc", "showHidden", "foldersFirst", "groupingEnabled", "zoomLevel",
@@ -391,6 +391,7 @@ void AppStateFacadeTest::locksPublicQmlContract()
         {"breadcrumbParts", "QVariantList", false},
         {"activeTabIndex", "int", false},
         {"loadingDir", "bool", false},
+        {"initialContentReady", "bool", false},
         {"loadError", "QString", false},
         {"remoteDirectoryActive", "bool", false},
         {"searchActive", "bool", false},
@@ -612,6 +613,7 @@ void AppStateFacadeTest::locksPublicQmlContract()
              "tabsChanged()",
              "activeTabIndexChanged()",
              "loadingDirChanged()",
+             "initialContentReadyChanged()",
              "loadErrorChanged()",
              "remoteDirectoryActiveChanged()",
              "searchStateChanged()",

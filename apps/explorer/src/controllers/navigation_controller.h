@@ -35,6 +35,9 @@ class NavigationController final : public QObject
     Q_PROPERTY(bool sortAscending READ sortAscending NOTIFY listingOptionsChanged)
     Q_PROPERTY(bool foldersFirst READ foldersFirst NOTIFY listingOptionsChanged)
     Q_PROPERTY(bool previews READ previews NOTIFY listingOptionsChanged)
+    // True once the first listing is applied and its first-screen icon metadata has arrived (or none was
+    // needed). Gates the window reveal so the first frame never shows bare, icon-less tiles.
+    Q_PROPERTY(bool initialContentReady READ initialContentReady NOTIFY initialContentReadyChanged)
 
 public:
     NavigationController(
@@ -44,6 +47,7 @@ public:
         QObject *parent = nullptr);
 
     QString currentPath() const;
+    bool initialContentReady() const;
     QStringList history() const;
     int historyIndex() const;
     QVariantList tabs() const;
@@ -105,6 +109,7 @@ signals:
     void searchStateChanged();
     void remoteStateChanged();
     void listingOptionsChanged();
+    void initialContentReadyChanged();
     void navigationFailed(const Astrea::Explorer::Native::Backend::BackendError &error);
 
 private slots:
@@ -123,6 +128,8 @@ private slots:
     void handleUtilityReady(
         BackendRequestId requestId,
         const UtilityResult &result);
+    bool rowNeedsVisualMetadata(int row) const;
+    void completeInitialContent(const QString &reason);
     void handleDirectoryChanged(const QString &path);
 
 private:
@@ -183,6 +190,8 @@ private:
     QSet<QString> m_queuedVisualMetadataPaths;
     QStringList m_queuedVisualMetadataOrder;
     QTimer m_visualMetadataTimer;
+    bool m_initialContentReady = false;
+    bool m_awaitingInitialMetadata = false;
     BackendRequestId m_activeRequest = 0;
     quint64 m_generation = 0;
     QHash<QString, QVector<DirectoryEntry>> m_directoryCache;

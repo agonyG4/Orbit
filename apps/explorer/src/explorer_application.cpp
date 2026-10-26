@@ -18,6 +18,7 @@
 #include <QDebug>
 
 #include <QtQml/qqml.h>
+#include <QQuickWindow>
 
 #include "backend/persistent_worker_transport.h"
 #include "backend/rust_backend_client.h"
@@ -37,6 +38,7 @@
 #include "runtime/astrea_icon_image_provider.h"
 #include "runtime/thumbnail_image_provider.h"
 #include "runtime/explorer_runtime_paths.h"
+#include "runtime/startup_trace.h"
 #include "services/clipboard_service.h"
 #include "services/archive_operation_service.h"
 #include "services/directory_metrics_service.h"
@@ -133,7 +135,11 @@ I18nContext loadI18nContext(const QString &runtimeRoot)
 
 int ExplorerApplication::run(int argc, char **argv)
 {
+    using Astrea::Explorer::Native::Runtime::StartupTrace::mark;
+    Astrea::Explorer::Native::Runtime::StartupTrace::start();
+    mark(QStringLiteral("process.run.begin"));
     QGuiApplication application(argc, argv);
+    mark(QStringLiteral("qguiapplication.constructed"));
     QCoreApplication::setApplicationName(QString::fromLatin1(kApplicationName));
     QCoreApplication::setOrganizationName(QString::fromLatin1(kOrganizationName));
     QCoreApplication::setOrganizationDomain(QString::fromLatin1(kOrganizationDomain));
@@ -188,6 +194,7 @@ int ExplorerApplication::run(int argc, char **argv)
     using namespace Astrea::Explorer::Native::Backend;
     using namespace Astrea::Explorer::Native::Services;
     IconThemeService iconThemeService(&application);
+    mark(QStringLiteral("services.icon_theme.constructed"));
     PersistentWorkerTransportOptions transportOptions;
     if (runtimePaths.valid) {
         transportOptions.backendProgram = runtimePaths.backendProgram;
@@ -247,7 +254,9 @@ int ExplorerApplication::run(int argc, char **argv)
     explorerSettingsController.bindDeviceController(&devices);
     SidebarFavoritesController sidebarFavorites(&explorerSettingsController, &application);
     ArchiveController archive(&archiveOperationService, &navigation, &application);
+    mark(QStringLiteral("services.archive.refresh_capabilities.begin"));
     archive.refreshCapabilities();
+    mark(QStringLiteral("services.archive.refresh_capabilities.end"));
     RecentSourcePaths recentSources;
     recentSources.finderPath = QDir(QDir::homePath()).filePath(
         QStringLiteral(".local/state/Astrea/finder-recents.json"));
@@ -256,8 +265,12 @@ int ExplorerApplication::run(int argc, char **argv)
     recentSources.xbelPath = QDir(QDir::homePath()).filePath(
         QStringLiteral(".local/share/recently-used.xbel"));
     recentSources.limit = 60;
+    mark(QStringLiteral("services.archive_and_metrics.constructed"));
     RecentStore recentStore(recentSources, &application, {}, &applicationCatalog);
+    mark(QStringLiteral("services.recent_store.constructed"));
+    mark(QStringLiteral("services.application_catalog.discover.begin"));
     applicationCatalog.discover();
+    mark(QStringLiteral("services.application_catalog.discover.end"));
     RecentController recentController(&recentStore, &application);
     navigation.setRecentController(&recentController, recentSources);
     SelectionController selection(&directoryModel, &application);
@@ -282,6 +295,7 @@ int ExplorerApplication::run(int argc, char **argv)
     appStateDependencies.iconTheme = &iconThemeService;
     appStateDependencies.runtimePaths = runtimePaths;
     AppStateFacade appState(appStateDependencies, &application);
+    mark(QStringLiteral("services.app_state_facade.constructed"));
     qmlRegisterSingletonInstance<AppStateFacade>(
         kBootstrapModuleUri,
         1,
@@ -328,6 +342,21 @@ int ExplorerApplication::run(int argc, char **argv)
             &portal);
     }
 
+    // Issue the start-folder listing before the QML load: the backend answers while QML compiles and
+    // the reply is applied on the first event-loop turn, instead of waiting for the whole UI to build.
+    if (!usePortal && !useBootstrap && navigation.currentPath().isEmpty()) {
+        const QString requestedStartPath = environment
+            .value(QStringLiteral("ASTREA_EXPLORER_START_PATH"))
+            .trimmed();
+        const QString startPath = !requestedStartPath.isEmpty()
+            ? requestedStartPath
+            : (explorerSettingsController.currentPath().isEmpty()
+                   ? QDir::homePath()
+                   : explorerSettingsController.currentPath());
+        mark(QStringLiteral("navigate.start_path.issued"), startPath);
+        navigation.navigateTo(startPath);
+    }
+
     const bool loaded = usePortal
         ? loadPortalQml(engine, runtimePaths)
         : useBootstrap
@@ -336,18 +365,7 @@ int ExplorerApplication::run(int argc, char **argv)
     if (!loaded) {
         return 1;
     }
-
-    if (!usePortal && !useBootstrap && navigation.currentPath().isEmpty()) {
-        const QString requestedStartPath = environment
-            .value(QStringLiteral("ASTREA_EXPLORER_START_PATH"))
-            .trimmed();
-        navigation.navigateTo(
-            !requestedStartPath.isEmpty()
-                ? requestedStartPath
-                : (explorerSettingsController.currentPath().isEmpty()
-                       ? QDir::homePath()
-                       : explorerSettingsController.currentPath()));
-    }
+    traceFirstFrame(engine);
 
     if (useSelfTest) {
         return runSelfTest(engine);
@@ -379,7 +397,11 @@ bool ExplorerApplication::loadExplorerQml(
     const QUrl mainUrl = QUrl::fromLocalFile(paths.explorerMainQml);
     qInfo().noquote() << "Loading Explorer QML:" << mainUrl.toLocalFile();
     QTextStream(stderr) << "Loading Explorer QML: " << mainUrl.toLocalFile() << Qt::endl;
+    Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+        QStringLiteral("qml.explorer_main.load.begin"), mainUrl.toLocalFile());
     engine.load(mainUrl);
+    Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+        QStringLiteral("qml.explorer_main.load.end"));
 
     if (engine.rootObjects().isEmpty()) {
         QTextStream(stderr) << "Explorer QML produced no root object" << Qt::endl;
@@ -389,6 +411,26 @@ bool ExplorerApplication::loadExplorerQml(
     }
 
     return !engine.rootObjects().isEmpty() && m_runtimeWarnings.isEmpty();
+}
+
+void ExplorerApplication::traceFirstFrame(QQmlApplicationEngine &engine) const
+{
+    using Astrea::Explorer::Native::Runtime::StartupTrace::markFirst;
+    if (!Astrea::Explorer::Native::Runtime::StartupTrace::enabled()) {
+        return;
+    }
+    const auto roots = engine.rootObjects();
+    auto *window = roots.isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(roots.constFirst());
+    if (window == nullptr) {
+        markFirst(QStringLiteral("window.missing"));
+        return;
+    }
+    if (window->isVisible()) {
+        markFirst(QStringLiteral("window.visible_after_load"));
+    }
+    QObject::connect(window, &QQuickWindow::frameSwapped, window, [] {
+        markFirst(QStringLiteral("window.first_frame_swapped"));
+    }, Qt::SingleShotConnection);
 }
 
 bool ExplorerApplication::loadPortalQml(

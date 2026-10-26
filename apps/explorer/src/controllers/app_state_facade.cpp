@@ -1,4 +1,5 @@
 #include "controllers/app_state_facade.h"
+#include "runtime/startup_trace.h"
 #include "runtime/thumbnail_image_provider.h"
 #include "services/file_uri_list.h"
 
@@ -156,6 +157,11 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
         &NavigationController::loadingChanged,
         this,
         &AppStateFacade::loadingDirChanged);
+    connect(
+        m_navigation,
+        &NavigationController::initialContentReadyChanged,
+        this,
+        &AppStateFacade::initialContentReadyChanged);
     connect(
         m_navigation,
         &NavigationController::loadErrorChanged,
@@ -627,6 +633,11 @@ int AppStateFacade::activeTabIndex() const
 bool AppStateFacade::loadingDir() const
 {
     return m_navigation->loading();
+}
+
+bool AppStateFacade::initialContentReady() const
+{
+    return m_navigation->initialContentReady();
 }
 
 QString AppStateFacade::loadError() const
@@ -1697,6 +1708,11 @@ void AppStateFacade::requestVisibleThumbnailRange(
 bool AppStateFacade::isThumbnailCached(const QUrl &previewUrl, int physicalSize) const
 {
     return Runtime::ThumbnailImageProvider::contains(previewUrl, QSize(physicalSize, physicalSize));
+}
+
+void AppStateFacade::traceStartupMilestone(const QString &milestone) const
+{
+    Runtime::StartupTrace::mark(milestone);
 }
 
 void AppStateFacade::requestSelectedThumbnail(

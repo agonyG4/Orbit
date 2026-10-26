@@ -37,6 +37,23 @@ Item {
     signal extractToRequested(string archivePath)
     property ListModel displayModel: ListModel {}
     property string trackedPath: ""
+    // True once the first screen has no pending previews (a list with none on screen is settled at once).
+    // Latched: scrolling later never clears it.
+    property bool firstScreenPreviewsSettled: false
+
+    function evaluateFirstScreenPreviews() {
+        if (firstScreenPreviewsSettled || AppState.fileModel.count <= 0)
+            return
+        var rows = []
+        var children = list.contentItem.children || []
+        for (var index = 0; index < children.length; index++) {
+            if (children[index] && children[index].previewPending !== undefined)
+                rows.push(children[index])
+        }
+        var summary = ViewShared.summarizeVisiblePreviews(rows, list)
+        if (summary.visible > 0 && !summary.pending)
+            firstScreenPreviewsSettled = true
+    }
     property bool scrollSyncReady: false
     property bool restoringScroll: false
     property real pendingRestoreY: 0
@@ -424,6 +441,7 @@ Item {
         // ── Visible preview scheduling ────────────────────────────────────
         function scheduleVisible() {
             if (AppState.fileModel.count <= 0) return
+            root.evaluateFirstScreenPreviews()
             const first = indexAt(8, contentY + 1)
             const last  = indexAt(8, contentY + height - 2)
             var firstSource = sourceIndexNear(first < 0 ? 0 : first, false)
@@ -531,6 +549,12 @@ Item {
             // never shows the previous file's pixels while a new preview loads.
             property string shownPreviewPath: ""
             readonly property bool   previewShown: itemPath !== "" && shownPreviewPath === itemPath
+            // Same rule as the icon grid: a direct image still owes its preview until the URL arrives.
+            readonly property bool   previewPending: !isHeaderRow && (isPreviewable
+                ? !(previewShown || previewImage.status === Image.Error)
+                : (AppState.previewsEnabled && !itemIsDir && livePreviewUrl === ""
+                   && ViewShared.isDirectImageName(itemName)))
+            onPreviewPendingChanged: root.evaluateFirstScreenPreviews()
 
             ListView.onReused: {
                 activePreviewUrl = ""

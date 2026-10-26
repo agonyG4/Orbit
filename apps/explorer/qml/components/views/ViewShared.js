@@ -179,3 +179,34 @@ function groupLabelForItem(appState, item) {
         return ""
     }
 }
+
+// Extensions the preview controller serves straight from the file, without a backend thumbnail job.
+var directImageSuffixes = [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".avif",
+                           ".heic", ".heif", ".tiff", ".tif"]
+
+function isDirectImageName(name) {
+    var lower = String(name || "").toLowerCase()
+    for (var i = 0; i < directImageSuffixes.length; i++) {
+        var suffix = directImageSuffixes[i]
+        if (lower.length >= suffix.length && lower.slice(lower.length - suffix.length) === suffix)
+            return true
+    }
+    return false
+}
+
+// Counts the tiles inside the viewport and reports whether any of them still has a preview pending.
+// Each tile exposes previewPending; tiles are plain delegate items positioned inside `viewport`.
+function summarizeVisiblePreviews(tiles, viewport) {
+    var visible = 0
+    var pending = false
+    for (var i = 0; i < tiles.length; i++) {
+        var tile = tiles[i]
+        var position = tile.mapToItem(viewport, 0, 0)
+        if (position.y + tile.height < 0 || position.y > viewport.height)
+            continue
+        visible++
+        if (tile.previewPending)
+            pending = true
+    }
+    return {visible: visible, pending: pending}
+}

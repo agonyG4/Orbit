@@ -9,6 +9,8 @@
 
 #include <utility>
 
+#include "runtime/startup_trace.h"
+
 namespace Astrea::Explorer::Native::Backend {
 
 namespace {
@@ -39,7 +41,11 @@ PersistentWorkerTransport::PersistentWorkerTransport(
     , m_worker(new QProcess(this))
 {
     m_worker->setProcessChannelMode(QProcess::SeparateChannels);
-    connect(m_worker, &QProcess::started, this, &PersistentWorkerTransport::handleWorkerStarted);
+    connect(m_worker, &QProcess::started, this, [this] {
+        Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+            QStringLiteral("backend.worker.process_started"), m_worker->program());
+        handleWorkerStarted();
+    });
     connect(m_worker, &QProcess::readyReadStandardOutput, this, &PersistentWorkerTransport::handleReadyRead);
     connect(m_worker, &QProcess::errorOccurred, this, &PersistentWorkerTransport::handleWorkerError);
     connect(m_worker, &QProcess::finished, this, &PersistentWorkerTransport::handleWorkerFinished);
@@ -146,6 +152,8 @@ bool PersistentWorkerTransport::ensureWorker()
     }
     m_worker->setProgram(resolveBackendProgram());
     m_worker->setArguments({QStringLiteral("serve")});
+    Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+        QStringLiteral("backend.worker.spawn"), m_worker->program());
     m_worker->start();
     return true;
 }

@@ -22,10 +22,50 @@ ApplicationWindow {
         z: 100
     }
 
+    // The first screen's content stays covered until the start folder's listing and first icon metadata
+    // are applied. The window stays mapped and laid out underneath (a hidden window never lays out its
+    // view, so no tile requests would start), so the uncovered first frame already has icons and thumbnails.
+    property bool startupRevealed: false
+
+    function revealStartupWindow(reason) {
+        if (startupRevealed)
+            return
+        startupRevealed = true
+        AppState.nativeAppState.traceStartupMilestone("window.reveal." + reason)
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.bg
+        visible: !window.startupRevealed
+        z: 1000
+    }
+
+    // Upper bound on how long the first screen may stay covered (slow disks, failed listings, huge folders).
+    Timer {
+        id: startupRevealCap
+        interval: 300
+        running: true
+        repeat: false
+        onTriggered: window.revealStartupWindow("cap_timeout")
+    }
+
+    // Ready when the listing and its first icon metadata are applied AND the active view has no pending
+    // first-screen previews (its flag latches). An empty folder has no tiles to wait for.
+    readonly property bool firstScreenReady: AppState.nativeAppState.initialContentReady
+        && (AppState.fileModel.count === 0
+            || (!!mainViewLoader.item && mainViewLoader.item.firstScreenPreviewsSettled === true))
+    onFirstScreenReadyChanged: {
+        if (firstScreenReady)
+            revealStartupWindow("first_screen_ready")
+    }
+
     Component.onCompleted: {
         Qt.application.name = "Explorer"
         Qt.application.organization = "agony"
         Qt.application.domain = "local"
+        if (firstScreenReady)
+            revealStartupWindow("first_screen_ready")
     }
 
     onClosing: function(close) {

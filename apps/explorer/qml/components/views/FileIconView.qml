@@ -15,6 +15,35 @@ Item {
     id: root
     signal extractToRequested(string archivePath)
     property ListModel sectionModel: ListModel {}
+    // True once the first screen has no pending previews. Latched: scrolling later never clears it.
+    property bool firstScreenPreviewsSettled: false
+
+    function collectTiles() {
+        var result = []
+        var blocks = grid.contentItem.children || []
+        for (var blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
+            var block = blocks[blockIndex]
+            if (!block || !block.flowRef)
+                continue
+            var tiles = block.flowRef.children || []
+            for (var tileIndex = 0; tileIndex < tiles.length; tileIndex++) {
+                if (tiles[tileIndex] && tiles[tileIndex].itemSourceIndex !== undefined)
+                    result.push(tiles[tileIndex])
+            }
+        }
+        return result
+    }
+
+    function evaluateFirstScreenPreviews() {
+        if (firstScreenPreviewsSettled || AppState.fileModel.count <= 0)
+            return
+        var tiles = collectTiles()
+        var summary = ViewShared.summarizeVisiblePreviews(tiles, grid)
+        if (summary.visible > 0 && !summary.pending) {
+            AppState.nativeAppState.traceStartupMilestone("icon_view.first_screen_previews_settled visible=" + summary.visible + " tiles=" + tiles.length + " count=" + AppState.fileModel.count)
+            firstScreenPreviewsSettled = true
+        }
+    }
     property int visualRevision: AppState.fileModelRevision
 
     function schedulePreviewWork() {
@@ -435,6 +464,7 @@ Item {
             AppState.scheduleVisibleFileVisualMetadata(
                 Math.max(0, firstSource - pad),
                 Math.min(AppState.fileModel.count - 1, lastSource + pad))
+            root.evaluateFirstScreenPreviews()
         }
 
         onContentYChanged: {
@@ -592,6 +622,14 @@ Item {
                         // reset ordering can strand the fallback after a cached Ready.
                         property string shownPreviewPath: ""
                         readonly property bool   previewShown: itemPath !== "" && shownPreviewPath === itemPath
+                        // A tile still owes its first-screen preview while it is shown-pending: a previewable
+                        // tile that has not Ready/Error yet, or a direct image whose preview URL has not
+                        // arrived yet (the URL is only assigned once the visible range is requested).
+                        readonly property bool   previewPending: isPreviewable
+                            ? !(previewShown || previewImage.status === Image.Error)
+                            : (AppState.previewsEnabled && !itemIsDir && livePreviewUrl === ""
+                               && ViewShared.isDirectImageName(itemName))
+                        onPreviewPendingChanged: root.evaluateFirstScreenPreviews()
                         readonly property int    previewRequestSize: grid.previewReqSize
                         readonly property int    previewDisplaySize: Math.min(grid.iconSize, Math.round(grid.iconSize * grid.previewFillRatios[AppState.thumbnailLevel()]))
                         readonly property int    dragPreviewSize: Math.max(48, Math.round(grid.iconSize * 0.78))
@@ -659,8 +697,10 @@ Item {
                                 fillMode: Image.PreserveAspectFit
 
                                 onStatusChanged: {
-                                    if (status === Image.Ready)
+                                    if (status === Image.Ready) {
+                                        AppState.nativeAppState.traceStartupMilestone("thumbnail.ready " + tile.itemName)
                                         tile.shownPreviewPath = tile.itemPath
+                                    }
                                 }
 
                                 // Decoded thumbnails load synchronously so a return visit never shows

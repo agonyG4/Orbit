@@ -46,6 +46,8 @@ private slots:
     void duplicateVisibleRangeSchedulingDoesNotDuplicateRequests();
     void ignoresStaleVisualMetadataAfterNavigation();
     void skipsRemoteVisualMetadataRequests();
+    void initialContentWaitsForFirstScreenMetadata();
+    void initialContentIsReadyForEmptyListing();
 };
 
 DirectoryEntry navigationEntry(const QString &name, const QString &path)
@@ -786,3 +788,49 @@ void NavigationControllerTest::honorsConfiguredRemotePrefixesAtPathBoundaries()
 QTEST_MAIN(NavigationControllerTest)
 
 #include "tst_navigation_controller.moc"
+
+void NavigationControllerTest::initialContentWaitsForFirstScreenMetadata()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    QSignalSpy readySpy(&navigation, &NavigationController::initialContentReadyChanged);
+    QVERIFY(!navigation.initialContentReady());
+
+    const BackendRequestId listRequest = navigation.navigateTo(QStringLiteral("/fixture"));
+    client.completeList(listRequest, {
+        navigationEntry(QStringLiteral("a.txt"), QStringLiteral("/fixture/a.txt")),
+        navigationEntry(QStringLiteral("b.txt"), QStringLiteral("/fixture/b.txt")),
+    });
+    QTRY_COMPARE(model.count(), 2);
+
+    // The first screen's metadata is requested straight from the listing, not after the view debounces.
+    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 1, 1000);
+    QCOMPARE(client.utilityRequests().constFirst().operation, QStringLiteral("file-visual-metadata"));
+    QVERIFY(!navigation.initialContentReady());
+
+    UtilityResult result;
+    result.operation = QStringLiteral("file-visual-metadata");
+    result.ok = true;
+    result.data.insert(QStringLiteral("items"), QJsonArray {});
+    client.completeUtility(BackendRequestId(2), result);
+
+    QTRY_VERIFY(navigation.initialContentReady());
+    QCOMPARE(readySpy.count(), 1);
+}
+
+void NavigationControllerTest::initialContentIsReadyForEmptyListing()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    const BackendRequestId listRequest = navigation.navigateTo(QStringLiteral("/empty"));
+    client.completeList(listRequest, {});
+
+    QTRY_VERIFY(navigation.initialContentReady());
+    QCOMPARE(client.utilityRequests().size(), 0);
+}
+

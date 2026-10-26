@@ -7,6 +7,7 @@
 #include <QUrl>
 
 #include "controllers/preview_controller.h"
+#include "runtime/startup_trace.h"
 
 namespace Astrea::Explorer::Native::Backend {
 
@@ -589,6 +590,9 @@ void NavigationController::requestFileVisualMetadata(int firstIndex, int lastInd
     }
 
     if (m_visualMetadataRequests.isEmpty()) {
+        // Before the first screen is complete, dispatch immediately: the 50 ms debounce only exists to
+        // coalesce scrolling and would otherwise sit on the startup critical path.
+        m_visualMetadataTimer.setInterval(m_initialContentReady ? 50 : 0);
         m_visualMetadataTimer.start();
     }
 }
@@ -987,6 +991,9 @@ void NavigationController::handleListReady(
     }
 
     m_activeRequest = 0;
+    Astrea::Explorer::Native::Runtime::StartupTrace::markFirst(
+        QStringLiteral("list.first_applied"),
+        QStringLiteral("path=%1 entries=%2").arg(pending.path).arg(entries.size()));
     updateRemoteState(entries);
     QVector<DirectoryEntry> refreshed = entries;
     if (m_remoteDirectoryActive) {
@@ -1016,6 +1023,50 @@ void NavigationController::handleListReady(
     m_model->applyEntries(std::move(refreshed), pending.generation);
     setLoading(false);
     setLoadError(QString());
+    if (!m_initialContentReady && !m_remoteDirectoryActive) {
+        // Only the first screen decides when the window may show; rows beyond it load later.
+        constexpr int firstScreenRows = 64;
+        const int rows = qMin(m_model->count(), firstScreenRows);
+        bool needsMetadata = false;
+        for (int row = 0; row < rows && !needsMetadata; ++row) {
+            needsMetadata = rowNeedsVisualMetadata(row);
+        }
+        if (needsMetadata) {
+            // Ask now rather than waiting for the QML view's debounced scheduling, which adds ~80 ms.
+            m_awaitingInitialMetadata = true;
+            requestFileVisualMetadata(0, rows - 1);
+        } else {
+            completeInitialContent(QStringLiteral("no_metadata_needed"));
+        }
+    }
+}
+
+bool NavigationController::initialContentReady() const
+{
+    return m_initialContentReady;
+}
+
+bool NavigationController::rowNeedsVisualMetadata(int row) const
+{
+    const QModelIndex modelIndex = m_model->index(row, 0);
+    return modelIndex.isValid()
+        && !m_model->data(modelIndex, DirectoryModel::FileRemoteRole).toBool()
+        && !m_model->data(modelIndex, DirectoryModel::FileMetadataLimitedRole).toBool()
+        && m_model->data(modelIndex, DirectoryModel::FileUrlRole).toUrl().isLocalFile()
+        && !m_model->data(modelIndex, DirectoryModel::FileIconMetadataReadyRole).toBool()
+        && !m_model->data(modelIndex, DirectoryModel::FilePathRole).toString().isEmpty();
+}
+
+void NavigationController::completeInitialContent(const QString &reason)
+{
+    if (m_initialContentReady) {
+        return;
+    }
+    m_initialContentReady = true;
+    m_awaitingInitialMetadata = false;
+    Astrea::Explorer::Native::Runtime::StartupTrace::markFirst(
+        QStringLiteral("navigation.initial_content_ready"), reason);
+    emit initialContentReadyChanged();
 }
 
 void NavigationController::handleSearchReady(
@@ -1155,7 +1206,16 @@ void NavigationController::handleUtilityReady(
         const QJsonValue items = result.data.value(QStringLiteral("items"));
         if (items.isArray()) {
             m_model->updateMetadata(items.toArray().toVariantList(), pending.generation);
+            if (!items.toArray().isEmpty()) {
+                Astrea::Explorer::Native::Runtime::StartupTrace::markFirst(
+                    QStringLiteral("visual_metadata.first_applied"),
+                    QStringLiteral("items=%1").arg(items.toArray().size()));
+            }
         }
+    }
+
+    if (m_awaitingInitialMetadata && pending.generation == m_generation) {
+        completeInitialContent(QStringLiteral("visual_metadata_applied"));
     }
 
     if (pending.generation == m_generation && !m_queuedVisualMetadataPaths.isEmpty()) {

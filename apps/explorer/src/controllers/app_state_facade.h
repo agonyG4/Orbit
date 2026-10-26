@@ -104,6 +104,7 @@ class AppStateFacade final : public QObject
     Q_PROPERTY(QVariantList breadcrumbParts READ breadcrumbParts NOTIFY currentPathChanged)
     Q_PROPERTY(int activeTabIndex READ activeTabIndex NOTIFY activeTabIndexChanged)
     Q_PROPERTY(bool loadingDir READ loadingDir NOTIFY loadingDirChanged)
+    Q_PROPERTY(bool initialContentReady READ initialContentReady NOTIFY initialContentReadyChanged)
     Q_PROPERTY(QString loadError READ loadError NOTIFY loadErrorChanged)
     Q_PROPERTY(bool remoteDirectoryActive READ remoteDirectoryActive NOTIFY remoteDirectoryActiveChanged)
     Q_PROPERTY(bool searchActive READ searchActive NOTIFY searchStateChanged)
@@ -234,6 +235,7 @@ public:
     QVariantList breadcrumbParts() const;
     int activeTabIndex() const;
     bool loadingDir() const;
+    bool initialContentReady() const;
     QString loadError() const;
     bool remoteDirectoryActive() const;
     bool searchActive() const;
@@ -447,6 +449,8 @@ public:
         int lastIndex,
         int physicalTarget);
     Q_INVOKABLE bool isThumbnailCached(const QUrl &previewUrl, int physicalSize) const;
+    // Startup trace only (ASTREA_EXPLORER_STARTUP_TRACE=1): prints one line per call.
+    Q_INVOKABLE void traceStartupMilestone(const QString &milestone) const;
     Q_INVOKABLE void requestSelectedThumbnail(
         const QString &filePath,
         int physicalTarget);
@@ -539,6 +543,7 @@ signals:
     void tabsChanged();
     void activeTabIndexChanged();
     void loadingDirChanged();
+    void initialContentReadyChanged();
     void loadErrorChanged();
     void remoteDirectoryActiveChanged();
     void searchStateChanged();

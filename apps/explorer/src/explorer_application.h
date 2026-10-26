@@ -21,6 +21,7 @@ private:
         QQmlApplicationEngine &engine,
         const Astrea::Explorer::Native::Runtime::ExplorerRuntimePaths &paths) const;
     bool loadBootstrap(QQmlApplicationEngine &engine) const;
+    void traceFirstFrame(QQmlApplicationEngine &engine) const;
     int runSelfTest(QQmlApplicationEngine &engine) const;
 
     mutable QStringList m_runtimeWarnings;
