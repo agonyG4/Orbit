@@ -487,7 +487,49 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
 
     def test_file_dialog_browser_loader_is_lifecycle_aware(self):
         file_dialog = (APP_ROOT / "FileDialog.qml").read_text(encoding="utf-8")
-        self.assertIn("active: dialog.visible && AppState.dialogActive", file_dialog)
+        self.assertIn("active: dialog.pickerOpen && AppState.dialogActive", file_dialog)
+
+    def test_file_dialog_is_a_separate_transient_window_in_app_mode(self):
+        file_dialog = (APP_ROOT / "FileDialog.qml").read_text(encoding="utf-8")
+        portal_dialog = (APP_ROOT / "PortalDialog.qml").read_text(encoding="utf-8")
+        main = (APP_ROOT / "Main.qml").read_text(encoding="utf-8")
+
+        self.assertNotIn("Dialog {", file_dialog.replace("FileDialog {", ""))
+        self.assertIn("import QtQuick.Window 2.15", file_dialog)
+        self.assertIn("Window {\n        id: pickerWindow", file_dialog)
+        self.assertIn("flags: Qt.Dialog", file_dialog)
+        self.assertIn("modality: Qt.WindowModal", file_dialog)
+        self.assertIn("transientParent: dialog.parentWindow", file_dialog)
+        self.assertIn("readonly property var parentWindow: Window.window", file_dialog)
+        self.assertIn("title: dialog.dialogTitle", file_dialog)
+        self.assertIn("width: 900", file_dialog)
+        self.assertIn("height: 600", file_dialog)
+        self.assertIn("minimumWidth: 640", file_dialog)
+        self.assertIn("minimumHeight: 420", file_dialog)
+        self.assertIn("color: dialog.surfaceColor", file_dialog)
+        self.assertIn("Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 1)", file_dialog)
+        self.assertNotIn("Overlay.modal", file_dialog)
+        self.assertNotIn("dim: true", file_dialog)
+
+    def test_file_dialog_session_emits_once_and_restores_main_folder(self):
+        file_dialog = (APP_ROOT / "FileDialog.qml").read_text(encoding="utf-8")
+
+        self.assertIn("property string returnPath", file_dialog)
+        self.assertIn("returnPath = inlineHost ? \"\" : AppState.currentPath", file_dialog)
+        self.assertIn("AppState.navigateTo(previous)", file_dialog)
+        self.assertIn("if (!pickerOpen)\n            return", file_dialog)
+        self.assertIn("close.accepted = false", file_dialog)
+        self.assertIn("sequence: \"Escape\"", file_dialog)
+        self.assertIn('sequences: ["Return", "Enter"]', file_dialog)
+
+    def test_portal_mode_hosts_the_picker_body_inline(self):
+        portal_dialog = (APP_ROOT / "PortalDialog.qml").read_text(encoding="utf-8")
+        file_dialog = (APP_ROOT / "FileDialog.qml").read_text(encoding="utf-8")
+
+        self.assertIn("active: dialog.inlineHost && dialog.pickerOpen", portal_dialog)
+        self.assertIn("sourceComponent: dialog.bodyComponent", portal_dialog)
+        self.assertIn("readonly property bool inlineHost: AppState.isPortalDialog", file_dialog)
+        self.assertIn("active: dialog.pickerOpen && !dialog.inlineHost", file_dialog)
 
     def test_clean_install_requires_the_file_dialog_runtime_asset(self):
         verifier = (REPO_ROOT / "scripts/verify_explorer_clean_install.py").read_text(

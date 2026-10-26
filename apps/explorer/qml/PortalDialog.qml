@@ -111,6 +111,13 @@ ApplicationWindow {
         }
     }
 
+    // The portal window is the chooser itself, so the picker body is hosted inline instead of in a child window.
+    Loader {
+        anchors.fill: parent
+        active: dialog.inlineHost && dialog.pickerOpen
+        sourceComponent: dialog.bodyComponent
+    }
+
     onClosing: function(close) {
         root.emitResultOnce({ accepted: false })
     }

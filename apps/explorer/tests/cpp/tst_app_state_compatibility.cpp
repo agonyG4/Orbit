@@ -9,6 +9,9 @@
 #include <QQmlEngine>
 #include <QSignalSpy>
 #include <QTimer>
+#include <QGuiApplication>
+#include <QQuickWindow>
+#include <QWindow>
 #include <QtTest>
 
 #include <memory>
@@ -37,6 +40,16 @@ QString readFile(const QString &path)
         return {};
     }
     return QString::fromUtf8(file.readAll());
+}
+
+// Offscreen activation is not guaranteed on the first request, so retry before sending key events.
+bool activateWindow(QWindow *window)
+{
+    for (int attempt = 0; attempt < 3 && !window->isActive(); ++attempt) {
+        window->requestActivate();
+        QTest::qWaitForWindowActive(window, 500);
+    }
+    return window->isActive();
 }
 
 QObject *findLoaderObject(QObject *root)
@@ -156,6 +169,7 @@ private slots:
     void normalFileViewsInstantiateContextMenus();
     void closedFileDialogDoesNotInstantiateBrowserView();
     void mainExtractionDialogLifecycleAndSignalPath();
+    void fileDialogIsSeparateWindowAndRestoresMainFolder();
 };
 
 void AppStateCompatibilityTest::directNativeBoundaryUsesRegisteredSingleton()
@@ -1041,6 +1055,112 @@ void AppStateCompatibilityTest::mainExtractionDialogLifecycleAndSignalPath()
     QCOMPARE(request.destination, destinationPath);
     QCOMPARE(request.destinationMode, QStringLiteral("auto"));
     QCOMPARE(request.conflictPolicy, QStringLiteral("keep-both"));
+
+    delete main;
+}
+
+void AppStateCompatibilityTest::fileDialogIsSeparateWindowAndRestoresMainFolder()
+{
+    ArchiveFacadeFixture fixture;
+    const QString mainFolder = QStringLiteral("/tmp");
+    const QString pickedFolder = QStringLiteral("/tmp/example-destination");
+    fixture.navigation.navigateTo(mainFolder);
+
+    qmlRegisterSingletonInstance<AppStateFacade>(
+        "Astrea.Explorer.Native", 1, 0, "NativeAppState", fixture.facade.get());
+
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
+    const QString mainPath = QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT)
+        + QStringLiteral("/Apps/Explorer/Main.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(mainPath));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+
+    QObject *main = component.create();
+    QVERIFY2(main != nullptr, qPrintable(component.errorString()));
+    QPointer<QObject> mainGuard(main);
+    processQmlEvents();
+
+    auto *mainWindow = qobject_cast<QQuickWindow *>(main);
+    QVERIFY(mainWindow != nullptr);
+    QObject *dialog = findObjectWithMethod(main, "openDialog()");
+    QVERIFY(dialog != nullptr);
+    QSignalSpy acceptedSpy(dialog, SIGNAL(accepted()));
+    QSignalSpy rejectedSpy(dialog, SIGNAL(rejected()));
+    QSignalSpy closedSpy(dialog, SIGNAL(closed()));
+    QSignalSpy fileChosenSpy(dialog, SIGNAL(fileChosen(QString,QString)));
+    QVERIFY(acceptedSpy.isValid() && rejectedSpy.isValid() && closedSpy.isValid() && fileChosenSpy.isValid());
+
+    // Session 1: the picker opens as its own window, then Escape cancels it.
+    QVERIFY(QMetaObject::invokeMethod(
+        main, "requestExtractionDestination", Q_ARG(QVariant, QVariant(QStringLiteral("/tmp/example.zip")))));
+    processQmlEvents();
+
+    QQuickWindow *picker = nullptr;
+    for (QWindow *window : QGuiApplication::allWindows()) {
+        if (window->title() == QStringLiteral("Extract archive to\u2026"))
+            picker = qobject_cast<QQuickWindow *>(window);
+    }
+    QVERIFY(picker != nullptr);
+    QVERIFY(picker != mainWindow);
+    QCOMPARE(picker->transientParent(), mainWindow);
+    QCOMPARE(picker->modality(), Qt::WindowModal);
+    QVERIFY((picker->flags() & Qt::Dialog) == Qt::Dialog);
+    QCOMPARE(picker->title(), QStringLiteral("Extract archive to…"));
+    QVERIFY(picker->isVisible());
+    QVERIFY(fixture.facade->property("dialogActive").toBool());
+
+    // The picker shares AppState with the main window, so navigating inside it moves the main view too.
+    fixture.navigation.navigateTo(pickedFolder);
+    processQmlEvents();
+    QCOMPARE(fixture.facade->property("currentPath").toString(), pickedFolder);
+
+    // Escape/Return go through the picker Shortcut when the window activates; otherwise the signal path is used.
+    if (activateWindow(picker))
+        QTest::keyClick(picker, Qt::Key_Escape);
+    else
+        QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+    processQmlEvents();
+    QVERIFY(!picker->isVisible());
+    QCOMPARE(rejectedSpy.count(), 1);
+    QCOMPARE(closedSpy.count(), 1);
+    QCOMPARE(acceptedSpy.count(), 0);
+    QCOMPARE(fileChosenSpy.count(), 0);
+    QVERIFY(!fixture.facade->property("dialogActive").toBool());
+    QVERIFY(main->property("pendingExtractionPath").toString().isEmpty());
+    // Restoring the folder goes through the navigation cover, so it lands on the next cover commit.
+    QTRY_COMPARE(fixture.facade->property("currentPath").toString(), mainFolder);
+
+    // Session 2: accepting emits the chosen folder once, closes the window and restores the main folder.
+    QVERIFY(QMetaObject::invokeMethod(
+        main, "requestExtractionDestination", Q_ARG(QVariant, QVariant(QStringLiteral("/tmp/example.zip")))));
+    processQmlEvents();
+    QVERIFY(picker->isVisible());
+    fixture.navigation.navigateTo(pickedFolder);
+    processQmlEvents();
+
+    // Escape/Return go through the picker Shortcut when the window activates; otherwise the signal path is used.
+    if (activateWindow(picker))
+        QTest::keyClick(picker, Qt::Key_Return);
+    else
+        QVERIFY(QMetaObject::invokeMethod(dialog, "chooseCurrentSelection"));
+    processQmlEvents();
+    QVERIFY(!picker->isVisible());
+    QCOMPARE(fileChosenSpy.count(), 1);
+    QCOMPARE(fileChosenSpy.at(0).at(0).toString(), pickedFolder);
+    QCOMPARE(acceptedSpy.count(), 1);
+    QCOMPARE(closedSpy.count(), 2);
+    QCOMPARE(rejectedSpy.count(), 1);
+    QTRY_COMPARE(fixture.facade->property("currentPath").toString(), mainFolder);
+
+    // A second accept or reject after the session ended is a no-op.
+    QVERIFY(QMetaObject::invokeMethod(dialog, "chooseCurrentSelection"));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+    processQmlEvents();
+    QCOMPARE(fileChosenSpy.count(), 1);
+    QCOMPARE(acceptedSpy.count(), 1);
+    QCOMPARE(rejectedSpy.count(), 1);
+    QCOMPARE(closedSpy.count(), 2);
 
     delete main;
 }
