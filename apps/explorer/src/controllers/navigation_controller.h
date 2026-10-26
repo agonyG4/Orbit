@@ -48,6 +48,9 @@ public:
 
     QString currentPath() const;
     bool initialContentReady() const;
+    // True when navigating to path would show an uncached local folder whose first screen must load,
+    // so the QML side should keep the current pixels up until initialContentReady.
+    bool navigationNeedsCover(const QString &path) const;
     QStringList history() const;
     int historyIndex() const;
     QVariantList tabs() const;
@@ -130,6 +133,7 @@ private slots:
         const UtilityResult &result);
     bool rowNeedsVisualMetadata(int row) const;
     void completeInitialContent(const QString &reason);
+    void setInitialContentReady(bool ready, const QString &reason);
     void handleDirectoryChanged(const QString &path);
 
 private:

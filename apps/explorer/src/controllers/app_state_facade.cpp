@@ -1212,6 +1212,14 @@ void AppStateFacade::setSelectedFile(const QString &name)
     }
 }
 
+bool AppStateFacade::navigationNeedsCover(const QString &path) const
+{
+    if (path == trashVirtualPath() || path == QStringLiteral("trash:///")) {
+        return false;
+    }
+    return m_navigation->navigationNeedsCover(path);
+}
+
 BackendRequestId AppStateFacade::navigateTo(const QString &path)
 {
     if (path == trashVirtualPath() || path == QStringLiteral("trash:///")) {

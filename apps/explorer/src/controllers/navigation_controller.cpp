@@ -650,6 +650,9 @@ BackendRequestId NavigationController::startList(const QString &path)
     const quint64 generation = ++m_generation;
     const QString cacheKey = directoryCacheKey(path);
     const bool cached = !cacheKey.isEmpty() && m_directoryCache.contains(cacheKey);
+    // Readiness is per navigation: a cold folder must earn its first screen again, a cached one is ready.
+    m_awaitingInitialMetadata = false;
+    setInitialContentReady(cached, cached ? QStringLiteral("cached") : QStringLiteral("cold"));
     if (!cached) {
         setLoading(true);
     }
@@ -681,14 +684,22 @@ BackendRequestId NavigationController::startList(const QString &path)
         return requestId;
     }
 
+    Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+        QStringLiteral("nav.start"),
+        QStringLiteral("gen=%1 cached=%2 path=%3").arg(generation).arg(cached ? 1 : 0).arg(path));
     if (cached) {
         m_directoryCacheOrder.removeAll(cacheKey);
         m_directoryCacheOrder.append(cacheKey);
         m_displayedDirectoryKey = cacheKey;
         m_model->applyEntries(m_directoryCache.value(cacheKey), generation);
         setLoading(false);
+        Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+            QStringLiteral("nav.cached_entries_applied"),
+            QStringLiteral("gen=%1 entries=%2").arg(generation).arg(m_model->count()));
     } else {
         m_model->applyEntries({}, generation);
+        Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+            QStringLiteral("nav.model_cleared"), QStringLiteral("gen=%1").arg(generation));
     }
 
     ListRequest request;
@@ -1021,6 +1032,9 @@ void NavigationController::handleListReady(
     }
     m_displayedDirectoryKey = cacheKey;
     m_model->applyEntries(std::move(refreshed), pending.generation);
+    Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+        QStringLiteral("nav.listing_applied"),
+        QStringLiteral("gen=%1 entries=%2").arg(pending.generation).arg(m_model->count()));
     setLoading(false);
     setLoadError(QString());
     if (!m_initialContentReady && !m_remoteDirectoryActive) {
@@ -1046,6 +1060,30 @@ bool NavigationController::initialContentReady() const
     return m_initialContentReady;
 }
 
+bool NavigationController::navigationNeedsCover(const QString &path) const
+{
+    if (path.isEmpty() || path == m_currentPath || path == QStringLiteral("recent://")) {
+        return false;
+    }
+    const QString cacheKey = directoryCacheKey(path);
+    if (cacheKey.isEmpty() || m_directoryCache.contains(cacheKey)) {
+        return false;
+    }
+    return QDir(path).exists();
+}
+
+void NavigationController::setInitialContentReady(bool ready, const QString &reason)
+{
+    if (m_initialContentReady == ready) {
+        return;
+    }
+    m_initialContentReady = ready;
+    Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+        QStringLiteral("nav.content_ready_state"),
+        QStringLiteral("ready=%1 reason=%2").arg(ready ? 1 : 0).arg(reason));
+    emit initialContentReadyChanged();
+}
+
 bool NavigationController::rowNeedsVisualMetadata(int row) const
 {
     const QModelIndex modelIndex = m_model->index(row, 0);
@@ -1059,14 +1097,8 @@ bool NavigationController::rowNeedsVisualMetadata(int row) const
 
 void NavigationController::completeInitialContent(const QString &reason)
 {
-    if (m_initialContentReady) {
-        return;
-    }
-    m_initialContentReady = true;
     m_awaitingInitialMetadata = false;
-    Astrea::Explorer::Native::Runtime::StartupTrace::markFirst(
-        QStringLiteral("navigation.initial_content_ready"), reason);
-    emit initialContentReadyChanged();
+    setInitialContentReady(true, reason);
 }
 
 void NavigationController::handleSearchReady(
@@ -1206,6 +1238,9 @@ void NavigationController::handleUtilityReady(
         const QJsonValue items = result.data.value(QStringLiteral("items"));
         if (items.isArray()) {
             m_model->updateMetadata(items.toArray().toVariantList(), pending.generation);
+            Astrea::Explorer::Native::Runtime::StartupTrace::mark(
+                QStringLiteral("nav.metadata_applied"),
+                QStringLiteral("gen=%1 items=%2").arg(pending.generation).arg(items.toArray().size()));
             if (!items.toArray().isEmpty()) {
                 Astrea::Explorer::Native::Runtime::StartupTrace::markFirst(
                     QStringLiteral("visual_metadata.first_applied"),

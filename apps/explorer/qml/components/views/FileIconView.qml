@@ -302,10 +302,13 @@ Item {
         function onCountChanged() {
             // Cold navigation clears the native model while loading. Remove
             // stale rows immediately instead of displaying empty file tiles.
-            if (AppState.fileModel.count === 0)
+            if (AppState.fileModel.count === 0) {
                 root.sectionModel.clear()
-            else
+                // A new folder earns its first screen again.
+                root.firstScreenPreviewsSettled = false
+            } else {
                 root.refreshAfterModelChange()
+            }
         }
     }
 

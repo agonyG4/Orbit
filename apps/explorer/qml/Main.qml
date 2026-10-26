@@ -41,13 +41,63 @@ ApplicationWindow {
         z: 1000
     }
 
+    // Ends the navigation cover once the new folder's first screen is ready (or at the cap).
+    function endCover(reason) {
+        if (!AppState.covering)
+            return
+        AppState.nativeAppState.traceStartupMilestone("cover.end " + reason)
+        AppState.covering = false
+    }
+
+    // Startup trace driver (ASTREA_EXPLORER_TRACE_NAVIGATE): navigation(s) 1.5 s after the first screen.
+    Timer {
+        id: traceNavigateTimer
+        interval: 1500
+        running: typeof astreaTraceNavigateTarget !== "undefined" && astreaTraceNavigateTarget !== ""
+        repeat: false
+        // "A|B" navigates to A and then to B in the same tick (rapid double navigation).
+        onTriggered: {
+            var targets = astreaTraceNavigateTarget.split("|")
+            for (var index = 0; index < targets.length; index++) {
+                AppState.nativeAppState.traceStartupMilestone("trace.navigate_requested " + targets[index])
+                AppState.navigateTo(targets[index])
+            }
+        }
+    }
+
+    Timer {
+        id: coverFallbackTimer
+        interval: 200
+        repeat: false
+        onTriggered: {
+            var commit = AppState.pendingCoverCommit
+            AppState.pendingCoverCommit = null
+            if (commit)
+                commit("")
+        }
+    }
+
     // Upper bound on how long the first screen may stay covered (slow disks, failed listings, huge folders).
     Timer {
         id: startupRevealCap
-        interval: 300
+        // Measured cover durations were 22-172 ms (warm); 250 ms keeps the wait under a perceptible beat.
+        interval: 250
         running: true
         repeat: false
-        onTriggered: window.revealStartupWindow("cap_timeout")
+        onTriggered: {
+            window.revealStartupWindow("cap_timeout")
+            window.endCover("cap_timeout")
+        }
+    }
+
+    Connections {
+        target: AppState
+        function onCoveringChanged() {
+            if (AppState.covering) {
+                AppState.nativeAppState.traceStartupMilestone("cover.begin")
+                startupRevealCap.restart()
+            }
+        }
     }
 
     // Ready when the listing and its first icon metadata are applied AND the active view has no pending
@@ -56,14 +106,18 @@ ApplicationWindow {
         && (AppState.fileModel.count === 0
             || (!!mainViewLoader.item && mainViewLoader.item.firstScreenPreviewsSettled === true))
     onFirstScreenReadyChanged: {
-        if (firstScreenReady)
-            revealStartupWindow("first_screen_ready")
+        if (!firstScreenReady)
+            return
+        revealStartupWindow("first_screen_ready")
+        endCover("first_screen_ready")
     }
 
     Component.onCompleted: {
         Qt.application.name = "Explorer"
         Qt.application.organization = "agony"
         Qt.application.domain = "local"
+        AppState.coverTarget = mainViewLoader
+        AppState.coverFallbackTimer = coverFallbackTimer
         if (firstScreenReady)
             revealStartupWindow("first_screen_ready")
     }
@@ -514,6 +568,17 @@ ApplicationWindow {
                         id: mainViewLoader
                         anchors.fill: parent
                         sourceComponent: AppState.viewMode === "list" ? listComp : iconComp
+                    }
+
+                    // Cold-navigation cover (see AppState.navigateTo): the previous folder's snapshot.
+                    Image {
+                        anchors.fill: mainViewLoader
+                        source: AppState.coverSource
+                        visible: AppState.covering
+                        fillMode: Image.Stretch
+                        asynchronous: false
+                        cache: false
+                        z: 900
                     }
 
                     Text {

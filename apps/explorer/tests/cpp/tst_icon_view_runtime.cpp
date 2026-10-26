@@ -271,6 +271,7 @@ private slots:
     void wheelUsesSystemDefaults_data();
     void wheelUsesSystemDefaults();
     void firstScreenPreviewsSettleAfterVisiblePreviewsAndLatch();
+    void coldNavigationStaysUnreadyUntilFirstScreenIsComplete();
 };
 
 void IconViewRuntimeTest::largeDateGroupHasBoundedLiveTilesDuringScroll()
@@ -861,5 +862,68 @@ void IconViewRuntimeTest::firstScreenPreviewsSettleAfterVisiblePreviewsAndLatch(
     QTRY_VERIFY(visibleSourceIndexes(view) != onScreen);
     QTest::qWait(100);
     QVERIFY(view->property("firstScreenPreviewsSettled").toBool());
+}
+
+void IconViewRuntimeTest::coldNavigationStaysUnreadyUntilFirstScreenIsComplete()
+{
+    QTest::failOnWarning(QRegularExpression(QStringLiteral(".*Failed to get image from provider.*")));
+    ViewFixture fixture;
+    auto *view = fixture.load(30);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTRY_VERIFY(!visibleSourceIndexes(view).isEmpty());
+
+    // Cold navigation: the old folder's tiles are cleared and the new listing is still in flight.
+    const BackendRequestId request = fixture.navigation.navigateTo(QStringLiteral("/fixture/child"));
+    QVERIFY(!fixture.facade.property("initialContentReady").toBool());
+    QTRY_VERIFY(visibleSourceIndexes(view).isEmpty());
+    QVERIFY(!view->property("firstScreenPreviewsSettled").toBool());
+
+    fixture.client.completeList(request, fixtureEntries(6));
+    QTRY_VERIFY(!visibleSourceIndexes(view).isEmpty());
+    // Visible direct images owe a preview until their URLs arrive, so the first screen is not settled yet.
+    QVERIFY(!view->property("firstScreenPreviewsSettled").toBool());
+    QVERIFY(!fixture.facade.property("initialContentReady").toBool());
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<int> onScreen = visibleSourceIndexes(view);
+    for (const int index : onScreen) {
+        const QUrl url = writePng(directory, QStringLiteral("cold-%1.png").arg(index), Qt::blue);
+        QVERIFY(url.isValid());
+        QVERIFY(fixture.model.updatePreview(
+            QStringLiteral("/fixture/file-%1.jpg").arg(index), url, fixture.model.generation()));
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(view->property("firstScreenPreviewsSettled").toBool(), 5000);
+    // The metadata pass has not answered yet: readiness must still wait for it.
+    QVERIFY(!fixture.facade.property("initialContentReady").toBool());
+
+    UtilityResult result;
+    result.operation = QStringLiteral("file-visual-metadata");
+    result.ok = true;
+    QJsonArray items;
+    for (int index = 0; index < 6; ++index) {
+        QJsonObject item;
+        item.insert(QStringLiteral("filePath"), QStringLiteral("/fixture/file-%1.jpg").arg(index));
+        item.insert(QStringLiteral("fileIconNames"), QJsonArray {QStringLiteral("image-x-generic")});
+        item.insert(QStringLiteral("fileIconMetadataReady"), true);
+        items.append(item);
+    }
+    result.data.insert(QStringLiteral("items"), items);
+    fixture.client.completeUtility(BackendRequestId(request + 1), result);
+    QTRY_VERIFY(fixture.facade.property("initialContentReady").toBool());
+
+    // When the cover would drop, every visible row has its real icon metadata and every previewable tile
+    // shows its preview: no zero-tile, bare or fallback-icon frame remains.
+    const QList<int> finalScreen = visibleSourceIndexes(view);
+    QVERIFY(!finalScreen.isEmpty());
+    for (const int index : finalScreen) {
+        QVERIFY(fixture.model.data(fixture.model.index(index, 0),
+            DirectoryModel::FileIconMetadataReadyRole).toBool());
+        QQuickItem *tile = tileForIndex(view, index);
+        QVERIFY(tile);
+        if (tile->property("isPreviewable").toBool())
+            QVERIFY(tile->property("previewShown").toBool());
+    }
 }
 

@@ -336,6 +336,7 @@ public:
     void setSelectedFile(const QString &name);
 
     Q_INVOKABLE BackendRequestId navigateTo(const QString &path);
+    Q_INVOKABLE bool navigationNeedsCover(const QString &path) const;
     Q_INVOKABLE BackendRequestId submitSearch(
         const QString &root,
         const QString &query = QString());

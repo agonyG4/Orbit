@@ -244,7 +244,7 @@ QtObject {
 
     onCurrentPathChanged: {
         if (state.currentPath !== state.nativeAppState.currentPath)
-            state.nativeAppState.navigateTo(state.currentPath)
+            state.navigateTo(state.currentPath)
     }
     onSearchQueryChanged: {
         if (state.searchQuery !== state.nativeAppState.searchQuery)
@@ -360,7 +360,46 @@ QtObject {
     }
     function moveTab(fromIndex, toIndex) { nativeAppState.moveTab(fromIndex, toIndex) }
     function switchTab(index) { nativeAppState.switchTab(index) }
-    function navigateTo(path) { return nativeAppState.navigateTo(path) }
+    // ── Cold-navigation cover ────────────────────────────────────────────
+    // Navigating to an uncached folder first snapshots the file area, so the old folder stays on screen
+    // while the new listing, icon metadata and previews load underneath. Main.qml ends the cover.
+    property var coverTarget: null
+    property url coverSource: ""
+    property bool covering: false
+    property int coverRequestToken: 0
+    property var pendingCoverCommit: null
+    // Timer owned by Main.qml; it commits a navigation whose snapshot never arrived (no frame rendered).
+    property var coverFallbackTimer: null
+
+    function navigateTo(path) {
+        var token = ++state.coverRequestToken
+        var coverable = coverTarget !== null && nativeAppState.navigationNeedsCover(path)
+        if (!coverable) {
+            // Cached, recent, remote and search-like targets show their content immediately.
+            covering = false
+            return nativeAppState.navigateTo(path)
+        }
+        if (covering)
+            return nativeAppState.navigateTo(path) // keep the snapshot taken for the cold navigation in flight
+        var commit = function(snapshotUrl) {
+            if (token !== state.coverRequestToken || state.pendingCoverCommit !== commit)
+                return
+            state.pendingCoverCommit = null
+            if (snapshotUrl !== "") {
+                state.coverSource = snapshotUrl
+                state.nativeAppState.navigateTo(path)
+                state.covering = true
+            } else {
+                state.nativeAppState.navigateTo(path)
+            }
+        }
+        pendingCoverCommit = commit
+        if (coverFallbackTimer)
+            coverFallbackTimer.restart()
+        if (!coverTarget.grabToImage(function(result) { commit(result && result.url ? result.url : "") }))
+            commit("")
+        return 0
+    }
     function goBack() { nativeAppState.goBack() }
     function goForward() { nativeAppState.goForward() }
     function pathComponents() { return nativeAppState.breadcrumbParts }

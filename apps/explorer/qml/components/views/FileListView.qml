@@ -286,7 +286,11 @@ Item {
 
     Connections {
         target: AppState.fileModel
-        function onCountChanged() { root.refreshAfterModelChange() }
+        function onCountChanged() {
+            if (AppState.fileModel.count === 0)
+                root.firstScreenPreviewsSettled = false
+            root.refreshAfterModelChange()
+        }
     }
 
     Connections {

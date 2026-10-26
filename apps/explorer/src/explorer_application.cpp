@@ -13,6 +13,9 @@
 #include <QProcessEnvironment>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QTimer>
+
+#include <memory>
 #include <QUrl>
 #include <QString>
 #include <QDebug>
@@ -61,6 +64,51 @@ constexpr auto kBootstrapTypeName = "NativeBootstrap";
 constexpr auto kNativeAppStateTypeName = "NativeAppState";
 constexpr auto kSelfTestArgument = "--self-test";
 constexpr auto kBootstrapArgument = "--bootstrap";
+
+// Startup trace only: logs each distinct on-screen model state (rows, rows with real icon metadata,
+// loading flag) as frames are swapped, so a navigation's visible sequence can be read from the log.
+// ASTREA_EXPLORER_TRACE_NAVIGATE=<path> additionally navigates there 1.5 s after start, as a
+// reproducible cold-navigation driver.
+void traceNavigationFrames(
+    QQmlApplicationEngine &engine,
+    Astrea::Explorer::Native::Backend::NavigationController &navigation,
+    Astrea::Explorer::Native::Backend::DirectoryModel &model)
+{
+    using Astrea::Explorer::Native::Runtime::StartupTrace::mark;
+    const auto roots = engine.rootObjects();
+    auto *window = roots.isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(roots.constFirst());
+    if (window == nullptr) {
+        return;
+    }
+    auto lastState = std::make_shared<QString>();
+    QObject::connect(window, &QQuickWindow::frameSwapped, window,
+        [&navigation, &model, lastState] {
+            int ready = 0;
+            const int count = model.count();
+            for (int row = 0; row < count; ++row) {
+                if (model.data(model.index(row, 0),
+                               Astrea::Explorer::Native::Backend::DirectoryModel::FileIconMetadataReadyRole)
+                        .toBool()) {
+                    ++ready;
+                }
+            }
+            const QString state = QStringLiteral("path=%1 rows=%2 iconsReady=%3 loading=%4")
+                .arg(navigation.currentPath())
+                .arg(count)
+                .arg(ready)
+                .arg(navigation.loading() ? 1 : 0);
+            if (state != *lastState) {
+                *lastState = state;
+                mark(QStringLiteral("frame.state"), state);
+            }
+        });
+
+    // Main.qml drives the navigation through AppState.navigateTo so the cold-navigation cover is exercised.
+    const QString navigateTarget = qEnvironmentVariable("ASTREA_EXPLORER_TRACE_NAVIGATE").trimmed();
+    if (!navigateTarget.isEmpty()) {
+        engine.rootContext()->setContextProperty(QStringLiteral("astreaTraceNavigateTarget"), navigateTarget);
+    }
+}
 
 QVariantMap readJsonMap(const QString &path)
 {
@@ -366,6 +414,9 @@ int ExplorerApplication::run(int argc, char **argv)
         return 1;
     }
     traceFirstFrame(engine);
+    if (Astrea::Explorer::Native::Runtime::StartupTrace::enabled() && !usePortal && !useBootstrap) {
+        traceNavigationFrames(engine, navigation, directoryModel);
+    }
 
     if (useSelfTest) {
         return runSelfTest(engine);

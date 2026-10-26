@@ -48,6 +48,10 @@ private slots:
     void skipsRemoteVisualMetadataRequests();
     void initialContentWaitsForFirstScreenMetadata();
     void initialContentIsReadyForEmptyListing();
+    void coldNavigationRestartsReadinessForEachFolder();
+    void cachedNavigationIsReadyWithoutCover();
+    void supersededColdListingDoesNotCompleteNewNavigation();
+    void navigationNeedsCoverOnlyForUncachedExistingFolders();
 };
 
 DirectoryEntry navigationEntry(const QString &name, const QString &path)
@@ -832,5 +836,133 @@ void NavigationControllerTest::initialContentIsReadyForEmptyListing()
 
     QTRY_VERIFY(navigation.initialContentReady());
     QCOMPARE(client.utilityRequests().size(), 0);
+}
+
+namespace {
+UtilityResult metadataResult()
+{
+    UtilityResult result;
+    result.operation = QStringLiteral("file-visual-metadata");
+    result.ok = true;
+    result.data.insert(QStringLiteral("items"), QJsonArray {});
+    return result;
+}
+}
+
+void NavigationControllerTest::coldNavigationRestartsReadinessForEachFolder()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    const BackendRequestId firstList = navigation.navigateTo(QStringLiteral("/fixture/a"));
+    client.completeList(firstList, {navigationEntry(QStringLiteral("a.txt"), QStringLiteral("/fixture/a/a.txt"))});
+    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 1, 1000);
+    client.completeUtility(BackendRequestId(firstList + 1), metadataResult());
+    QTRY_VERIFY(navigation.initialContentReady());
+
+    // A cold navigation must not inherit the previous folder's readiness.
+    const BackendRequestId secondList = navigation.navigateTo(QStringLiteral("/fixture/b"));
+    QVERIFY(!navigation.initialContentReady());
+    client.completeList(secondList, {navigationEntry(QStringLiteral("b.txt"), QStringLiteral("/fixture/b/b.txt"))});
+    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 2, 1000);
+    QVERIFY(!navigation.initialContentReady());
+    client.completeUtility(BackendRequestId(secondList + 1), metadataResult());
+    QTRY_VERIFY(navigation.initialContentReady());
+}
+
+void NavigationControllerTest::cachedNavigationIsReadyWithoutCover()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString folderA = root.filePath(QStringLiteral("a"));
+    const QString folderB = root.filePath(QStringLiteral("b"));
+    QVERIFY(QDir().mkpath(folderA));
+    QVERIFY(QDir().mkpath(folderB));
+
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    const BackendRequestId listA = navigation.navigateTo(folderA);
+    client.completeList(listA, {navigationEntry(QStringLiteral("a.txt"), folderA + QStringLiteral("/a.txt"))});
+    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 1, 1000);
+    client.completeUtility(BackendRequestId(listA + 1), metadataResult());
+    QTRY_VERIFY(navigation.initialContentReady());
+
+    // Uncached and existing: a cold folder that needs the cover.
+    QVERIFY(navigation.navigationNeedsCover(folderB));
+    const BackendRequestId listB = navigation.navigateTo(folderB);
+    client.completeList(listB, {navigationEntry(QStringLiteral("b.txt"), folderB + QStringLiteral("/b.txt"))});
+    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 2, 1000);
+    client.completeUtility(BackendRequestId(listB + 1), metadataResult());
+    QTRY_VERIFY(navigation.initialContentReady());
+
+    // Folder A was left and is cached: going back shows it at once, with no cover and no waiting.
+    QVERIFY(!navigation.navigationNeedsCover(folderA));
+    navigation.navigateTo(folderA);
+    QVERIFY(navigation.initialContentReady());
+}
+
+void NavigationControllerTest::supersededColdListingDoesNotCompleteNewNavigation()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    const BackendRequestId listA = navigation.navigateTo(QStringLiteral("/fixture/a"));
+    const BackendRequestId listB = navigation.navigateTo(QStringLiteral("/fixture/b"));
+    QVERIFY(!navigation.initialContentReady());
+
+    // The superseded listing arrives late: it must neither show its rows nor complete the wait.
+    client.completeList(listA, {navigationEntry(QStringLiteral("a.txt"), QStringLiteral("/fixture/a/a.txt"))});
+    QTest::qWait(30);
+    QCOMPARE(model.count(), 0);
+    QVERIFY(!navigation.initialContentReady());
+    QCOMPARE(client.utilityRequests().size(), 0);
+
+    client.completeList(listB, {navigationEntry(QStringLiteral("b.txt"), QStringLiteral("/fixture/b/b.txt"))});
+    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 1, 1000);
+    QVERIFY(!navigation.initialContentReady());
+    client.completeUtility(BackendRequestId(listB + 1), metadataResult());
+    QTRY_VERIFY(navigation.initialContentReady());
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.data(model.index(0, 0), DirectoryModel::FileNameRole).toString(), QStringLiteral("b.txt"));
+}
+
+void NavigationControllerTest::navigationNeedsCoverOnlyForUncachedExistingFolders()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString folderA = root.filePath(QStringLiteral("a"));
+    const QString folderB = root.filePath(QStringLiteral("b"));
+    const QString folderC = root.filePath(QStringLiteral("c"));
+    for (const QString &folder : {folderA, folderB, folderC}) {
+        QVERIFY(QDir().mkpath(folder));
+    }
+
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    QVERIFY(navigation.navigationNeedsCover(folderA));
+    QVERIFY(!navigation.navigationNeedsCover(QStringLiteral("recent://")));
+    QVERIFY(!navigation.navigationNeedsCover(root.filePath(QStringLiteral("missing"))));
+    QVERIFY(!navigation.navigationNeedsCover(QString()));
+
+    const BackendRequestId listA = navigation.navigateTo(folderA);
+    client.completeList(listA, {navigationEntry(QStringLiteral("a.txt"), folderA + QStringLiteral("/a.txt"))});
+    QTRY_COMPARE(model.count(), 1);
+    const BackendRequestId listB = navigation.navigateTo(folderB);
+    client.completeList(listB, {navigationEntry(QStringLiteral("b.txt"), folderB + QStringLiteral("/b.txt"))});
+    QTRY_COMPARE(model.count(), 1);
+
+    QVERIFY(!navigation.navigationNeedsCover(folderA));   // cached
+    QVERIFY(!navigation.navigationNeedsCover(folderB));   // current folder
+    QVERIFY(navigation.navigationNeedsCover(folderC));    // uncached and existing
 }
 
