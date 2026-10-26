@@ -428,6 +428,7 @@ target_link_libraries(astrea_explorer_native_navigation PUBLIC
     astrea_explorer_native_settings
     astrea_explorer_native_operations
     astrea_explorer_native_recent
+    astrea_explorer_native_runtime
 )
 
 target_link_libraries(astrea-explorer PRIVATE

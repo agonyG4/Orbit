@@ -709,8 +709,11 @@ class ExplorerIconRenderingRegressionTests(unittest.TestCase):
                     )
                 self.assertIn("asynchronous: false", source)
         icon_view = (APP_ROOT / "components/views/FileIconView.qml").read_text(encoding="utf-8")
-        self.assertIn("source: tile.activePreviewUrl", icon_view)
-        self.assertIn("asynchronous: true", icon_view)
+        self.assertIn("const preview = tile.activePreviewUrl.toString()", icon_view)
+        self.assertIn(
+            "asynchronous = preview === \"\" || !AppState.isThumbnailCached(tile.activePreviewUrl, physicalSize)",
+            icon_view,
+        )
 
     def test_theme_icon_fallbacks_retain_cached_image_while_loading(self):
         for relative in [

@@ -14,13 +14,19 @@ private slots:
     void reusesDecodedPixels();
     void respectsVersionSizeAndMemoryBudget();
     void changedThumbnailInvalidatesDecodedPixels();
+    void cachedLookupMatchesRequestedSize();
 };
 
-QString sourceId(const QString &file, const QString &version = QStringLiteral("1"))
+QUrl sourceUrl(const QString &file, const QString &version = QStringLiteral("1"))
 {
     auto url = QUrl::fromLocalFile(file);
     url.setQuery(QStringLiteral("sourceVersion=") + version);
-    return QString::fromLatin1(QUrl::toPercentEncoding(url.toString(QUrl::FullyEncoded)));
+    return url;
+}
+
+QString sourceId(const QString &file, const QString &version = QStringLiteral("1"))
+{
+    return QString::fromLatin1(QUrl::toPercentEncoding(sourceUrl(file, version).toString(QUrl::FullyEncoded)));
 }
 
 void ThumbnailImageProviderTest::reusesDecodedPixels()
@@ -85,6 +91,24 @@ void ThumbnailImageProviderTest::changedThumbnailInvalidatesDecodedPixels()
     QCOMPARE(before.pixelColor(0, 0), QColor(Qt::red));
     QCOMPARE(after.pixelColor(0, 0), QColor(Qt::green));
     QVERIFY(before.cacheKey() != after.cacheKey());
+}
+
+void ThumbnailImageProviderTest::cachedLookupMatchesRequestedSize()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto file = directory.filePath(QStringLiteral("cached.png"));
+    QImage image(32, 32, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(file));
+    ThumbnailImageProvider provider;
+    QSize size;
+    const auto url = sourceUrl(file);
+    QVERIFY(!ThumbnailImageProvider::contains(url, QSize(32, 32)));
+    QVERIFY(!provider.requestImage(sourceId(file), &size, QSize(32, 32)).isNull());
+    QVERIFY(ThumbnailImageProvider::contains(url, QSize(32, 32)));
+    QVERIFY(!ThumbnailImageProvider::contains(url, QSize(16, 16)));
+    QVERIFY(!ThumbnailImageProvider::contains(QUrl(QStringLiteral("https://example.com/x.png")), QSize(32, 32)));
 }
 
 QTEST_GUILESS_MAIN(ThumbnailImageProviderTest)

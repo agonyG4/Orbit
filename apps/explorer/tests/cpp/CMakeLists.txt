@@ -114,10 +114,13 @@ target_compile_definitions(tst_window_chrome PRIVATE
 add_test(NAME window_chrome COMMAND tst_window_chrome)
 set_tests_properties(window_chrome PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Runtime tests reset Qt's private pixmap cache to model eviction between folder visits.
+find_package(Qt6 COMPONENTS QuickPrivate REQUIRED)
+
 qt_add_executable(tst_icon_view_runtime tst_icon_view_runtime.cpp)
 target_include_directories(tst_icon_view_runtime PRIVATE ../../src)
 target_link_libraries(tst_icon_view_runtime PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickPrivate Qt6::Test
     astrea_explorer_native_navigation astrea_explorer_native_operations astrea_explorer_native_runtime)
 target_compile_definitions(tst_icon_view_runtime PRIVATE
     ASTREA_EXPLORER_RUNTIME_ROOT="${ASTREA_EXPLORER_RUNTIME_ROOT}")

@@ -1,17 +1,64 @@
 #include "thumbnail_image_provider.h"
 
+#include <QCache>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QImage>
 #include <QImageReader>
+#include <QMutex>
 #include <QMutexLocker>
-#include <QUrl>
 
 namespace Astrea::Explorer::Native::Runtime {
 
-ThumbnailImageProvider::ThumbnailImageProvider(int cacheKilobytes)
-    : QQuickImageProvider(QQuickImageProvider::Image, QQuickImageProvider::ForceAsynchronousImageLoading)
-    , m_images(qMax(0, cacheKilobytes))
+namespace {
+
+// Process-wide so QML can ask whether a thumbnail is cached without a provider pointer.
+struct DecodedCache {
+    QMutex mutex;
+    QCache<QString, QImage> images {64 * 1024};
+};
+
+DecodedCache &decodedCache()
 {
+    static DecodedCache cache;
+    return cache;
+}
+
+bool resolveLocalSource(const QUrl &source, QFileInfo *file)
+{
+    if (!source.isValid() || !source.isLocalFile())
+        return false;
+    *file = QFileInfo(source.toLocalFile());
+    return file->isFile();
+}
+
+QString cacheKey(const QUrl &source, const QFileInfo &file, const QSize &requestedSize)
+{
+    return source.toString(QUrl::FullyEncoded)
+        + QStringLiteral("|%1:%2|%3x%4")
+              .arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch())
+              .arg(requestedSize.width()).arg(requestedSize.height());
+}
+
+} // namespace
+
+// QML loads cached thumbnails synchronously (see contains); misses still decode on the loader thread.
+ThumbnailImageProvider::ThumbnailImageProvider(int cacheKilobytes)
+    : QQuickImageProvider(QQuickImageProvider::Image)
+{
+    auto &cache = decodedCache();
+    QMutexLocker lock(&cache.mutex);
+    cache.images.setMaxCost(qMax(0, cacheKilobytes));
+}
+
+bool ThumbnailImageProvider::contains(const QUrl &source, const QSize &requestedSize)
+{
+    QFileInfo file;
+    if (!resolveLocalSource(source, &file))
+        return false;
+    auto &cache = decodedCache();
+    QMutexLocker lock(&cache.mutex);
+    return cache.images.contains(cacheKey(source, file, requestedSize));
 }
 
 QImage ThumbnailImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
@@ -19,18 +66,14 @@ QImage ThumbnailImageProvider::requestImage(const QString &id, QSize *size, cons
     if (size)
         *size = {};
     const QUrl source(QUrl::fromPercentEncoding(id.toUtf8()));
-    if (!source.isValid() || !source.isLocalFile())
+    QFileInfo file;
+    if (!resolveLocalSource(source, &file))
         return {};
-    const QFileInfo file(source.toLocalFile());
-    if (!file.isFile())
-        return {};
-    const QString key = source.toString(QUrl::FullyEncoded)
-        + QStringLiteral("|%1:%2|%3x%4")
-              .arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch())
-              .arg(requestedSize.width()).arg(requestedSize.height());
+    const QString key = cacheKey(source, file, requestedSize);
+    auto &cache = decodedCache();
     {
-        QMutexLocker lock(&m_mutex);
-        if (const QImage *cached = m_images.object(key)) {
+        QMutexLocker lock(&cache.mutex);
+        if (const QImage *cached = cache.images.object(key)) {
             if (size)
                 *size = cached->size();
             return *cached;
@@ -48,13 +91,13 @@ QImage ThumbnailImageProvider::requestImage(const QString &id, QSize *size, cons
     if (decoded.isNull())
         return {};
     {
-        QMutexLocker lock(&m_mutex);
-        if (const QImage *cached = m_images.object(key)) {
+        QMutexLocker lock(&cache.mutex);
+        if (const QImage *cached = cache.images.object(key)) {
             decoded = *cached;
         } else {
             const qint64 cost = qMax<qint64>(1, (decoded.sizeInBytes() + 1023) / 1024);
-            if (cost <= m_images.maxCost())
-                m_images.insert(key, new QImage(decoded), int(cost));
+            if (cost <= cache.images.maxCost())
+                cache.images.insert(key, new QImage(decoded), int(cost));
         }
     }
     if (size)

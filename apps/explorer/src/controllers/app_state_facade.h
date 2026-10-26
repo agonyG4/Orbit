@@ -2,6 +2,7 @@
 
 #include <QAbstractItemModel>
 #include <QObject>
+#include <QUrl>
 #include <QVariant>
 #include <QVariantList>
 #include <QStringList>
@@ -442,6 +443,7 @@ public:
         int firstIndex,
         int lastIndex,
         int physicalTarget);
+    Q_INVOKABLE bool isThumbnailCached(const QUrl &previewUrl, int physicalSize) const;
     Q_INVOKABLE void requestSelectedThumbnail(
         const QString &filePath,
         int physicalTarget);

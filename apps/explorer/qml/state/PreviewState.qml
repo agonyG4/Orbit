@@ -61,6 +61,11 @@ QtObject {
             bridge.requestVisibleThumbnailRange(
                 firstIndex || 0, lastIndex || firstIndex || 0, physicalTarget || 128)
     }
+    function isThumbnailCached(previewUrl, physicalSize) {
+        return bridge && typeof bridge.isThumbnailCached === "function"
+            ? bridge.isThumbnailCached(previewUrl || "", physicalSize || 128)
+            : false
+    }
     function requestSelectedThumbnail(filePath, physicalTarget) {
         if (bridge && typeof bridge.requestSelectedThumbnail === "function")
             bridge.requestSelectedThumbnail(filePath || "", physicalTarget || 320)

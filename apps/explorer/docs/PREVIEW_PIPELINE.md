@@ -46,16 +46,22 @@ the system wheel-scroll-lines preference and default flick physics. Only
 Ctrl+wheel is intercepted for zoom; no tile-height multipliers override the
 system scroll distance.
 
-`ThumbnailImageProvider` keeps a per-engine, least-recently-used cache of
-decoded QImages with a 64 MiB cost limit. Reads/decoding run asynchronously.
+`ThumbnailImageProvider` keeps a process-wide, least-recently-used cache of
+decoded QImages with a 64 MiB cost limit. Misses decode asynchronously. The
+view asks `AppState.isThumbnailCached` and loads cached thumbnails
+synchronously, so a returning row shows its thumbnail without a Loading frame.
 The key includes the full versioned thumbnail URL, PNG mtime/size and physical
 decode size. A returning row can reuse decoded pixels even after Qt releases
 its delegate. Changed sources and decode sizes cannot reuse an older image.
 This cache holds decoded CPU images; it does not claim to pin GPU textures.
+Section rows are updated in place on refresh, so a refresh with an unchanged
+layout keeps existing tiles and their Images.
 
 Runtime regression tests load the actual icon view, verify bounded tile counts
 for a 1,000-file group while oscillating the scroll position, and verify that a
 thumbnail arrival preserves the existing tile and renders through the provider.
+They also verify that returning to a cached folder shows its thumbnails without
+a Loading frame and that a backend refresh keeps the same tile.
 
 ## Lifecycle
 

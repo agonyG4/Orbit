@@ -172,7 +172,6 @@ Item {
     }
 
     function rebuildSectionModel() {
-        sectionModel.clear()
         var groups = []
         var currentGroup = ""
         var firstIndex = 0
@@ -188,11 +187,12 @@ Item {
         if (count > 0)
             groups.push({ title: currentGroup, first: firstIndex, count: count - firstIndex })
 
+        var rows = []
         var columns = Math.max(1, grid.columns)
         for (var j = 0; j < groups.length; j++) {
             var group = groups[j]
             for (var offset = 0; offset < group.count; offset += columns) {
-                sectionModel.append({
+                rows.push({
                     title: offset === 0 ? group.title : "",
                     lastInGroup: offset + columns >= group.count,
                     firstSourceIndex: group.first + offset,
@@ -200,6 +200,23 @@ Item {
                 })
             }
         }
+
+        // Update rows in place. A row whose layout is unchanged keeps its
+        // delegate, so its thumbnail Image is not reloaded after a refresh.
+        for (var r = 0; r < rows.length; r++) {
+            var row = rows[r]
+            if (r >= sectionModel.count) {
+                sectionModel.append(row)
+                continue
+            }
+            var current = sectionModel.get(r)
+            if (current.title !== row.title || current.lastInGroup !== row.lastInGroup
+                    || current.firstSourceIndex !== row.firstSourceIndex
+                    || current.itemCount !== row.itemCount)
+                sectionModel.set(r, row)
+        }
+        if (sectionModel.count > rows.length)
+            sectionModel.remove(rows.length, sectionModel.count - rows.length)
         root.visualRevision = AppState.fileModelRevision
     }
 
@@ -439,14 +456,24 @@ Item {
 
         Timer { id: previewScheduleTimer; interval: 80; repeat: false; onTriggered: grid.scheduleVisible() }
 
+        // Content-coordinate point to file tile. Rows are looked up first, then
+        // the tile inside the row's Flow, so gaps after a partial row stay background.
+        function fileTileAt(pointX, pointY) {
+            const block = grid.itemAt(pointX, pointY)
+            if (!block || !block.flowRef)
+                return null
+            const point = block.flowRef.mapFromItem(grid.contentItem, pointX, pointY)
+            const tile = block.flowRef.childAt(point.x, point.y)
+            return tile && tile.itemPath ? tile : null
+        }
+
 
         TapHandler {
             acceptedButtons: Qt.LeftButton
             gesturePolicy: TapHandler.ReleaseWithinBounds
 
             onTapped: function(eventPoint, button) {
-                var idx = grid.indexAt(eventPoint.position.x + grid.contentX, eventPoint.position.y + grid.contentY)
-                if (idx !== -1)
+                if (grid.fileTileAt(eventPoint.position.x + grid.contentX, eventPoint.position.y + grid.contentY))
                     return
                 root.resetActivationCandidate()
                 ViewShared.focusFileSurface(root)
@@ -461,7 +488,7 @@ Item {
             z: 2
 
             onPressed: function(mouse) {
-                if (grid.indexAt(mouse.x + grid.contentX, mouse.y + grid.contentY) !== -1) {
+                if (grid.fileTileAt(mouse.x + grid.contentX, mouse.y + grid.contentY)) {
                     mouse.accepted = false
                     return
                 }
@@ -618,14 +645,31 @@ Item {
                                 anchors.centerIn: parent
                                 visible: tile.isPreviewable && status === Image.Ready
                                 width: tile.previewDisplaySize; height: tile.previewDisplaySize
-                                source: tile.activePreviewUrl.toString() !== ""
-                                    ? "image://astrea-thumbnails/" + encodeURIComponent(tile.activePreviewUrl.toString()) : ""
                                 asynchronous: true
                                 cache: true
                                 smooth: true
                                 mipmap: true
-                               fillMode: Image.PreserveAspectFit
-                               sourceSize: Qt.size(grid.previewReqPhysicalSize, grid.previewReqPhysicalSize)
+                                fillMode: Image.PreserveAspectFit
+
+                                // Decoded thumbnails load synchronously so a return visit never shows
+                                // the fallback. Set imperatively: asynchronous must change before source
+                                // and sourceSize, or a reused delegate could decode a miss on the GUI thread.
+                                function reload() {
+                                    const preview = tile.activePreviewUrl.toString()
+                                    const physicalSize = grid.previewReqPhysicalSize
+                                    asynchronous = preview === "" || !AppState.isThumbnailCached(tile.activePreviewUrl, physicalSize)
+                                    sourceSize = Qt.size(physicalSize, physicalSize)
+                                    source = preview !== "" ? "image://astrea-thumbnails/" + encodeURIComponent(preview) : ""
+                                }
+                                Component.onCompleted: reload()
+                                Connections {
+                                    target: tile
+                                    function onActivePreviewUrlChanged() { previewImage.reload() }
+                                }
+                                Connections {
+                                    target: grid
+                                    function onPreviewReqPhysicalSizeChanged() { previewImage.reload() }
+                                }
                             }
 
                             Repeater {

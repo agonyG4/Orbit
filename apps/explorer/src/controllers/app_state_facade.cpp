@@ -1,4 +1,5 @@
 #include "controllers/app_state_facade.h"
+#include "runtime/thumbnail_image_provider.h"
 #include "services/file_uri_list.h"
 
 #include <QDir>
@@ -1673,6 +1674,11 @@ void AppStateFacade::requestVisibleThumbnailRange(
         return;
     }
     m_previewController->requestVisibleRange(firstIndex, lastIndex, physicalTarget);
+}
+
+bool AppStateFacade::isThumbnailCached(const QUrl &previewUrl, int physicalSize) const
+{
+    return Runtime::ThumbnailImageProvider::contains(previewUrl, QSize(physicalSize, physicalSize));
 }
 
 void AppStateFacade::requestSelectedThumbnail(

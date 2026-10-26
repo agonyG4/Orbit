@@ -12,6 +12,8 @@
 #include <QtTest>
 #include <memory>
 
+#include <private/qquickpixmap_p.h>
+
 #include "backend/fake_backend_client.h"
 #include "controllers/app_state_facade.h"
 #include "controllers/navigation_controller.h"
@@ -44,6 +46,17 @@ QQuickItem *scrollSurface(QQuickItem *root)
     return nullptr;
 }
 
+QQuickItem *contextMenuItem(QQuickItem *root)
+{
+    if (root->metaObject()->indexOfProperty("menuOwner") >= 0)
+        return root;
+    for (auto *child : root->childItems()) {
+        if (auto *menu = contextMenuItem(child))
+            return menu;
+    }
+    return nullptr;
+}
+
 QQuickItem *thumbnailImage(QQuickItem *root)
 {
     if (root->property("source").toUrl().host() == QStringLiteral("astrea-thumbnails"))
@@ -51,6 +64,30 @@ QQuickItem *thumbnailImage(QQuickItem *root)
     for (auto *child : root->childItems()) {
         if (auto *image = thumbnailImage(child))
             return image;
+    }
+    return nullptr;
+}
+
+QVector<DirectoryEntry> fixtureEntries(int count)
+{
+    QVector<DirectoryEntry> entries;
+    for (int i = 0; i < count; ++i) {
+        DirectoryEntry entry;
+        entry.fileName = QStringLiteral("file-%1.jpg").arg(i);
+        entry.filePath = QStringLiteral("/fixture/") + entry.fileName;
+        entry.fileUrl = QUrl::fromLocalFile(entry.filePath);
+        entry.fileKind = QStringLiteral("Image");
+        entry.fileModified = QDateTime::fromSecsSinceEpoch(1700000000);
+        entries.append(entry);
+    }
+    return entries;
+}
+
+QQuickItem *tileForIndex(QQuickItem *root, int sourceIndex)
+{
+    for (auto *tile : tiles(root)) {
+        if (tile->property("itemSourceIndex").toInt() == sourceIndex)
+            return tile;
     }
     return nullptr;
 }
@@ -70,17 +107,7 @@ struct ViewFixture {
     QQuickItem *load(int count, const QString &viewFile = QStringLiteral("FileIconView.qml"))
     {
         navigation.setSortField(QStringLiteral("date"));
-        QVector<DirectoryEntry> entries;
-        for (int i = 0; i < count; ++i) {
-            DirectoryEntry entry;
-            entry.fileName = QStringLiteral("file-%1.jpg").arg(i);
-            entry.filePath = QStringLiteral("/fixture/") + entry.fileName;
-            entry.fileUrl = QUrl::fromLocalFile(entry.filePath);
-            entry.fileKind = QStringLiteral("Image");
-            entry.fileModified = QDateTime::fromSecsSinceEpoch(1700000000);
-            entries.append(entry);
-        }
-        client.completeList(navigation.navigateTo(QStringLiteral("/fixture")), entries);
+        client.completeList(navigation.navigateTo(QStringLiteral("/fixture")), fixtureEntries(count));
         QCoreApplication::processEvents();
         qmlRegisterSingletonInstance<AppStateFacade>("Astrea.Explorer.Native", 1, 0, "NativeAppState", &facade);
         engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
@@ -111,11 +138,16 @@ class IconViewRuntimeTest final : public QObject {
 private slots:
     void largeDateGroupHasBoundedLiveTilesDuringScroll();
     void thumbnailArrivalPreservesExistingTile();
+    void returningToCachedFolderKeepsThumbnailsReady();
     void navigationDoesNotShowEmptyTiles();
     void rightClickSelectsOnlyTarget_data();
     void rightClickSelectsOnlyTarget();
     void mouseSelectsFile_data();
     void mouseSelectsFile();
+    void backgroundRightClickOpensFolderMenu_data();
+    void backgroundRightClickOpensFolderMenu();
+    void backgroundLeftClickClearsSelection_data();
+    void backgroundLeftClickClearsSelection();
     void wheelUsesSystemDefaults_data();
     void wheelUsesSystemDefaults();
 };
@@ -176,6 +208,56 @@ void IconViewRuntimeTest::thumbnailArrivalPreservesExistingTile()
     QQuickItem *preview = nullptr;
     QTRY_VERIFY((preview = thumbnailImage(first)) != nullptr);
     QTRY_COMPARE(preview->property("status").toInt(), 1); // Image.Ready
+}
+
+void IconViewRuntimeTest::returningToCachedFolderKeepsThumbnailsReady()
+{
+    QTest::failOnWarning(QRegularExpression(QStringLiteral(".*Failed to get image from provider.*")));
+    ViewFixture fixture;
+    auto *view = fixture.load(3);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTRY_VERIFY(!tiles(view).isEmpty());
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage image(16, 16, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    const auto file = directory.filePath(QStringLiteral("preview.png"));
+    QVERIFY(image.save(file));
+    const auto url = QUrl::fromLocalFile(file);
+    QVERIFY(fixture.model.updatePreview(QStringLiteral("/fixture/file-0.jpg"), url, fixture.model.generation()));
+    QQuickItem *firstPreview = nullptr;
+    QTRY_VERIFY((firstPreview = tileForIndex(view, 0) ? thumbnailImage(tileForIndex(view, 0)) : nullptr));
+    QTRY_COMPARE(firstPreview->property("status").toInt(), 1); // Image.Ready
+
+    DirectoryEntry folder;
+    folder.fileName = QStringLiteral("other-folder");
+    folder.filePath = QStringLiteral("/other/other-folder");
+    folder.fileUrl = QUrl::fromLocalFile(folder.filePath);
+    folder.fileIsDir = true;
+    fixture.client.completeList(fixture.navigation.navigateTo(QStringLiteral("/other")), {folder});
+    QTRY_COMPARE(tiles(view).size(), 1);
+
+    // Qt's own pixmap cache only keeps a small budget of unreferenced thumbnails.
+    // Drop them so the return must be satisfied by the provider's decoded cache.
+    QQuickPixmap::purgeCache();
+    // Returning is served from the directory cache; the backend list stays pending for the refresh step.
+    const auto request = fixture.navigation.navigateTo(QStringLiteral("/fixture"));
+    QCoreApplication::processEvents();
+    QQuickItem *returned = tileForIndex(view, 0);
+    QVERIFY2(returned, "Cached folder did not repopulate in one event pass");
+    QQuickItem *preview = thumbnailImage(returned);
+    QVERIFY(preview);
+    // A cached thumbnail must decode synchronously so the fallback icon never shows.
+    QVERIFY2(!preview->property("asynchronous").toBool(), "Cached thumbnail was requested asynchronously");
+    QCOMPARE(preview->property("status").toInt(), 1); // Image.Ready
+
+    QPointer<QQuickItem> stableTile(returned);
+    fixture.client.completeList(request, fixtureEntries(3));
+    QTest::qWait(20); // Lets deferred delegate deletion run if the refresh recreated rows.
+    QVERIFY2(stableTile, "Backend refresh recreated the thumbnail tile");
+    QCOMPARE(tileForIndex(view, 0), stableTile.data());
+    QCOMPARE(thumbnailImage(stableTile)->property("status").toInt(), 1);
 }
 
 void IconViewRuntimeTest::navigationDoesNotShowEmptyTiles()
@@ -275,6 +357,123 @@ void IconViewRuntimeTest::mouseSelectsFile()
     const auto path = target->property("itemPath").toString();
     QTest::mouseClick(&fixture.window, button, Qt::NoModifier, point);
     QCOMPARE(fixture.selection.selectedPaths(), QStringList{path});
+}
+
+void IconViewRuntimeTest::backgroundRightClickOpensFolderMenu_data()
+{
+    QTest::addColumn<QString>("viewFile");
+    QTest::addColumn<int>("count");
+    QTest::addColumn<QString>("mode");
+    QTest::newRow("icons-below-content") << QStringLiteral("FileIconView.qml") << 3 << QStringLiteral("below");
+    QTest::newRow("icons-beside-last-tile") << QStringLiteral("FileIconView.qml") << 3 << QStringLiteral("beside");
+    // 997 is prime, so the last row is partial for any column count above one.
+    QTest::newRow("icons-scrolled-beside-last-tile") << QStringLiteral("FileIconView.qml") << 997 << QStringLiteral("scrolled-beside");
+    QTest::newRow("icons-scrolled-tile-is-not-background") << QStringLiteral("FileIconView.qml") << 997 << QStringLiteral("scrolled-tile");
+    QTest::newRow("list-below-content") << QStringLiteral("FileListView.qml") << 3 << QStringLiteral("below");
+}
+
+void IconViewRuntimeTest::backgroundRightClickOpensFolderMenu()
+{
+    QFETCH(QString, viewFile);
+    QFETCH(int, count);
+    QFETCH(QString, mode);
+    ViewFixture fixture;
+    auto *view = fixture.load(count, viewFile);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTest::qWait(30);
+    auto *surface = scrollSurface(view);
+    QVERIFY(surface);
+    if (mode.startsWith(QStringLiteral("scrolled")))
+        surface->setProperty("contentY", surface->property("contentHeight").toReal() - surface->height());
+    QTest::qWait(60);
+
+    QPoint point;
+    QString targetPath;
+    if (mode == QStringLiteral("below")) {
+        point = QPoint(300, 380);
+    } else if (mode == QStringLiteral("scrolled-tile")) {
+        for (auto *tile : tiles(view)) {
+            const auto center = tile->mapToScene(QPointF(tile->width() / 2, tile->height() / 2));
+            if (!tile->property("itemPath").toString().isEmpty() && center.y() > 40 && center.y() < 300) {
+                targetPath = tile->property("itemPath").toString();
+                point = center.toPoint();
+                break;
+            }
+        }
+        QVERIFY(!targetPath.isEmpty());
+    } else {
+        QQuickItem *last = nullptr;
+        for (auto *tile : tiles(view)) {
+            if (tile->property("itemPath").toString().isEmpty())
+                continue;
+            if (!last || tile->property("itemSourceIndex").toInt() > last->property("itemSourceIndex").toInt())
+                last = tile;
+        }
+        QVERIFY(last);
+        const auto center = last->mapToScene(QPointF(last->width() / 2, last->height() / 2));
+        point = QPointF(center.x() + last->width(), center.y()).toPoint();
+    }
+    QVERIFY2(point.x() >= 0 && point.x() < fixture.window.width() && point.y() >= 0 && point.y() < fixture.window.height(),
+             qPrintable(QStringLiteral("Click point %1,%2 is outside the window").arg(point.x()).arg(point.y())));
+
+    auto *menu = contextMenuItem(view);
+    QVERIFY(menu);
+    QVERIFY(!menu->property("visible").toBool());
+    QTest::mouseClick(&fixture.window, Qt::RightButton, Qt::NoModifier, point);
+    QVERIFY2(menu->property("visible").toBool(), "Right-click did not open the context menu");
+    if (targetPath.isEmpty()) {
+        QCOMPARE(menu->property("itemPath").toString(), QStringLiteral("/fixture"));
+        QVERIFY(menu->property("itemIsDir").toBool());
+        QVERIFY(fixture.selection.selectedPaths().isEmpty());
+    } else {
+        QCOMPARE(menu->property("itemPath").toString(), targetPath);
+        QCOMPARE(fixture.selection.selectedPaths(), QStringList{targetPath});
+    }
+}
+
+void IconViewRuntimeTest::backgroundLeftClickClearsSelection_data()
+{
+    QTest::addColumn<QString>("viewFile");
+    QTest::addColumn<bool>("scrolled");
+    QTest::addColumn<int>("count");
+    QTest::newRow("icons-beside-last-tile") << QStringLiteral("FileIconView.qml") << false << 3;
+    QTest::newRow("icons-scrolled-beside-last-tile") << QStringLiteral("FileIconView.qml") << true << 997;
+}
+
+void IconViewRuntimeTest::backgroundLeftClickClearsSelection()
+{
+    QFETCH(QString, viewFile);
+    QFETCH(bool, scrolled);
+    QFETCH(int, count);
+    ViewFixture fixture;
+    auto *view = fixture.load(count, viewFile);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTest::qWait(30);
+    auto *surface = scrollSurface(view);
+    QVERIFY(surface);
+    if (scrolled)
+        surface->setProperty("contentY", surface->property("contentHeight").toReal() - surface->height());
+    QTest::qWait(60);
+    QQuickItem *last = nullptr;
+    QQuickItem *first = nullptr;
+    for (auto *tile : tiles(view)) {
+        if (tile->property("itemPath").toString().isEmpty())
+            continue;
+        if (!last || tile->property("itemSourceIndex").toInt() > last->property("itemSourceIndex").toInt())
+            last = tile;
+        if (!first && tile->property("itemSourceIndex").toInt() == 0)
+            first = tile;
+    }
+    QVERIFY(last);
+    QVERIFY(first);
+    fixture.selection.selectByPath(first->property("itemPath").toString());
+    QCOMPARE(fixture.selection.selectedPaths().size(), 1);
+    const auto center = last->mapToScene(QPointF(last->width() / 2, last->height() / 2));
+    const auto point = QPointF(center.x() + last->width(), center.y()).toPoint();
+    QTest::mouseClick(&fixture.window, Qt::LeftButton, Qt::NoModifier, point);
+    QVERIFY(fixture.selection.selectedPaths().isEmpty());
 }
 
 void IconViewRuntimeTest::wheelUsesSystemDefaults_data()
