@@ -151,9 +151,10 @@ QtObject {
     function cancelArchiveConflict() { if (bridge) bridge.cancelArchiveConflict() }
     function cancelArchiveOperation() { if (bridge) bridge.cancelArchiveOperation() }
     function startArchiveCreation(sources, archiveName, format, profile) {
-        if (bridge) bridge.startArchiveCreation(sources, archiveName, format, profile)
+        return bridge ? bridge.startArchiveCreation(sources, archiveName, format, profile) : false
     }
     function canExtractArchive(path) { return bridge ? bridge.canExtractArchive(path) : false }
+    function pathExists(path) { return bridge ? bridge.pathExists(path) : false }
     function startFolderCompression(path, format) { if (bridge) bridge.startFolderCompression(path, format) }
     function installAppImage(path) { if (bridge) bridge.installAppImage(path) }
     function setAsWallpaper(path) { if (bridge) bridge.setAsWallpaper(path) }

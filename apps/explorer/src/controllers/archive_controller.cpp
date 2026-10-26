@@ -284,21 +284,21 @@ void ArchiveController::startArchiveExtractionTo(
     startArchiveExtractionAuto(path, destination);
 }
 
-void ArchiveController::startArchiveCreation(
+bool ArchiveController::startArchiveCreation(
     const QStringList &sources,
     const QString &archiveName,
     const QString &format,
     const QString &profile)
 {
     if (workflowOccupied() || sources.isEmpty() || format.isEmpty()) {
-        return;
+        return false;
     }
     const QString baseName = archiveName.trimmed().isEmpty()
         ? (sources.size() == 1 ? QFileInfo(sources.constFirst()).fileName() : QStringLiteral("Archive"))
         : archiveName.trimmed();
     if (baseName == QStringLiteral(".") || baseName == QStringLiteral("..")
         || baseName.contains(QChar('/')) || baseName.contains(QChar('\\'))) {
-        return;
+        return false;
     }
     const QString currentPath = m_navigation == nullptr ? QString() : m_navigation->currentPath();
     const QString destination = QDir(currentPath).filePath(baseName + extensionForFormat(format));
@@ -317,8 +317,12 @@ void ArchiveController::startArchiveCreation(
     if (startRequest(request) == 0) {
         m_running = false;
         m_workflowState = QStringLiteral("failed");
+        m_status = QStringLiteral("Failed");
+        m_error = QStringLiteral("The archive backend did not accept the request.");
         publishState();
+        return false;
     }
+    return true;
 }
 
 void ArchiveController::startPasswordContinuation(const QString &password)
@@ -489,10 +493,12 @@ void ArchiveController::handleFinished(
     } else if (success) {
         m_workflowState = QStringLiteral("success");
         m_destinationResult = result.destination;
-        // Smart extraction stays where it was started; only the published item is selected,
-        // and only when it landed in the folder the user is looking at.
+        // Smart extraction stays where it was started; extraction and creation select only the
+        // published item, and only when it landed in the folder the user is looking at.
         const QString currentPath = m_navigation == nullptr ? QString() : m_navigation->currentPath();
-        if (completedOperation == QStringLiteral("extract") && !m_destinationResult.isEmpty()
+        const bool publishesResult = completedOperation == QStringLiteral("extract")
+            || completedOperation == QStringLiteral("create");
+        if (publishesResult && !m_destinationResult.isEmpty()
             && !currentPath.isEmpty()
             && QDir::cleanPath(QFileInfo(m_destinationResult).absolutePath())
                 == QDir::cleanPath(currentPath)) {

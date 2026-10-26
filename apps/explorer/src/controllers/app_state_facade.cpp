@@ -1579,20 +1579,24 @@ void AppStateFacade::cancelArchiveOperation()
         m_archive->cancelArchiveOperation();
     }
 }
-void AppStateFacade::startArchiveCreation(
+bool AppStateFacade::startArchiveCreation(
     const QStringList &sources,
     const QString &archiveName,
     const QString &format,
     const QString &profile)
 {
     if (archiveWorkflowOccupied() || m_archive == nullptr) {
-        return;
+        return false;
     }
-    m_archive->startArchiveCreation(sources, archiveName, format, profile);
+    return m_archive->startArchiveCreation(sources, archiveName, format, profile);
 }
 bool AppStateFacade::canExtractArchive(const QString &path) const
 {
     return m_archive != nullptr && m_archive->canExtractArchive(path);
+}
+bool AppStateFacade::pathExists(const QString &path) const
+{
+    return !path.isEmpty() && QFileInfo::exists(path);
 }
 void AppStateFacade::startFolderCompression(const QString &path, const QString &format)
 {

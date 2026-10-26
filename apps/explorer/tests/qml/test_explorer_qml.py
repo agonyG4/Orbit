@@ -326,6 +326,71 @@ class ExplorerRecentPersistenceTests(unittest.TestCase):
         self.assertIn("_pendingTerminalSnapshot", presenter_qml)
 
 
+class ExplorerCompressDialogContractTests(unittest.TestCase):
+    DIALOG = "components/common/CompressArchiveDialog.qml"
+
+    def test_dialog_is_built_from_astrea_sdk_parts(self):
+        dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")
+
+        self.assertIn('import Astrea.Components 1.0 as UI', dialog)
+        for component in ("UI.Theme", "UI.TextLabel", "UI.SearchField", "UI.FormCard", "UI.SettingRow", "UI.Button"):
+            with self.subTest(component=component):
+                self.assertIn(component, dialog)
+        # Raw Qt Quick Controls inputs and the old profile dropdown must not come back.
+        self.assertNotIn("ComboBox", dialog)
+        self.assertNotIn("TextField {", dialog)
+        self.assertNotIn("profile", dialog.lower())
+
+    def test_dialog_explains_blocked_create_and_handles_keys(self):
+        dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")
+
+        self.assertIn("readonly property string blockReason", dialog)
+        self.assertIn("readonly property bool canCreate", dialog)
+        self.assertIn("enabled: dialog.canCreate", dialog)
+        self.assertIn("outputExists", dialog)
+        self.assertIn('AppState.pathExists(dialog.outputPath)', dialog)
+        self.assertIn("onAccepted: dialog.submit()", dialog)
+        self.assertIn("onEscapePressed: dialog.close()", dialog)
+        self.assertIn("clearOnEscape: false", dialog)
+        self.assertIn("function reportStart(started)", dialog)
+        self.assertIn("could not be started", dialog)
+        # Compact fit: the dialog is bounded to the window and only the format list scrolls.
+        self.assertIn("height: Math.min(implicitHeight, dialog.maxDialogHeight)", dialog)
+        self.assertIn('objectName: "compressFormatList"', dialog)
+        self.assertIn("Flickable {", dialog)
+
+    def test_dialog_offers_only_creatable_formats_with_plain_descriptions(self):
+        dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")
+
+        self.assertIn("if (capability.createSupported !== true)", dialog)
+        self.assertIn('if (list[i].id === "zip")', dialog)
+        for format_id in ("zip", "7z", "tar.xz", "tar.zst", "tar.gz", "tar"):
+            with self.subTest(format_id=format_id):
+                self.assertIn(f'if (id === "{format_id}")', dialog)
+
+    def test_every_dialog_string_uses_a_literal_i18n_key(self):
+        dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")
+
+        # Literal keys keep tools/validate_i18n.py able to see every string.
+        self.assertNotIn("t(key", dialog.replace("function t(key, fallback)", ""))
+        self.assertGreaterEqual(
+            dialog.count('t("apps.explorer.components.common.compress_archive_dialog.'),
+            15,
+        )
+
+    def test_create_result_selects_archive_in_current_folder(self):
+        controller = (EXPLORER_ROOT / "src/controllers/archive_controller.cpp").read_text(encoding="utf-8")
+        facade = (EXPLORER_ROOT / "src/controllers/app_state_facade.h").read_text(encoding="utf-8")
+        ops = (APP_ROOT / "state/FileOperationsState.qml").read_text(encoding="utf-8")
+
+        self.assertIn("bool ArchiveController::startArchiveCreation(", controller)
+        self.assertIn('const bool publishesResult = completedOperation == QStringLiteral("extract")', controller)
+        self.assertIn('|| completedOperation == QStringLiteral("create");', controller)
+        self.assertIn("Q_INVOKABLE bool startArchiveCreation(", facade)
+        self.assertIn("Q_INVOKABLE bool pathExists(const QString &path) const;", facade)
+        self.assertIn("return bridge ? bridge.startArchiveCreation(sources, archiveName, format, profile) : false", ops)
+
+
 class ExplorerArchiveAdmissionTests(unittest.TestCase):
     def test_archive_actions_are_disabled_while_native_archive_is_running(self):
         menu = (APP_ROOT / "components/common/FileContextMenu.qml").read_text(encoding="utf-8")
@@ -335,10 +400,12 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
         )
 
         self.assertIn("readonly property bool archiveOperationAvailable", menu)
-        self.assertIn("readonly property bool createArchiveAvailable", menu)
+        self.assertNotIn("createArchiveAvailable", menu)
         self.assertIn("if (!isArchiveTarget || !archiveOperationAvailable)", menu)
-        self.assertIn("if (!canCompressTarget || !archiveOperationAvailable || createCapabilities.length === 0)", menu)
-        self.assertIn("actionEnabled: menuRoot.createArchiveAvailable", menu)
+        # Compress always opens the dialog, which explains a busy or empty-format state instead of ignoring the click.
+        self.assertIn("function openCompressionDialog()", menu)
+        self.assertIn("if (!canCompressTarget)", menu)
+        self.assertIn("actionEnabled: menuRoot.canCompressTarget", menu)
         self.assertIn("readonly property var createCapabilities", menu)
         self.assertIn("AppState.archiveCapabilities.filter", menu)
         self.assertNotIn("rarAvailable", menu)
@@ -358,11 +425,10 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn('text: "Compress…"', menu)
-        self.assertIn("compressionArchiveName", menu)
-        self.assertIn("compressionFormat", menu)
-        self.assertIn("compressionProfile", menu)
-        self.assertIn('return capability.id === menuRoot.compressionFormat && capability.profiles.length > 0', menu)
+        self.assertIn("Common.CompressArchiveDialog {", menu)
+        self.assertNotIn("compressionArchiveName", menu)
+        self.assertNotIn("compressionProfile", menu)
+        self.assertNotIn("compressionDialogOpen", menu)
         self.assertIn("file_context_menu.label.extrair\"]", menu)
         self.assertIn("file_context_menu.label.extrair_para\"]", menu)
         self.assertNotIn('label: "Extract Here"', menu)
@@ -378,12 +444,12 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
         self.assertIn('dialogTitle: "Extract archive to…"', main)
         self.assertIn("AppState.startArchiveExtractionTo", main)
         self.assertIn("function canonicalArchiveStem(name)", (APP_ROOT / "AppState.qml").read_text(encoding="utf-8"))
-        self.assertIn("model: {", menu)
-        self.assertIn("return capability ? capability.profiles : []", menu)
-        self.assertIn("validArchiveName", menu)
         self.assertNotIn('label: "Merge"', menu)
         self.assertIn('lower.endsWith(QStringLiteral(".tzst"))', controller)
-        self.assertIn('AppState.startArchiveCreation(compressionSources', menu)
+        self.assertIn(
+            'compressDialog.reportStart(AppState.startArchiveCreation(sources, archiveName, format, "balanced"))',
+            menu,
+        )
 
     def test_file_views_forward_extract_requests_without_removing_dialog_gating(self):
         for relative in [

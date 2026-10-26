@@ -430,12 +430,13 @@ public:
     Q_INVOKABLE void submitArchiveConflict(const QString &policy);
     Q_INVOKABLE void cancelArchiveConflict();
     Q_INVOKABLE void cancelArchiveOperation();
-    Q_INVOKABLE void startArchiveCreation(
+    Q_INVOKABLE bool startArchiveCreation(
         const QStringList &sources,
         const QString &archiveName,
         const QString &format,
         const QString &profile);
     Q_INVOKABLE bool canExtractArchive(const QString &path) const;
+    Q_INVOKABLE bool pathExists(const QString &path) const;
     Q_INVOKABLE void startFolderCompression(const QString &path, const QString &format);
     Q_INVOKABLE void installAppImage(const QString &path);
     Q_INVOKABLE void setAsWallpaper(const QString &path);

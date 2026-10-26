@@ -64,7 +64,8 @@ public:
     void startArchiveExtractionHere(const QString &path, const QString &destination);
     void startArchiveExtractionTo(const QString &path, const QString &destination);
     void startArchiveExtractionAuto(const QString &path, const QString &destination);
-    void startArchiveCreation(
+    // Returns false when the request was not started; the reason is published on the workflow state.
+    bool startArchiveCreation(
         const QStringList &sources,
         const QString &archiveName,
         const QString &format,

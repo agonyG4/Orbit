@@ -43,6 +43,7 @@ private slots:
     void createsMixedSourcesAndConsumesRealProgress();
     void extractionActionsUseDistinctDestinationModes();
     void smartExtractionReportsPublishedPathOnlyForCurrentFolder();
+    void createSelectsPublishedArchiveAndReportsRefusedStarts();
     void serializesJobsAndCancelsByRequestIdentity();
     void passwordContinuationUsesStructuredStates();
     void conflictContinuationUsesImplementedPolicies();
@@ -169,6 +170,35 @@ void ArchiveControllerTest::extractionActionsUseDistinctDestinationModes()
         QStringLiteral("auto"));
     QCOMPARE(fixture.client.archiveOperationRequests().constLast().conflictPolicy,
         QStringLiteral("keep-both"));
+}
+
+void ArchiveControllerTest::createSelectsPublishedArchiveAndReportsRefusedStarts()
+{
+    ArchiveFixture fixture;
+    fixture.loadCapabilities();
+    fixture.navigation.navigateTo(QStringLiteral("/tmp/current"));
+    const QString current = fixture.navigation.currentPath();
+    QSignalSpy publishedSpy(&fixture.archive, &ArchiveController::extractedPathReady);
+
+    const QStringList sources {QStringLiteral("/tmp/current/report.txt")};
+    QVERIFY(fixture.archive.startArchiveCreation(sources, QStringLiteral("bundle"), QStringLiteral("zip"), QStringLiteral("balanced")));
+    const qsizetype requestsWhileRunning = fixture.client.archiveOperationRequests().size();
+    // A second create while one runs is refused, and the refusal does not send a request.
+    QVERIFY(!fixture.archive.startArchiveCreation(sources, QStringLiteral("again"), QStringLiteral("zip"), QStringLiteral("balanced")));
+    QCOMPARE(fixture.client.archiveOperationRequests().size(), requestsWhileRunning);
+
+    ArchiveOperationResult success;
+    success.operation = QStringLiteral("create");
+    success.state = QStringLiteral("success");
+    success.destination = QDir(current).filePath(QStringLiteral("bundle.zip"));
+    fixture.client.completeArchiveOperation(fixture.archive.request(), success);
+    QCOMPARE(fixture.archive.workflowState(), QStringLiteral("success"));
+    QCOMPARE(publishedSpy.count(), 1);
+    QCOMPARE(publishedSpy.constFirst().constFirst().toString(), QDir(current).filePath(QStringLiteral("bundle.zip")));
+
+    // Empty sources and unsafe names are refused up front.
+    QVERIFY(!fixture.archive.startArchiveCreation({}, QStringLiteral("a"), QStringLiteral("zip"), QStringLiteral("balanced")));
+    QVERIFY(!fixture.archive.startArchiveCreation(sources, QStringLiteral("a/b"), QStringLiteral("zip"), QStringLiteral("balanced")));
 }
 
 void ArchiveControllerTest::smartExtractionReportsPublishedPathOnlyForCurrentFolder()

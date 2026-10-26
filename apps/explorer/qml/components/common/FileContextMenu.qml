@@ -9,7 +9,7 @@ import "../../state/DirectoryMetricsProperties.js" as DirectoryMetricsProperties
 Item {
     id: menuRoot
     anchors.fill: parent
-    visible: menuFrame.menuOpen || creatingFolder || renamingItem || compressionDialogOpen
+    visible: menuFrame.menuOpen || creatingFolder || renamingItem || compressDialog.visible
     z: 999
 
     signal extractToRequested(string archivePath)
@@ -21,12 +21,6 @@ Item {
     property string menuOwner: "file-context"
     property bool creatingFolder: false
     property bool renamingItem: false
-    property bool compressionDialogOpen: false
-    property var compressionSources: []
-    property string compressionArchiveName: ""
-    property string compressionFormat: ""
-    property string compressionProfile: "balanced"
-    property bool compressionNameEdited: false
     property string pendingFolderName: ""
     property string pendingRenameName: ""
     property int createFolderRequestId: 0
@@ -41,11 +35,10 @@ Item {
     readonly property var createCapabilities: AppState.archiveCapabilities.filter(function(capability) {
         return capability.createSupported === true
     })
-    readonly property bool createArchiveAvailable: archiveOperationAvailable && createCapabilities.length > 0
 
     function dismissTransientUi() {
         menuFrame.closeMenu()
-        compressionDialogOpen = false
+        compressDialog.close()
         creatingFolder = false
         renamingItem = false
     }
@@ -55,7 +48,7 @@ Item {
         itemPath = path
         itemIsDir = isDir
         itemUrl = url
-        compressionDialogOpen = false
+        compressDialog.close()
         menuFrame.openAt(x, y)
     }
 
@@ -137,44 +130,14 @@ Item {
         extractToRequested(archivePath)
     }
 
-    function stripArchiveExtension(name) {
-        return AppState.canonicalArchiveStem(String(name || ""))
-    }
-
-    function validArchiveName(name) {
-        var value = String(name || "").trim()
-        return value !== ""
-            && value !== "."
-            && value !== ".."
-            && value.indexOf("/") < 0
-            && value.indexOf("\\") < 0
-            && value !== "/"
-    }
-
     function openCompressionDialog() {
-        if (!canCompressTarget || !archiveOperationAvailable || createCapabilities.length === 0)
+        if (!canCompressTarget)
             return
-        compressionSources = AppState.isPathSelected(itemPath) && AppState.selectedPaths.length > 0
+        var sources = AppState.isPathSelected(itemPath) && AppState.selectedPaths.length > 0
             ? AppState.selectedPaths.slice()
             : [itemPath]
-        compressionNameEdited = false
-        compressionArchiveName = compressionSources.length === 1
-            ? stripArchiveExtension(compressionSources[0].split("/").pop())
-            : "Archive"
-        compressionFormat = createCapabilities[0].id
-        compressionProfile = "balanced"
         closeMenu()
-        compressionDialogOpen = true
-        Qt.callLater(function() { compressionNameField.forceActiveFocus(); compressionNameField.selectAll() })
-    }
-
-    function runCompress() {
-        if (!canCompressTarget || !archiveOperationAvailable || compressionSources.length === 0)
-            return
-        if (!validArchiveName(compressionArchiveName))
-            return
-        compressionDialogOpen = false
-        AppState.startArchiveCreation(compressionSources, compressionArchiveName, compressionFormat, compressionProfile)
+        compressDialog.openFor(sources, AppState.currentPath, createCapabilities)
     }
 
     function runInstallAppImage() {
@@ -290,7 +253,7 @@ Item {
         Common.ContextMenuAction {
             id: compressAction
             label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.compactar"]) || "Compress")
-            actionEnabled: menuRoot.createArchiveAvailable
+            actionEnabled: menuRoot.canCompressTarget
             hasSubmenu: false
             visible: menuRoot.canCompressTarget
             onTriggered: menuRoot.openCompressionDialog()
@@ -340,148 +303,12 @@ Item {
         }
     }
 
-    Popup {
-        id: compressionDialog
-        anchors.centerIn: parent
-        width: 430
-        modal: true
-        focus: true
-        closePolicy: Popup.NoAutoClose
-        visible: menuRoot.compressionDialogOpen
-
-        background: Rectangle {
-            radius: 14
-            color: Theme.panel
-            border.color: Theme.border
-            border.width: 1
-        }
-
-        contentItem: Column {
-            spacing: 12
-            padding: 16
-
-            Text {
-                text: "Compress…"
-                color: Theme.text
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
-            }
-
-            Text {
-                width: parent.width
-                text: menuRoot.compressionSources.length + " source(s): " + menuRoot.compressionSources.map(function(path) { return path.split("/").pop() }).join(", ")
-                color: Theme.textSec
-                elide: Text.ElideMiddle
-            }
-
-            TextField {
-                id: compressionNameField
-                width: parent.width
-                text: menuRoot.compressionArchiveName
-                color: Theme.text
-                placeholderText: "Archive name"
-                selectByMouse: true
-                onTextChanged: {
-                    if (menuRoot.compressionDialogOpen)
-                        menuRoot.compressionArchiveName = text
-                }
-                background: Rectangle {
-                    radius: 8
-                    color: Qt.rgba(1, 1, 1, 0.06)
-                    border.color: compressionNameField.activeFocus ? Theme.accent : Theme.border
-                    border.width: 1
-                }
-            }
-
-            Row {
-                width: parent.width
-                spacing: 8
-                Text { text: "Format"; color: Theme.textSec; width: 100; anchors.verticalCenter: parent.verticalCenter }
-                ComboBox {
-                    id: compressionFormatBox
-                    width: parent.width - 108
-                    model: menuRoot.createCapabilities
-                    textRole: "label"
-                    onActivated: {
-                        if (index >= 0 && index < menuRoot.createCapabilities.length)
-                            menuRoot.compressionFormat = menuRoot.createCapabilities[index].id
-                    }
-                }
-            }
-
-            Row {
-                width: parent.width
-                visible: menuRoot.createCapabilities.length > 0
-                    && menuRoot.createCapabilities.some(function(capability) {
-                        return capability.id === menuRoot.compressionFormat && capability.profiles.length > 0
-                    })
-                spacing: 8
-                Text { text: "Compression"; color: Theme.textSec; width: 100; anchors.verticalCenter: parent.verticalCenter }
-                ComboBox {
-                    id: compressionProfileBox
-                    width: parent.width - 108
-                    model: {
-                        var capability = menuRoot.createCapabilities.filter(function(item) {
-                            return item.id === menuRoot.compressionFormat
-                        })[0]
-                        return capability ? capability.profiles : []
-                    }
-                    currentIndex: model.indexOf(menuRoot.compressionProfile)
-                    onActivated: menuRoot.compressionProfile = currentText
-                }
-            }
-
-            Text {
-                width: parent.width
-                text: {
-                    var capability = menuRoot.createCapabilities.filter(function(item) { return item.id === menuRoot.compressionFormat })[0]
-                    return capability ? "Output: " + menuRoot.compressionArchiveName + "." + capability.extension : ""
-                }
-                color: Theme.textTer
-                elide: Text.ElideMiddle
-            }
-
-            Row {
-                spacing: 8
-                DialogButton {
-                    label: "Cancel"
-                    onClicked: menuRoot.compressionDialogOpen = false
-                }
-                DialogButton {
-                    label: "Compress"
-                    emphasized: true
-                    onClicked: menuRoot.runCompress()
-                }
-            }
-        }
-
-        onVisibleChanged: {
-            if (visible) {
-                compressionFormatBox.currentIndex = Math.max(0, menuRoot.createCapabilities.findIndex(function(item) { return item.id === menuRoot.compressionFormat }))
-                compressionProfileBox.currentIndex = Math.max(0, compressionProfileBox.model.indexOf(menuRoot.compressionProfile))
-            }
-        }
-    }
-
-    component DialogButton: Button {
-        property string label: ""
-        property bool emphasized: false
-        property bool danger: false
-        text: label
-        implicitHeight: 34
-        leftPadding: 14
-        rightPadding: 14
-        contentItem: Text {
-            text: parent.label
-            color: parent.danger ? "#ffb3b3" : (parent.emphasized ? Theme.accent : Theme.text)
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
-        background: Rectangle {
-            radius: 8
-            color: parent.emphasized ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18) : Qt.rgba(1, 1, 1, 0.06)
-            border.color: parent.emphasized ? Theme.accent : Theme.border
-            border.width: 1
+    Common.CompressArchiveDialog {
+        id: compressDialog
+        operationAvailable: menuRoot.archiveOperationAvailable
+        onCreateRequested: function(sources, archiveName, format) {
+            // The backend profile is fixed to its balanced default; the dialog exposes no level control.
+            compressDialog.reportStart(AppState.startArchiveCreation(sources, archiveName, format, "balanced"))
         }
     }
 

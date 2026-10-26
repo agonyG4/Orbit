@@ -500,9 +500,12 @@ QtObject {
     function submitArchiveConflict(policy) { fileOps.submitArchiveConflict(policy) }
     function cancelArchiveConflict() { fileOps.cancelArchiveConflict() }
     function cancelArchiveOperation() { fileOps.cancelArchiveOperation() }
-    function startArchiveCreation(sources, archiveName, format, profile) { fileOps.startArchiveCreation(sources, archiveName, format, profile) }
+    function startArchiveCreation(sources, archiveName, format, profile) {
+        return fileOps.startArchiveCreation(sources, archiveName, format, profile)
+    }
     function canonicalArchiveStem(name) { return nativeAppState.canonicalArchiveStem(name) }
     function canExtractArchive(path) { return fileOps.canExtractArchive(path) }
+    function pathExists(path) { return fileOps.pathExists(path) }
     function startFolderCompression(folderPath, format) { fileOps.startFolderCompression(folderPath, format) }
     function isAppImageFileName(fileName) { return String(fileName || "").toLowerCase().endsWith(".appimage") }
     function isWallpaperImageFileName(fileName) { return /\.(avif|bmp|gif|heic|heif|jpe?g|png|tif|tiff|webp)$/i.test(String(fileName || "")) }

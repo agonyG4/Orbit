@@ -128,6 +128,18 @@ add_dependencies(tst_icon_view_runtime astrea_explorer_runtime_stage)
 add_test(NAME icon_view_runtime COMMAND tst_icon_view_runtime)
 set_tests_properties(icon_view_runtime PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+qt_add_executable(tst_compress_dialog_runtime tst_compress_dialog_runtime.cpp)
+target_include_directories(tst_compress_dialog_runtime PRIVATE ../../src)
+target_link_libraries(tst_compress_dialog_runtime PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    astrea_explorer_native_navigation astrea_explorer_native_operations astrea_explorer_native_runtime
+    astrea_explorer_native_backend)
+target_compile_definitions(tst_compress_dialog_runtime PRIVATE
+    ASTREA_EXPLORER_RUNTIME_ROOT="${ASTREA_EXPLORER_RUNTIME_ROOT}")
+add_dependencies(tst_compress_dialog_runtime astrea_explorer_runtime_stage)
+add_test(NAME compress_dialog_runtime COMMAND tst_compress_dialog_runtime)
+set_tests_properties(compress_dialog_runtime PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(tst_thumbnail_image_provider tst_thumbnail_image_provider.cpp)
 target_include_directories(tst_thumbnail_image_provider PRIVATE ../../src)
 target_link_libraries(tst_thumbnail_image_provider PRIVATE Qt6::Test astrea_explorer_native_runtime)
