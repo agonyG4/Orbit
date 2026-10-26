@@ -251,11 +251,19 @@ bool PreviewController::isSuppressed(
     const QString version = sourceVersion(entry);
     auto applied = m_appliedPreviews.constFind(entry.filePath);
     if (applied != m_appliedPreviews.cend()) {
-        if (applied->sourceVersion != version) {
+        if (applied->sourceVersion != version || applied->url != entry.filePreviewUrl) {
             m_appliedPreviews.remove(entry.filePath);
         } else if (applied->target >= target) {
             return true;
         }
+    }
+    // A cached thumbnail tier the listing already named counts as applied at that tier's size.
+    if (m_appliedPreviews.constFind(entry.filePath) == m_appliedPreviews.cend()
+        && !entry.filePreviewUrl.isEmpty()
+        && !entry.filePreviewTier.isEmpty()
+        && entry.filePreviewTier != QStringLiteral("direct")
+        && tierPixels(entry.filePreviewTier, 0) >= target) {
+        return true;
     }
     auto failed = m_failedSources.constFind(entry.filePath);
     if (failed != m_failedSources.cend()) {
@@ -684,6 +692,7 @@ void PreviewController::applyBatchItem(
             tierPixels(
                 item.value(QStringLiteral("cacheTier")).toString(),
                 request.target),
+            url,
         });
     armDeferredRetryTimer();
 }

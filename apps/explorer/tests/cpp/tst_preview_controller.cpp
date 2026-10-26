@@ -45,6 +45,7 @@ private slots:
     void retriesDeferredVisibleItemOnceAfterDeadline();
     void doesNotPollUnavailableItem();
     void retriesDeferredSelectedItemOutsideVisibleRange();
+    void listedCachedTierIsNotRequestedAtSameOrLowerTarget();
 };
 
 DirectoryEntry previewEntry(const QString &path)
@@ -1043,6 +1044,33 @@ void PreviewControllerTest::retriesDeferredSelectedItemOutsideVisibleRange()
     QCOMPARE(
         client.utilityRequests().at(2).arguments.mid(1),
         QStringList {selected.filePath});
+}
+
+void PreviewControllerTest::listedCachedTierIsNotRequestedAtSameOrLowerTarget()
+{
+    DirectoryModel model;
+    FakeRustBackendClient client;
+    // The listing already named the large cached thumbnail for this image (256 px).
+    DirectoryEntry entry = previewEntry(QStringLiteral("/fixture/listed.png"));
+    entry.filePreviewUrl = QUrl(QStringLiteral(
+        "file:///home/user/.cache/thumbnails/large/0123.png?sourceVersion=1700000000%3A42&cacheTier=large"));
+    entry.filePreviewTier = QStringLiteral("large");
+    model.applyEntries({entry}, 150);
+    PreviewController controller(&client, &model);
+    controller.beginGeneration(150, false);
+    controller.setEnabled(true);
+
+    // Same size and a smaller size: the listed tier already satisfies both, so nothing is requested.
+    controller.requestVisibleRange(0, 0, 256);
+    QTest::qWait(80);
+    controller.requestVisibleRange(0, 0, 128);
+    QTest::qWait(80);
+    QCOMPARE(client.utilityRequests().size(), 0);
+
+    // A larger target still upgrades: the listed tier is too small for it.
+    controller.requestVisibleRange(0, 0, 512);
+    QTRY_COMPARE(client.utilityRequests().size(), 1);
+    QCOMPARE(client.utilityRequests().constFirst().arguments.at(0), QStringLiteral("512"));
 }
 
 QTEST_GUILESS_MAIN(PreviewControllerTest)

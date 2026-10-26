@@ -197,6 +197,70 @@ pub(crate) fn cache_candidates(
         .collect()
 }
 
+// Text chunks sit before the image data, so they are known once the header has been read.
+fn png_text_chunks<R: std::io::BufRead + std::io::Seek>(
+    reader: &png::Reader<R>,
+) -> HashMap<String, String> {
+    let mut values = HashMap::new();
+    for chunk in &reader.info().uncompressed_latin1_text {
+        values.insert(chunk.keyword.clone(), chunk.text.clone());
+    }
+    for chunk in &reader.info().compressed_latin1_text {
+        if let Ok(text) = chunk.get_text() {
+            values.insert(chunk.keyword.clone(), text);
+        }
+    }
+    for chunk in &reader.info().utf8_text {
+        if let Ok(text) = chunk.get_text() {
+            values.insert(chunk.keyword.clone(), text);
+        }
+    }
+    values
+}
+
+fn check_thumbnail_identity(
+    values: &HashMap<String, String>,
+    uri: &str,
+    version: SourceVersion,
+) -> Result<(), String> {
+    if values.get("Thumb::URI").map(String::as_str) != Some(uri) {
+        return Err("thumbnail URI does not match source".to_string());
+    }
+    if values
+        .get("Thumb::MTime")
+        .and_then(|value| value.parse::<i64>().ok())
+        != Some(version.modified_secs)
+    {
+        return Err("thumbnail mtime does not match source".to_string());
+    }
+    if let Some(size) = values.get("Thumb::Size") {
+        if size.parse::<u64>().ok() != Some(version.size) {
+            return Err("thumbnail size does not match source".to_string());
+        }
+    }
+    Ok(())
+}
+
+// Header-only identity check for the listing: it reads the PNG chunks up to the image data and never decodes
+// pixels, so it stays cheap per entry. A thumbnail is still fully validated before the batch applies it.
+pub(crate) fn read_valid_thumbnail_header(
+    path: &Path,
+    uri: &str,
+    version: SourceVersion,
+) -> Result<(), String> {
+    let file = File::open(path).map_err(|error| format!("open {}: {error}", path.display()))?;
+    let decoder = png::Decoder::new(BufReader::new(file));
+    let reader = decoder
+        .read_info()
+        .map_err(|error| format!("read PNG {}: {error}", path.display()))?;
+    if reader.info().width > MAX_VALID_THUMBNAIL_DIMENSION
+        || reader.info().height > MAX_VALID_THUMBNAIL_DIMENSION
+    {
+        return Err(format!("PNG {} exceeds thumbnail dimensions", path.display()));
+    }
+    check_thumbnail_identity(&png_text_chunks(&reader), uri, version)
+}
+
 fn png_text(path: &Path) -> Result<HashMap<String, String>, String> {
     #[cfg(test)]
     if full_validation_root()
@@ -221,22 +285,7 @@ fn png_text(path: &Path) -> Result<HashMap<String, String>, String> {
             path.display()
         ));
     }
-    let mut values = HashMap::new();
-    {
-        for chunk in &reader.info().uncompressed_latin1_text {
-            values.insert(chunk.keyword.clone(), chunk.text.clone());
-        }
-        for chunk in &reader.info().compressed_latin1_text {
-            if let Ok(text) = chunk.get_text() {
-                values.insert(chunk.keyword.clone(), text);
-            }
-        }
-        for chunk in &reader.info().utf8_text {
-            if let Ok(text) = chunk.get_text() {
-                values.insert(chunk.keyword.clone(), text);
-            }
-        }
-    }
+    let values = png_text_chunks(&reader);
     let output_size = reader
         .output_buffer_size()
         .ok_or_else(|| format!("PNG {} has no bounded output", path.display()))?;
@@ -257,22 +306,7 @@ pub(crate) fn read_valid_thumbnail(
         return Err("thumbnail is not a file".to_string());
     }
     let values = png_text(path)?;
-    if values.get("Thumb::URI").map(String::as_str) != Some(uri) {
-        return Err("thumbnail URI does not match source".to_string());
-    }
-    if values
-        .get("Thumb::MTime")
-        .and_then(|value| value.parse::<i64>().ok())
-        != Some(version.modified_secs)
-    {
-        return Err("thumbnail mtime does not match source".to_string());
-    }
-    if let Some(size) = values.get("Thumb::Size") {
-        if size.parse::<u64>().ok() != Some(version.size) {
-            return Err("thumbnail size does not match source".to_string());
-        }
-    }
-    Ok(())
+    check_thumbnail_identity(&values, uri, version)
 }
 
 pub(crate) fn read_failure_entry(

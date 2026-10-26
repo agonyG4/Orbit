@@ -66,6 +66,7 @@ DirectoryEntry entryFromVariant(const QVariantMap &item)
     entry.fileModified = variantDateTime(item.value(QStringLiteral("fileModified")));
     entry.fileKind = item.value(QStringLiteral("fileKind")).toString();
     entry.filePreviewUrl = variantUrl(item.value(QStringLiteral("filePreviewUrl")));
+    entry.filePreviewTier = item.value(QStringLiteral("filePreviewTier")).toString();
     entry.fileRemote = item.value(QStringLiteral("fileRemote")).toBool();
     entry.fileMetadataLimited = item.value(QStringLiteral("fileMetadataLimited")).toBool();
     entry.fileFilesystem = item.value(QStringLiteral("fileFilesystem")).toString();
@@ -462,6 +463,8 @@ bool DirectoryModel::updatePreview(
         }
 
         entry.filePreviewUrl = previewUrl;
+        // The listing's tier described the URL it named; a replaced URL is no longer that tier.
+        entry.filePreviewTier.clear();
         const QModelIndex modelIndex = index(row, 0);
         emit dataChanged(modelIndex, modelIndex, {FilePreviewUrlRole});
         emit contentChanged();

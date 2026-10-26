@@ -31,6 +31,8 @@ pub struct Entry {
     pub metadata_limited: bool,
     pub filesystem: String,
     pub icon_names: Vec<String>,
+    // "direct", a cached thumbnail tier name ("large", "x-large", "normal"), or empty without a preview.
+    pub preview_tier: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -514,15 +516,17 @@ fn entry_from_parts_with_link_state(
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
 
+    let (preview_url, preview_tier) = preview_for_mode(
+        path,
+        is_dir,
+        modified_ms,
+        if is_dir { 0 } else { meta.len() },
+        preview_mode,
+    );
     Entry {
         kind: file_kind(path, is_dir),
-        preview_url: preview_url_for_mode(
-            path,
-            is_dir,
-            modified_ms,
-            if is_dir { 0 } else { meta.len() },
-            preview_mode,
-        ),
+        preview_url,
+        preview_tier,
         name,
         path: path.to_string_lossy().into_owned(),
         is_dir,
@@ -544,16 +548,31 @@ fn entry_from_parts_with_link_state(
     }
 }
 
-fn preview_url_for_mode(
+// A local image shows its cached XDG thumbnail when one is valid: it decodes at thumbnail size instead of the
+// original. Otherwise the original is the direct preview, which the thumbnail batch upgrades later.
+fn preview_for_mode(
     path: &Path,
     is_dir: bool,
     modified_ms: i64,
     size: u64,
     mode: PreviewMode,
-) -> String {
+) -> (String, String) {
     match mode {
-        PreviewMode::None => String::new(),
-        PreviewMode::Direct => thumbnails::preview_url(path, is_dir, modified_ms, size),
+        PreviewMode::None => (String::new(), String::new()),
+        PreviewMode::Direct => {
+            if !is_dir {
+                if let Ok(root) = crate::thumbnail_cache::thumbnail_root() {
+                    if let Some((tier, url)) =
+                        thumbnails::listing_cached_preview(&root, path, modified_ms, size)
+                    {
+                        return (url, tier.to_string());
+                    }
+                }
+            }
+            let url = thumbnails::preview_url(path, is_dir, modified_ms, size);
+            let tier = if url.is_empty() { "" } else { "direct" };
+            (url, tier.to_string())
+        }
     }
 }
 
@@ -581,6 +600,7 @@ fn entry_from_remote_parts(
         metadata_limited: true,
         filesystem: profile.filesystem.clone(),
         icon_names: Vec::new(),
+        preview_tier: String::new(),
     }
 }
 
@@ -638,7 +658,7 @@ fn entry_to_json(e: &Entry) -> String {
          \"fileIsSymlink\":{},\"fileSymlinkBroken\":{},\"fileSize\":{},\"fileModified\":{},\
          \"fileKind\":\"{}\",\"filePreviewUrl\":\"{}\",\
          \"fileRemote\":{},\"fileMetadataLimited\":{},\"fileFilesystem\":\"{}\",\
-         \"fileIconNames\":[{}]}}",
+         \"fileIconNames\":[{}],\"filePreviewTier\":\"{}\"}}",
         json::escape(&e.name),
         json::escape(&e.path),
         json::escape(&file_url),
@@ -659,6 +679,7 @@ fn entry_to_json(e: &Entry) -> String {
             .map(|name| format!("\"{}\"", json::escape(name)))
             .collect::<Vec<_>>()
             .join(","),
+        json::escape(&e.preview_tier),
     )
 }
 
@@ -1136,12 +1157,20 @@ mod tests {
 
         assert_eq!(validation_count, 0);
         assert_eq!(entries.len(), 3);
-        assert!(
-            entries
-                .iter()
-                .filter(|entry| entry.kind == "PNG")
-                .all(|entry| entry.preview_url.contains("cacheTier=direct"))
-        );
+        // A valid cached thumbnail is listed at once; a truncated one falls back to the direct original.
+        let photo = entries
+            .iter()
+            .find(|entry| entry.path.ends_with("photo.png"))
+            .unwrap();
+        assert!(photo.preview_url.contains("/normal/"));
+        assert!(photo.preview_url.contains("cacheTier=normal"));
+        assert_eq!(photo.preview_tier, "normal");
+        let corrupt = entries
+            .iter()
+            .find(|entry| entry.path.ends_with("corrupt.png"))
+            .unwrap();
+        assert!(corrupt.preview_url.contains("cacheTier=direct"));
+        assert_eq!(corrupt.preview_tier, "direct");
         assert!(
             entries
                 .iter()
@@ -1205,6 +1234,7 @@ mod tests {
             metadata_limited: false,
             filesystem: String::new(),
             icon_names: Vec::new(),
+            preview_tier: String::new(),
         }
     }
 

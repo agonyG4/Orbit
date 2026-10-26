@@ -724,9 +724,11 @@ class ExplorerIconRenderingRegressionTests(unittest.TestCase):
         icon_view = (APP_ROOT / "components/views/FileIconView.qml").read_text(encoding="utf-8")
         self.assertIn("const preview = tile.activePreviewUrl.toString()", icon_view)
         self.assertIn(
-            "asynchronous = preview === \"\" || !AppState.isThumbnailCached(tile.activePreviewUrl, physicalSize)",
+            "asynchronous = preview === \"\"\n                                        || (!AppState.isThumbnailCached(tile.activePreviewUrl, physicalSize)\n                                            && !(AppState.covering && cachedTier))",
             icon_view,
         )
+        # Only cached XDG tiles decode on the GUI thread, and only while a cover waits; direct originals stay async.
+        self.assertIn("const cachedTier = preview.indexOf(\"cacheTier=\") >= 0", icon_view)
 
     def test_theme_icon_fallbacks_retain_cached_image_while_loading(self):
         for relative in [

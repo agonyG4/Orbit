@@ -1034,6 +1034,7 @@ void NavigationController::handleListReady(
                 && entry.fileModified == old->fileModified && entry.fileSize == old->fileSize
                 && entry.filePreviewUrl.isEmpty()) {
                 entry.filePreviewUrl = old->filePreviewUrl;
+                entry.filePreviewTier = old->filePreviewTier;
             }
         }
     }

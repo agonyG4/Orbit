@@ -1208,6 +1208,7 @@ DirectoryEntry RustBackendClient::decodeEntry(
 
     entry.fileUrl = QUrl(fileUrl);
     entry.filePreviewUrl = QUrl(previewUrl);
+    optionalString(QStringLiteral("filePreviewTier"), &entry.filePreviewTier);
     entry.fileModified = QDateTime::fromMSecsSinceEpoch(modifiedMs, QTimeZone::UTC);
     optionalStringList(QStringLiteral("fileIconNames"), &entry.fileIconNames);
     QString fileIconFileUrl;

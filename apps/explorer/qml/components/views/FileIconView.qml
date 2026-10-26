@@ -719,7 +719,12 @@ Item {
                                 function reload() {
                                     const preview = tile.activePreviewUrl.toString()
                                     const physicalSize = grid.previewReqPhysicalSize
-                                    asynchronous = preview === "" || !AppState.isThumbnailCached(tile.activePreviewUrl, physicalSize)
+                                    // While a cover waits for this folder's first screen, a cached XDG thumbnail (small,
+                                    // already on disk) decodes here rather than queuing behind the loader thread.
+                                    const cachedTier = preview.indexOf("cacheTier=") >= 0 && preview.indexOf("cacheTier=direct") < 0
+                                    asynchronous = preview === ""
+                                        || (!AppState.isThumbnailCached(tile.activePreviewUrl, physicalSize)
+                                            && !(AppState.covering && cachedTier))
                                     sourceSize = Qt.size(physicalSize, physicalSize)
                                     source = preview !== "" ? "image://astrea-thumbnails/" + encodeURIComponent(preview) : ""
                                 }

@@ -1077,7 +1077,8 @@ void BackendClientTest::decodesListingIconNames()
             "\"fileExecutable\":false,\"fileHidden\":false,\"fileSize\":1,"
             "\"fileModified\":1723265945000,\"fileKind\":\"PNG\","
             "\"filePreviewUrl\":\"\",\"fileRemote\":false,\"fileMetadataLimited\":false,"
-            "\"fileFilesystem\":\"ext4\",\"fileIconNames\":[\"image-png\",\"image-x-generic\"]}]"));
+            "\"fileFilesystem\":\"ext4\",\"fileIconNames\":[\"image-png\",\"image-x-generic\"],"
+            "\"filePreviewTier\":\"large\"}]"));
 
     QTRY_COMPARE(readySpy.count(), 1);
     const QVector<DirectoryEntry> entries =
@@ -1087,5 +1088,8 @@ void BackendClientTest::decodesListingIconNames()
     QCOMPARE(entries.at(0).fileIconNames, (QStringList {QStringLiteral("folder-download"), QStringLiteral("folder")}));
     QCOMPARE(entries.at(1).fileIconNames, (QStringList {QStringLiteral("image-png"), QStringLiteral("image-x-generic")}));
     QCOMPARE(entries.at(1).fileIconMetadataReady, false);
+    // A cached thumbnail named by the listing carries its tier; the directory itself has none.
+    QCOMPARE(entries.at(0).filePreviewTier, QString());
+    QCOMPARE(entries.at(1).filePreviewTier, QStringLiteral("large"));
 }
 

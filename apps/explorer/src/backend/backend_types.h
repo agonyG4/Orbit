@@ -115,6 +115,8 @@ struct DirectoryEntry
     QDateTime fileModified;
     QString fileKind;
     QUrl filePreviewUrl;
+    // "direct", or the cached thumbnail tier the listing already named ("large", "x-large", "normal").
+    QString filePreviewTier;
     bool fileRemote = false;
     bool fileMetadataLimited = false;
     QString fileFilesystem;

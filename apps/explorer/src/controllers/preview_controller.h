@@ -63,6 +63,8 @@ private:
     {
         QString sourceVersion;
         int target = 0;
+        // The URL that was applied: a record only counts while the entry still shows it.
+        QUrl url;
     };
 
     struct DeferredPreviewState

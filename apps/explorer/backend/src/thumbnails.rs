@@ -13,7 +13,8 @@ use crate::json;
 use crate::thumbnail_cache::{
     SourceVersion, ThumbnailTier, cache_candidates, canonical_uri, create_private_staging_file,
     private_directory, private_thumbnail_directories, read_failure_entry, read_valid_thumbnail,
-    thumbnail_root, tier_for_target, tier_path, write_failure_entry, write_standard_thumbnail,
+    read_valid_thumbnail_header, thumbnail_root, tier_for_target, tier_path, write_failure_entry,
+    write_standard_thumbnail,
 };
 
 pub(crate) const MAX_BATCH_ITEMS: usize = 32;
@@ -556,6 +557,39 @@ pub fn preview_url(path: &Path, is_dir: bool, modified_ms: i64, size: u64) -> St
         return preview_url_identity(path, &version.identity(), "direct");
     }
     String::new()
+}
+
+/// The cached XDG thumbnail a directory listing can show at once for a local image: the first valid tier of
+/// large, x-large, then normal, identified exactly as a thumbnail batch result is. Validity is checked from the
+/// PNG header only, so the listing stays cheap. Returns the tier name and the preview URL.
+pub(crate) fn listing_cached_preview(
+    root: &Path,
+    path: &Path,
+    modified_ms: i64,
+    size: u64,
+) -> Option<(&'static str, String)> {
+    if !is_svg(path) && file_media_type(path) != Some("image") {
+        return None;
+    }
+    let uri = canonical_uri(path).ok()?;
+    let version = SourceVersion {
+        modified_secs: modified_ms.div_euclid(1000),
+        size,
+    };
+    for tier in [
+        ThumbnailTier::Large,
+        ThumbnailTier::XLarge,
+        ThumbnailTier::Normal,
+    ] {
+        let candidate = tier_path(root, tier, &uri);
+        if read_valid_thumbnail_header(&candidate, &uri, version).is_ok() {
+            return Some((
+                tier.directory_name(),
+                preview_url_identity(&candidate, &version.identity(), tier.directory_name()),
+            ));
+        }
+    }
+    None
 }
 
 pub fn is_previewable(path: &Path) -> bool {
@@ -1591,6 +1625,141 @@ mod tests {
 
         assert!(url.ends_with("img%20%23%20one.png"));
         assert!(!url.ends_with("img # one.png"));
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod listing_preview_tests {
+    use super::*;
+    use std::fs;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    fn fixture_png(path: &Path) {
+        let file = fs::File::create(path).unwrap();
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[255, 0, 0, 255]).unwrap();
+    }
+
+    fn millis(path: &Path) -> (i64, u64) {
+        let metadata = fs::metadata(path).unwrap();
+        let modified = metadata
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        (modified, metadata.len())
+    }
+
+    fn cache_thumbnail(source: &Path, cache: &Path, tier: ThumbnailTier) {
+        let uri = canonical_uri(source).unwrap();
+        let version = SourceVersion::from_metadata(&fs::metadata(source).unwrap());
+        write_standard_thumbnail(
+            source,
+            &tier_path(cache, tier, &uri),
+            &uri,
+            version,
+            Some("image/png"),
+        )
+        .unwrap();
+    }
+
+    fn fixture_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("astrea-listing-preview-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("cache")).unwrap();
+        root
+    }
+
+    #[test]
+    fn listing_returns_the_valid_cached_thumbnail_with_its_tier_identity() {
+        let root = fixture_root("valid");
+        let cache = root.join("cache");
+        let source = root.join("photo.png");
+        fixture_png(&source);
+        cache_thumbnail(&source, &cache, ThumbnailTier::Large);
+        let (modified_ms, size) = millis(&source);
+
+        let (tier, url) = listing_cached_preview(&cache, &source, modified_ms, size)
+            .expect("a valid large thumbnail is listed");
+
+        assert_eq!(tier, "large");
+        let uri = canonical_uri(&source).unwrap();
+        let expected = tier_path(&cache, ThumbnailTier::Large, &uri);
+        assert!(url.starts_with(&json::file_url(&expected)));
+        assert!(url.ends_with(&format!(
+            "?sourceVersion={}&cacheTier=large",
+            SourceVersion::from_metadata(&fs::metadata(&source).unwrap())
+                .identity()
+                .replace(':', "%3A")
+        )));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn listing_prefers_large_then_x_large_then_normal() {
+        let root = fixture_root("order");
+        let cache = root.join("cache");
+        let source = root.join("photo.png");
+        fixture_png(&source);
+        let (modified_ms, size) = millis(&source);
+
+        cache_thumbnail(&source, &cache, ThumbnailTier::Normal);
+        assert_eq!(listing_cached_preview(&cache, &source, modified_ms, size).unwrap().0, "normal");
+        cache_thumbnail(&source, &cache, ThumbnailTier::XLarge);
+        assert_eq!(listing_cached_preview(&cache, &source, modified_ms, size).unwrap().0, "x-large");
+        cache_thumbnail(&source, &cache, ThumbnailTier::Large);
+        assert_eq!(listing_cached_preview(&cache, &source, modified_ms, size).unwrap().0, "large");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn listing_falls_back_to_direct_when_the_thumbnail_is_stale() {
+        let root = fixture_root("stale");
+        let cache = root.join("cache");
+        let source = root.join("photo.png");
+        fixture_png(&source);
+        cache_thumbnail(&source, &cache, ThumbnailTier::Large);
+
+        // The original changed after its thumbnail was written: the thumbnail's mtime no longer matches.
+        let changed = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(changed)
+            .unwrap();
+        let (modified_ms, size) = millis(&source);
+
+        assert!(listing_cached_preview(&cache, &source, modified_ms, size).is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn listing_falls_back_to_direct_when_no_thumbnail_exists() {
+        let root = fixture_root("missing");
+        let cache = root.join("cache");
+        let source = root.join("photo.png");
+        fixture_png(&source);
+        let (modified_ms, size) = millis(&source);
+
+        assert!(listing_cached_preview(&cache, &source, modified_ms, size).is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn listing_ignores_non_image_files() {
+        let root = fixture_root("text");
+        let cache = root.join("cache");
+        let source = root.join("notes.txt");
+        fs::write(&source, b"text").unwrap();
+        let (modified_ms, size) = millis(&source);
+
+        assert!(listing_cached_preview(&cache, &source, modified_ms, size).is_none());
         let _ = fs::remove_dir_all(root);
     }
 }
