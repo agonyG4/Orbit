@@ -333,7 +333,7 @@ class ExplorerCompressDialogContractTests(unittest.TestCase):
         dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")
 
         self.assertIn('import Astrea.Components 1.0 as UI', dialog)
-        for component in ("UI.Theme", "UI.TextLabel", "UI.SearchField", "UI.FormCard", "UI.SettingRow", "UI.Button"):
+        for component in ("UI.Theme", "UI.TextLabel", "UI.SearchField", "UI.SelectButton", "UI.Button"):
             with self.subTest(component=component):
                 self.assertIn(component, dialog)
         # Raw Qt Quick Controls inputs and the old profile dropdown must not come back.
@@ -354,10 +354,32 @@ class ExplorerCompressDialogContractTests(unittest.TestCase):
         self.assertIn("clearOnEscape: false", dialog)
         self.assertIn("function reportStart(started)", dialog)
         self.assertIn("could not be started", dialog)
-        # Compact fit: the dialog is bounded to the window and only the format list scrolls.
+        # Compact fit: the sheet is bounded to the window and nothing in it scrolls.
         self.assertIn("height: Math.min(implicitHeight, dialog.maxDialogHeight)", dialog)
-        self.assertIn('objectName: "compressFormatList"', dialog)
-        self.assertIn("Flickable {", dialog)
+        self.assertNotIn("Flickable", dialog)
+        self.assertNotIn("FormCard", dialog)
+        self.assertNotIn("RadioButton", dialog)
+
+    def test_sheet_is_opaque_modal_and_top_anchored(self):
+        dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")
+
+        # The SDK window tokens are translucent in transparent/frosted shell styles: the panel must use an opaque colour.
+        self.assertIn("Qt.rgba(Theme.panel.r, Theme.panel.g, Theme.panel.b, 1)", dialog)
+        self.assertIn('objectName: "sheetPanel"', dialog)
+        self.assertIn("color: dialog.sheetColor", dialog)
+        self.assertNotIn("layer.effect", dialog)
+        # Modal dim behind the sheet, and a sheet that slides in from the top.
+        self.assertIn("Overlay.modal: Rectangle {", dialog)
+        self.assertIn('color: "#66000000"', dialog)
+        self.assertIn("y: dialog.sheetTop", dialog)
+        self.assertIn("duration: 180", dialog)
+
+    def test_format_is_a_popup_button_with_one_description_line(self):
+        dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")
+
+        self.assertIn("UI.SelectButton {", dialog)
+        self.assertIn("options: dialog.formatLabels", dialog)
+        self.assertIn("selectedDescription", dialog)
 
     def test_dialog_offers_only_creatable_formats_with_plain_descriptions(self):
         dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")

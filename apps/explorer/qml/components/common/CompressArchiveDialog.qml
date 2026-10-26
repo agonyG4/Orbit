@@ -1,14 +1,14 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
+import QtQuick.Effects
 import QtQuick.Layouts 1.15
 import "../.."
 import Astrea.Components 1.0 as UI
 import Astrea.I18n 1.0 as AstreaI18n
 
-// "Create archive" dialog in the spirit of Nautilus: one name, one format list with
-// plain-language trade-offs, and one primary action. Built from Astrea SDK parts.
-// The owner calls openFor(), handles createRequested() and reports the outcome with
-// reportStart(). Every blocked state is explained in the dialog instead of ignored.
+// macOS-style sheet for "Compress": one name, one format popup, one secondary description line.
+// The owner calls openFor(), handles createRequested() and reports the outcome with reportStart().
+// Every blocked state is explained inline instead of ignored. Built from Astrea SDK parts.
 Dialog {
     id: dialog
     objectName: "compressArchiveDialog"
@@ -21,25 +21,67 @@ Dialog {
     property string format: ""
     property string startError: ""
 
+    readonly property int sheetWidth: 400
+    readonly property int sheetTop: 40
+    readonly property int labelWidth: 64
+    readonly property int controlRow: 32
+
+    // Opaque sheet: the SDK window tokens are translucent in the transparent and frosted shell styles.
+    readonly property color sheetColor: Qt.rgba(Theme.panel.r, Theme.panel.g, Theme.panel.b, 1)
+    readonly property color sheetBorder: Theme.border
+    readonly property bool lightSheet: UI.Theme.themeMode === 1
+    readonly property color warningText: lightSheet ? "#a35200" : "#ffb340"
+    readonly property color failureText: lightSheet ? "#b3261e" : "#ff6961"
+
     signal createRequested(var sources, string archiveName, string format)
 
-    width: 440
-    // Fit the window: never taller than the overlay minus a 16px margin on each side.
-    readonly property real maxDialogHeight: (Overlay.overlay ? Overlay.overlay.height : 400) - 32
+    width: dialog.sheetWidth
     height: Math.min(implicitHeight, dialog.maxDialogHeight)
-    anchors.centerIn: Overlay.overlay
+    // Top-centred like an attached sheet: slides down a few pixels as it fades in.
+    x: Overlay.overlay ? Math.round((Overlay.overlay.width - dialog.width) / 2) : 0
+    y: dialog.sheetTop
+    readonly property real maxDialogHeight: (Overlay.overlay ? Overlay.overlay.height : 400) - dialog.sheetTop - 16
     modal: true
     dim: true
     focus: true
-    padding: 20
+    padding: 16
     closePolicy: Popup.CloseOnEscape
     onClosed: startError = ""
 
-    background: Rectangle {
-        radius: UI.Theme.cornerRadiusLarge
-        color: UI.Theme.windowBackground
-        border.color: UI.Theme.windowBorder
-        border.width: 1
+    enter: Transition {
+        NumberAnimation { property: "y"; from: dialog.sheetTop - 12; to: dialog.sheetTop; duration: 180; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180; easing.type: Easing.OutCubic }
+    }
+    exit: Transition {
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120; easing.type: Easing.InCubic }
+    }
+
+    // Dimmed backdrop makes the sheet read as modal.
+    Overlay.modal: Rectangle {
+        color: "#66000000"
+    }
+
+    // Soft drop shadow from stacked translucent rounds, then the opaque panel on top.
+    // A layer effect here dropped the panel in offscreen rendering, so it is avoided on purpose.
+    background: Item {
+        Rectangle {
+            x: -10; y: -4; width: parent.width + 20; height: parent.height + 18
+            radius: UI.Theme.cornerRadiusLarge + 10
+            color: "#0c000000"
+        }
+        Rectangle {
+            x: -5; y: -2; width: parent.width + 10; height: parent.height + 10
+            radius: UI.Theme.cornerRadiusLarge + 5
+            color: "#16000000"
+        }
+        Rectangle {
+            objectName: "sheetPanel"
+            anchors.fill: parent
+            radius: UI.Theme.cornerRadiusLarge
+            color: dialog.sheetColor
+            border.color: dialog.sheetBorder
+            border.width: 1
+        }
     }
 
     function t(key, fallback) {
@@ -99,15 +141,37 @@ Dialog {
         return result
     }
 
-    readonly property var selectedChoice: {
-        for (var i = 0; i < dialog.formatChoices.length; ++i) {
-            if (dialog.formatChoices[i].id === dialog.format)
-                return dialog.formatChoices[i]
-        }
-        return null
+    // Popup labels, e.g. "ZIP (.zip)".
+    readonly property var formatLabels: {
+        var result = []
+        for (var i = 0; i < dialog.formatChoices.length; ++i)
+            result.push(dialog.formatChoices[i].label + " (." + dialog.formatChoices[i].extension + ")")
+        return result
     }
 
-    // A typed archive extension is replaced by the chosen format's extension, so "x.zip" with 7z gives "x.7z".
+    readonly property int formatIndex: {
+        for (var i = 0; i < dialog.formatChoices.length; ++i) {
+            if (dialog.formatChoices[i].id === dialog.format)
+                return i
+        }
+        return -1
+    }
+
+    readonly property var selectedChoice: formatIndex >= 0 ? dialog.formatChoices[formatIndex] : null
+    readonly property string selectedDescription: selectedChoice !== null ? selectedChoice.description : ""
+
+    readonly property string firstSource: dialog.sources.length > 0 ? String(dialog.sources[0]) : ""
+    readonly property string sourceName: dialog.sources.length === 1
+        ? dialog.firstSource.split("/").pop()
+        : ""
+    readonly property string titleText: dialog.sources.length === 1
+        ? dialog.t("apps.explorer.components.common.compress_archive_dialog.title_one", "Compress “%1”").replace("%1", dialog.sourceName)
+        : dialog.t("apps.explorer.components.common.compress_archive_dialog.title_many", "Compress %1 items").replace("%1", dialog.sources.length)
+    readonly property string iconSource: dialog.firstSource === ""
+        ? ""
+        : AppState.fileIconSource(dialog.firstSource, false, false, 40, "package-x-generic", 1.0)
+
+    // The stem helper strips archive extensions, so "x.zip" with 7z becomes "x.7z".
     readonly property string stem: AppState.canonicalArchiveStem(String(dialog.baseName || "").trim())
     readonly property string outputName: dialog.selectedChoice !== null && dialog.isValidStem(dialog.stem)
         ? dialog.stem + "." + dialog.selectedChoice.extension
@@ -129,7 +193,7 @@ Dialog {
         if (!dialog.isValidStem(typed) || !dialog.isValidStem(dialog.stem))
             return dialog.t("apps.explorer.components.common.compress_archive_dialog.reason.invalid_name", "The name cannot contain / or \\ characters.")
         if (dialog.outputExists)
-            return dialog.t("apps.explorer.components.common.compress_archive_dialog.reason.exists", "A file named %1 already exists in this folder.").replace("%1", dialog.outputName)
+            return dialog.t("apps.explorer.components.common.compress_archive_dialog.reason.exists", "A file named “%1” already exists in this folder.").replace("%1", dialog.outputName)
         if (dialog.folderPath === "")
             return dialog.t("apps.explorer.components.common.compress_archive_dialog.reason.no_folder", "Open a folder before creating an archive.")
         return ""
@@ -139,12 +203,7 @@ Dialog {
         && dialog.selectedChoice !== null
         && dialog.sources.length > 0
     readonly property string reasonText: dialog.startError !== "" ? dialog.startError : dialog.blockReason
-    readonly property string sourceSummary: dialog.sources.length === 1
-        ? String(dialog.sources[0]).split("/").pop()
-        : dialog.t("apps.explorer.components.common.compress_archive_dialog.text.items", "%1 items").replace("%1", dialog.sources.length)
-    readonly property string outputLine: dialog.outputName === ""
-        ? ""
-        : dialog.t("apps.explorer.components.common.compress_archive_dialog.text.output", "Output: %1").replace("%1", dialog.outputName)
+    readonly property bool reasonIsFailure: dialog.startError !== ""
 
     function openFor(sourcePaths, folder, availableCapabilities) {
         dialog.sources = sourcePaths
@@ -167,7 +226,7 @@ Dialog {
         dialog.createRequested(dialog.sources, dialog.stem, dialog.selectedChoice.id)
     }
 
-    // Closes on success; otherwise keeps the dialog open and says why the start was refused.
+    // Closes on success; otherwise keeps the sheet open and says why the start was refused.
     function reportStart(started) {
         if (started)
             dialog.close()
@@ -176,158 +235,187 @@ Dialog {
     }
 
     contentItem: ColumnLayout {
-        spacing: 10
+        spacing: 14
 
-        UI.TextLabel {
+        // Header: icon, bold title, one secondary line.
+        RowLayout {
             Layout.fillWidth: true
-            text: dialog.t("apps.explorer.components.common.compress_archive_dialog.title", "Create archive")
-            font.pixelSize: UI.Theme.fontSizeLarge
-            font.weight: UI.Theme.fontWeightDemiBold
-        }
+            spacing: 12
 
-        UI.TextLabel {
-            Layout.fillWidth: true
-            text: dialog.sourceSummary
-            textColor: UI.Theme.textTertiary
-            font.pixelSize: UI.Theme.fontSizeSmall
-            elide: Text.ElideMiddle
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 6
-
-            UI.TextLabel {
-                text: dialog.t("apps.explorer.components.common.compress_archive_dialog.text.name", "Archive name")
-                textColor: UI.Theme.textTertiary
-                font.pixelSize: UI.Theme.fontSizeSmall
+            Image {
+                visible: dialog.iconSource !== ""
+                source: dialog.iconSource
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: 40
+                sourceSize: Qt.size(40, 40)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
             }
 
-            UI.SearchField {
-                id: nameField
+            ColumnLayout {
                 Layout.fillWidth: true
-                controlHeight: 38
-                placeholderText: dialog.t("apps.explorer.components.common.compress_archive_dialog.text.name", "Archive name")
-                showSearchIcon: false
-                showClearButton: false
-                clearOnEscape: false
-                selectAllOnFocus: true
-                onTextEdited: function(value) {
-                    dialog.baseName = value
-                    dialog.startError = ""
+                spacing: 2
+
+                UI.TextLabel {
+                    Layout.fillWidth: true
+                    text: dialog.titleText
+                    textColor: UI.Theme.textPrimary
+                    font.pixelSize: UI.Theme.fontSizeLarge
+                    font.weight: UI.Theme.fontWeightDemiBold
+                    elide: Text.ElideMiddle
                 }
-                onAccepted: dialog.submit()
-                onEscapePressed: dialog.close()
-            }
 
-            UI.TextLabel {
-                Layout.fillWidth: true
-                visible: dialog.outputLine !== ""
-                text: dialog.outputLine
-                textColor: UI.Theme.textSecondary
-                font.pixelSize: UI.Theme.fontSizeSmall
-                elide: Text.ElideMiddle
+                UI.TextLabel {
+                    Layout.fillWidth: true
+                    text: dialog.t("apps.explorer.components.common.compress_archive_dialog.subtitle", "Choose a name and format for the archive.")
+                    textColor: UI.Theme.textSecondary
+                    font.pixelSize: UI.Theme.fontSizeSmall
+                    wrapMode: Text.WordWrap
+                }
             }
         }
 
-        // Only this list scrolls; the name, output, reason and buttons always stay visible.
+        // Form: right-aligned labels on the same row as their controls, macOS style.
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.minimumHeight: 0
-            spacing: 6
+            spacing: 10
 
-            UI.TextLabel {
-                text: dialog.t("apps.explorer.components.common.compress_archive_dialog.text.format", "Format")
-                textColor: UI.Theme.textTertiary
-                font.pixelSize: UI.Theme.fontSizeSmall
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                UI.TextLabel {
+                    Layout.preferredWidth: dialog.labelWidth
+                    horizontalAlignment: Text.AlignRight
+                    text: dialog.t("apps.explorer.components.common.compress_archive_dialog.label.name", "Name:")
+                    textColor: UI.Theme.textPrimary
+                    font.pixelSize: UI.Theme.fontSizeNormal
+                }
+
+                UI.SearchField {
+                    id: nameField
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: dialog.controlRow
+                    controlHeight: dialog.controlRow
+                    showSearchIcon: false
+                    showClearButton: false
+                    clearOnEscape: false
+                    selectAllOnFocus: true
+                    onTextEdited: function(value) {
+                        dialog.baseName = value
+                        dialog.startError = ""
+                    }
+                    onAccepted: dialog.submit()
+                    onEscapePressed: dialog.close()
+                }
+
+                UI.TextLabel {
+                    visible: dialog.outputName !== ""
+                    text: dialog.selectedChoice !== null ? "." + dialog.selectedChoice.extension : ""
+                    textColor: UI.Theme.textSecondary
+                    font.pixelSize: UI.Theme.fontSizeNormal
+                }
             }
 
-            Flickable {
-                id: formatScroll
-                objectName: "compressFormatList"
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                // Preferred up to 200px so the dialog grows toward the window limit; the list gets the rest.
-                Layout.preferredHeight: Math.min(formatCard.implicitHeight, 200)
-                Layout.minimumHeight: 0
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                contentWidth: width
-                contentHeight: formatCard.implicitHeight
+                spacing: 8
 
-                UI.FormCard {
-                    id: formatCard
-                    width: formatScroll.width
-                    height: formatCard.implicitHeight
+                UI.TextLabel {
+                    Layout.preferredWidth: dialog.labelWidth
+                    horizontalAlignment: Text.AlignRight
+                    text: dialog.t("apps.explorer.components.common.compress_archive_dialog.label.format", "Format:")
+                    textColor: UI.Theme.textPrimary
+                    font.pixelSize: UI.Theme.fontSizeNormal
+                }
 
-                    Repeater {
-                        model: dialog.formatChoices
-
-                        delegate: UI.SettingRow {
-                            id: choiceRow
-                            readonly property bool chosen: modelData.id === dialog.format
-
-                            // Compact row: the SDK row sizes itself, so the layout preferred height sets the density.
-                            Layout.preferredHeight: 46
-                            label: modelData.label + " (." + modelData.extension + ")"
-                            sublabel: modelData.description
-                            isLast: index === dialog.formatChoices.length - 1
-                            clickable: true
-                            controlBlocksRowClick: false
-                            onClicked: dialog.format = modelData.id
-
-                            Rectangle {
-                                width: 16
-                                height: 16
-                                radius: 8
-                                color: "transparent"
-                                border.width: 2
-                                border.color: choiceRow.chosen ? UI.Theme.accent : UI.Theme.textTertiary
-
-                                Rectangle {
-                                    anchors.centerIn: parent
-                                    width: 8
-                                    height: 8
-                                    radius: 4
-                                    color: UI.Theme.accent
-                                    visible: choiceRow.chosen
-                                }
-                            }
-                        }
+                UI.SelectButton {
+                    id: formatPopup
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: dialog.controlRow
+                    label: dialog.formatIndex >= 0 ? dialog.formatLabels[dialog.formatIndex] : ""
+                    options: dialog.formatLabels
+                    selectedIndex: dialog.formatIndex
+                    onSelected: function(index) {
+                        if (index >= 0 && index < dialog.formatChoices.length)
+                            dialog.format = dialog.formatChoices[index].id
                     }
                 }
             }
+
+            // One secondary line for the selected format, aligned with the controls.
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                visible: dialog.selectedDescription !== ""
+
+                Item {
+                    Layout.preferredWidth: dialog.labelWidth
+                }
+
+                UI.TextLabel {
+                    Layout.fillWidth: true
+                    text: dialog.selectedDescription
+                    textColor: UI.Theme.textSecondary
+                    font.pixelSize: UI.Theme.fontSizeSmall
+                    wrapMode: Text.WordWrap
+                }
+            }
         }
 
-        UI.TextLabel {
-            Layout.fillWidth: true
-            visible: dialog.reasonText !== ""
-            text: dialog.reasonText
-            textColor: UI.Theme.errorColor
-            font.pixelSize: UI.Theme.fontSizeSmall
-            wrapMode: Text.WordWrap
-        }
-
+        // Inline reason: only when Compress is blocked or the start was refused.
         RowLayout {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: 8
+            visible: dialog.reasonText !== ""
+
+            Item {
+                Layout.preferredWidth: dialog.labelWidth
+            }
+
+            UI.TextLabel {
+                Layout.fillWidth: true
+                text: dialog.reasonText
+                textColor: dialog.reasonIsFailure ? dialog.failureText : dialog.warningText
+                font.pixelSize: UI.Theme.fontSizeSmall
+                wrapMode: Text.WordWrap
+            }
+        }
+
+        // Buttons: equal heights, 8px gap, Cancel as a bordered capsule, Compress as the default action.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
 
             Item {
                 Layout.fillWidth: true
             }
 
-            UI.Button {
-                label: dialog.t("apps.explorer.components.common.file_context_menu.label.cancelar", "Cancel")
-                flat: true
-                controlHeight: 34
-                onClicked: dialog.close()
+            Rectangle {
+                Layout.preferredWidth: 96
+                Layout.preferredHeight: dialog.controlRow
+                radius: UI.Theme.controlRadius
+                color: dialog.sheetColor
+                border.color: dialog.sheetBorder
+                border.width: 1
+
+                UI.Button {
+                    anchors.fill: parent
+                    flat: true
+                    controlWidth: parent.width
+                    controlHeight: parent.height
+                    label: dialog.t("apps.explorer.components.common.file_context_menu.label.cancelar", "Cancel")
+                    onClicked: dialog.close()
+                }
             }
 
             UI.Button {
-                label: dialog.t("apps.explorer.components.common.file_context_menu.label.criar", "Create")
+                Layout.preferredWidth: 96
+                Layout.preferredHeight: dialog.controlRow
+                controlWidth: 96
+                controlHeight: dialog.controlRow
                 primary: true
-                controlHeight: 34
+                label: dialog.t("apps.explorer.components.common.file_context_menu.label.compactar", "Compress")
                 enabled: dialog.canCreate
                 onClicked: dialog.submit()
             }

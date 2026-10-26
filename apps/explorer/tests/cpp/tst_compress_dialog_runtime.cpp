@@ -83,11 +83,12 @@ QQuickItem *dialogButton(QQuickItem *root, const QString &label)
     });
 }
 
+// The name input is the only SDK SearchField with the search icon turned off in the sheet.
 QQuickItem *archiveNameField(QQuickItem *root)
 {
     return findItem(root, [](QQuickItem *item) {
-        return hasProperty(item, "placeholderText")
-            && item->property("placeholderText").toString() == QStringLiteral("Archive name");
+        return hasProperty(item, "showSearchIcon") && hasProperty(item, "clearOnEscape")
+            && !item->property("showSearchIcon").toBool();
     });
 }
 
@@ -96,10 +97,10 @@ QPoint centerInWindow(QQuickItem *item)
     return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
 }
 
-QVector<DirectoryEntry> fixtureEntries(const QString &folder)
+QVector<DirectoryEntry> fixtureEntries(const QString &folder, int count)
 {
     QVector<DirectoryEntry> entries;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < count; ++i) {
         DirectoryEntry entry;
         entry.fileName = QStringLiteral("file-%1.jpg").arg(i);
         entry.filePath = folder + QStringLiteral("/") + entry.fileName;
@@ -154,6 +155,7 @@ struct CompressFixture {
     std::unique_ptr<QObject> object;
     QString error;
     QString folder = QStringLiteral("/fixture");
+    int entryCount = 3;
 
     AppStateFacadeDependencies dependencies()
     {
@@ -179,7 +181,7 @@ struct CompressFixture {
     QQuickItem *loadView(const QString &viewFile)
     {
         navigation.setSortField(QStringLiteral("date"));
-        client.completeList(navigation.navigateTo(folder), fixtureEntries(folder));
+        client.completeList(navigation.navigateTo(folder), fixtureEntries(folder, entryCount));
         QCoreApplication::processEvents();
         qmlRegisterSingletonInstance<AppStateFacade>("Astrea.Explorer.Native", 1, 0, "NativeAppState", &facade);
         engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
@@ -219,7 +221,7 @@ struct CompressFixture {
         if (!compress || !compress->property("actionEnabled").toBool())
             return nullptr;
         QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, centerInWindow(compress));
-        QTest::qWait(60);
+        QTest::qWait(260); // Let the 180ms sheet entrance finish before anything clicks inside it.
         return compressDialog(object.get());
     }
 
@@ -236,6 +238,24 @@ struct CompressFixture {
             QTest::keyClick(&window, c.toLatin1());
     }
 
+    // Opens the format popup button and picks an option by its label, e.g. "7Z (.7z)".
+    void pickFormat(const QString &label)
+    {
+        auto *select = findItem(window.contentItem(), [](QQuickItem *item) {
+            return hasProperty(item, "options") && hasProperty(item, "selectedIndex");
+        });
+        QVERIFY2(select, "Format popup button not found");
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, centerInWindow(select));
+        QTest::qWait(260);
+        auto *option = findItem(window.contentItem(), [&](QQuickItem *item) {
+            return hasProperty(item, "text") && item->isVisible()
+                && item->property("text").toString() == label;
+        });
+        QVERIFY2(option, qPrintable(QStringLiteral("Popup option '%1' not visible").arg(label)));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, centerInWindow(option));
+        QTest::qWait(260); // The popup closes with a short transition; a click before it ends would hit the popup.
+    }
+
     QQuickItem *nameField()
     {
         return archiveNameField(window.contentItem());
@@ -243,7 +263,7 @@ struct CompressFixture {
 
     QQuickItem *createButton()
     {
-        return dialogButton(window.contentItem(), QStringLiteral("Create"));
+        return dialogButton(window.contentItem(), QStringLiteral("Compress"));
     }
 
     QVariantList formatChoices(QObject *dialog)
@@ -266,6 +286,7 @@ private slots:
     void dialogBlocksEmptyNameAndStaysOpenOnStartFailure();
     void dialogFitsWindowKeepingControlsVisible_data();
     void dialogFitsWindowKeepingControlsVisible();
+    void renderDialogForReview();
     void realBackendCapabilitiesAndCreateSucceed();
 };
 
@@ -303,20 +324,22 @@ void CompressDialogRuntimeTest::compressFromContextMenuReachesBackend()
     QCOMPARE(dialog->property("format").toString(), QStringLiteral("zip"));
     QCOMPARE(dialog->property("outputName").toString(), QStringLiteral("file-1.jpg.zip"));
 
+    fixture.pickFormat(QStringLiteral("7Z (.7z)"));
+    QCOMPARE(dialog->property("format").toString(), QStringLiteral("7z"));
     fixture.replaceFieldText(fixture.nameField(), QStringLiteral("bundle"));
-    QCOMPARE(dialog->property("outputName").toString(), QStringLiteral("bundle.zip"));
+    QCOMPARE(dialog->property("outputName").toString(), QStringLiteral("bundle.7z"));
     auto *create = fixture.createButton();
-    QVERIFY2(create, "Create button not found in the compression dialog");
+    QVERIFY2(create, "Compress button not found in the compression dialog");
     QVERIFY(create->property("enabled").toBool());
     QTest::mouseClick(&fixture.window, Qt::LeftButton, Qt::NoModifier, centerInWindow(create));
     QTest::qWait(30);
 
     const auto requests = fixture.client.archiveOperationRequests();
-    QVERIFY2(requests.size() >= 2, "Clicking Create did not send an archive request");
+    QVERIFY2(requests.size() >= 2, "Clicking Compress did not send an archive request");
     const ArchiveOperationRequest request = requests.constLast();
     QCOMPARE(request.kind, QStringLiteral("create"));
     QCOMPARE(request.sources, QStringList{target});
-    QCOMPARE(request.format, QStringLiteral("zip"));
+    QCOMPARE(request.format, QStringLiteral("7z"));
     QCOMPARE(request.profile, QStringLiteral("balanced"));
     QCOMPARE(request.archivePath, QStringLiteral("/fixture/bundle"));
     QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
@@ -352,18 +375,8 @@ void CompressDialogRuntimeTest::dialogListsOnlyCreatableFormatsWithPlainDescript
         QStringLiteral("Fast and compact, mainly for Linux"),
     }));
 
-    // Clicking a format row selects it and changes the output extension. The list scrolls, so bring the row into view.
-    auto *formatList = findItem(fixture.window.contentItem(), [](QQuickItem *item) {
-        return item->objectName() == QStringLiteral("compressFormatList");
-    });
-    QVERIFY2(formatList, "Format list (Flickable) not found");
-    formatList->setProperty("contentY", 46);
-    QTest::qWait(30);
-    auto *sevenZipRow = findItem(fixture.window.contentItem(), [](QQuickItem *item) {
-        return hasProperty(item, "sublabel") && item->property("label").toString() == QStringLiteral("7Z (.7z)");
-    });
-    QVERIFY2(sevenZipRow, "7Z format row not found");
-    QTest::mouseClick(&fixture.window, Qt::LeftButton, Qt::NoModifier, centerInWindow(sevenZipRow));
+    // The popup button selects a format and changes the output extension.
+    fixture.pickFormat(QStringLiteral("7Z (.7z)"));
     QCOMPARE(dialog->property("format").toString(), QStringLiteral("7z"));
     QVERIFY(dialog->property("outputName").toString().endsWith(QStringLiteral(".7z")));
 }
@@ -441,11 +454,13 @@ void CompressDialogRuntimeTest::dialogFitsWindowKeepingControlsVisible_data()
     QTest::newRow("1280x800") << 1280 << 800;
 }
 
+// The sheet is opaque, dimmed behind, and its controls stay inside the window at both sizes.
 void CompressDialogRuntimeTest::dialogFitsWindowKeepingControlsVisible()
 {
     QFETCH(int, width);
     QFETCH(int, height);
     CompressFixture fixture;
+    fixture.entryCount = 16;
     fixture.archive.refreshCapabilities();
     fixture.completeCapabilities(backendCatalog());
     auto *view = fixture.loadView(QStringLiteral("FileIconView.qml"));
@@ -455,24 +470,34 @@ void CompressDialogRuntimeTest::dialogFitsWindowKeepingControlsVisible()
     QTest::qWait(60);
     auto *dialog = fixture.openCompressDialog(view, QStringLiteral("/fixture/file-0.jpg"));
     QVERIFY(dialog);
-    QTest::qWait(60);
 
     const QRectF window(0, 0, width, height);
     const qreal dialogY = dialog->property("y").toReal();
     const qreal dialogHeight = dialog->property("height").toReal();
     const qreal dialogWidth = dialog->property("width").toReal();
     qInfo("dialog at %dx%d: width %.0f height %.0f y %.0f", width, height, dialogWidth, dialogHeight, dialogY);
-    auto *listForInfo = findItem(fixture.window.contentItem(), [](QQuickItem *item) {
-        return item->objectName() == QStringLiteral("compressFormatList");
-    });
-    qInfo("format list height %.0f of %.0f", listForInfo->height(), listForInfo->property("contentHeight").toReal());
-    QVERIFY2(listForInfo->height() >= 46, "format list has no room to show a row");
     QVERIFY2(dialogHeight <= height, "dialog is taller than the window");
     QVERIFY2(dialogWidth <= width, "dialog is wider than the window");
     QVERIFY(dialogY >= 0);
     QVERIFY(dialogY + dialogHeight <= height);
 
-    // Name field, output line, buttons and reason area must be inside the window, not scrolled away.
+    // Opaque sheet: the translucent SDK window token must not be the background.
+    auto *panel = qobject_cast<QQuickItem *>(dialog->findChild<QObject *>(QStringLiteral("sheetPanel"), Qt::FindChildrenRecursively));
+    QVERIFY2(panel, "opaque sheet panel not found");
+    QVERIFY2(panel->property("color").value<QColor>().alphaF() == 1.0,
+             "sheet panel is translucent; tiles would show through");
+
+    // Modal dim behind the sheet: a full-window translucent rectangle in the overlay.
+    auto *dim = findItem(fixture.window.contentItem(), [&](QQuickItem *item) {
+        if (!hasProperty(item, "color") || !item->isVisible())
+            return false;
+        const QColor color = item->property("color").value<QColor>();
+        return color.alphaF() > 0.3 && color.alphaF() < 0.9
+            && qFuzzyCompare(item->width(), qreal(width)) && qFuzzyCompare(item->height(), qreal(height));
+    });
+    QVERIFY2(dim, "no modal dim overlay behind the dialog");
+
+    // Every control must be inside the window, not scrolled or pushed off.
     auto insideWindow = [&](QQuickItem *item) {
         const QRectF rect = item->mapRectToScene(QRectF(QPointF(0, 0), item->size()));
         return window.contains(rect);
@@ -480,9 +505,13 @@ void CompressDialogRuntimeTest::dialogFitsWindowKeepingControlsVisible()
     QQuickItem *nameField = fixture.nameField();
     QVERIFY(nameField);
     QVERIFY2(insideWindow(nameField), "name field is outside the window");
+    auto *formatPopup = findItem(fixture.window.contentItem(), [](QQuickItem *item) {
+        return hasProperty(item, "options") && hasProperty(item, "selectedIndex");
+    });
+    QVERIFY2(formatPopup && insideWindow(formatPopup), "format popup is outside the window");
     auto *create = fixture.createButton();
-    QVERIFY2(create, "Create button not found");
-    QVERIFY2(insideWindow(create), "Create button is outside the window");
+    QVERIFY2(create, "Compress button not found");
+    QVERIFY2(insideWindow(create), "Compress button is outside the window");
     auto *cancel = dialogButton(fixture.window.contentItem(), QStringLiteral("Cancel"));
     QVERIFY2(cancel && insideWindow(cancel), "Cancel button is outside the window");
 
@@ -490,6 +519,30 @@ void CompressDialogRuntimeTest::dialogFitsWindowKeepingControlsVisible()
     fixture.replaceFieldText(nameField, QStringLiteral("bundle"));
     QTest::mouseClick(&fixture.window, Qt::LeftButton, Qt::NoModifier, centerInWindow(create));
     QCOMPARE(fixture.client.archiveOperationRequests().constLast().kind, QStringLiteral("create"));
+}
+
+// Writes the open sheet over a populated icon view for visual review. Set COMPRESS_SHEET_PNG to a path.
+void CompressDialogRuntimeTest::renderDialogForReview()
+{
+    const QString target = qEnvironmentVariable("COMPRESS_SHEET_PNG");
+    if (target.isEmpty())
+        QSKIP("COMPRESS_SHEET_PNG is not set");
+    CompressFixture fixture;
+    fixture.entryCount = 16;
+    fixture.archive.refreshCapabilities();
+    fixture.completeCapabilities(backendCatalog());
+    auto *view = fixture.loadView(QStringLiteral("FileIconView.qml"));
+    QVERIFY2(view, qPrintable(fixture.error));
+    fixture.window.resize(1130, 694);
+    view->setSize(QSizeF(1130, 694));
+    QTest::qWait(60);
+    auto *dialog = fixture.openCompressDialog(view, QStringLiteral("/fixture/file-1.jpg"));
+    QVERIFY(dialog);
+    QTest::qWait(120);
+    const QImage image = fixture.window.grabWindow();
+    QVERIFY(image.save(target));
+    qInfo("rendered %s (%dx%d)", qPrintable(target), image.width(), image.height());
+    qInfo("header icon source: '%s'", qPrintable(dialog->property("iconSource").toString()));
 }
 
 void CompressDialogRuntimeTest::realBackendCapabilitiesAndCreateSucceed()
