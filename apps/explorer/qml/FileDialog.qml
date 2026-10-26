@@ -44,9 +44,13 @@ Dialog {
         onActivated: dialog.reject()
     }
 
+    // The SDK window token is translucent in some shell styles; the dialog sits over the file view,
+    // so its surface must be opaque or the view shows through.
+    readonly property color surfaceColor: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 1)
+
     background: Rectangle {
         radius: UI.Theme.cornerRadiusLarge
-        color: UI.Theme.windowBackground
+        color: dialog.surfaceColor
         border.color: UI.Theme.windowBorder
         border.width: 1
     }
@@ -298,7 +302,7 @@ Dialog {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: UI.Theme.windowBackground
+                color: dialog.surfaceColor
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -311,7 +315,7 @@ Dialog {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        color: UI.Theme.windowBackground
+                        color: dialog.surfaceColor
 
                         Loader {
                             anchors.fill: parent
