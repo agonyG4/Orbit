@@ -122,22 +122,11 @@ Item {
         Qt.callLater(function() { renameField.forceActiveFocus(); renameField.selectAll() })
     }
 
-    function extractionFolderName() {
-        return AppState.canonicalArchiveStem(itemPath)
-    }
-
-    function runExtractHere() {
+    function runExtract() {
         if (!isArchiveTarget || !archiveOperationAvailable)
             return
         closeMenu()
-        AppState.startArchiveExtractionHere(itemPath, AppState.currentPath)
-    }
-
-    function runExtractToNamedFolder() {
-        if (!isArchiveTarget || !archiveOperationAvailable)
-            return
-        closeMenu()
-        AppState.startArchiveExtraction(itemPath, extractionFolderName())
+        AppState.startArchiveExtractionAuto(itemPath, AppState.currentPath)
     }
 
     function runExtractTo() {
@@ -307,19 +296,13 @@ Item {
             onTriggered: menuRoot.openCompressionDialog()
         }
         Common.ContextMenuAction {
-            label: "Extract Here"
+            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.extrair"]) || "Extract")
             actionEnabled: menuRoot.archiveOperationAvailable
             visible: menuRoot.isArchiveTarget
-            onTriggered: menuRoot.runExtractHere()
+            onTriggered: menuRoot.runExtract()
         }
         Common.ContextMenuAction {
-            label: "Extract to \"" + menuRoot.extractionFolderName() + "/\""
-            actionEnabled: menuRoot.archiveOperationAvailable
-            visible: menuRoot.isArchiveTarget
-            onTriggered: menuRoot.runExtractToNamedFolder()
-        }
-        Common.ContextMenuAction {
-            label: "Extract…"
+            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.extrair_para"]) || "Extract to…")
             actionEnabled: menuRoot.archiveOperationAvailable
             visible: menuRoot.isArchiveTarget
             onTriggered: menuRoot.runExtractTo()

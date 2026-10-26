@@ -118,6 +118,14 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
         connect(m_archive, &ArchiveController::capabilitiesChanged, this, &AppStateFacade::archiveCapabilitiesChanged);
         connect(
             m_archive,
+            &ArchiveController::extractedPathReady,
+            this,
+            [this](const QString &path) { m_selection->selectPathWhenAvailable(path); });
+        connect(m_navigation, &NavigationController::currentPathChanged, this, [this]() {
+            m_selection->discardPendingSelectOutside(m_navigation->currentPath());
+        });
+        connect(
+            m_archive,
             &ArchiveController::operationFinished,
             this,
             &AppStateFacade::filesystemActionFinished);
@@ -1497,6 +1505,16 @@ void AppStateFacade::startArchiveExtractionTo(
         return;
     }
     m_archive->startArchiveExtractionTo(path, destination);
+}
+
+void AppStateFacade::startArchiveExtractionAuto(
+    const QString &path,
+    const QString &destination)
+{
+    if (archiveWorkflowOccupied() || m_archive == nullptr) {
+        return;
+    }
+    m_archive->startArchiveExtractionAuto(path, destination);
 }
 
 void AppStateFacade::startArchiveExtractionHere(

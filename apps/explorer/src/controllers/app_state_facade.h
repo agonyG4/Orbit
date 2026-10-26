@@ -419,6 +419,9 @@ public:
     Q_INVOKABLE void startArchiveExtractionTo(
         const QString &path,
         const QString &destination);
+    Q_INVOKABLE void startArchiveExtractionAuto(
+        const QString &path,
+        const QString &destination);
     Q_INVOKABLE void submitArchivePassword(const QString &password);
     Q_INVOKABLE void cancelArchivePassword();
     Q_INVOKABLE void submitArchiveConflict(const QString &policy);

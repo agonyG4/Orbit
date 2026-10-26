@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import ".." as Components
 
 Rectangle {
     id: card
@@ -21,6 +22,10 @@ Rectangle {
     property color trackColor: "#2c2c2e"
     property color fillColor: "#f2f2f7"
     property color errorColor: "#ff8b8b"
+    property bool cancelable: false
+    property string cancelText: "Cancel"
+
+    signal cancelRequested()
 
     width: 320
     height: 82
@@ -44,6 +49,17 @@ Rectangle {
                 color: card.failed ? card.errorColor : card.primaryTextColor
                 font { pixelSize: 12; weight: Font.DemiBold }
                 elide: Text.ElideRight
+            }
+
+            Components.Button {
+                visible: card.cancelable
+                label: card.cancelText
+                flat: true
+                controlHeight: 16
+                fontPixelSize: 11
+                horizontalPadding: 6
+                minWidth: 0
+                onClicked: card.cancelRequested()
             }
 
             Text {

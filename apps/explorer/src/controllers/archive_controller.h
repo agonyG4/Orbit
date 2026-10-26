@@ -63,6 +63,7 @@ public:
     void startArchiveExtraction(const QString &path, const QString &folderName);
     void startArchiveExtractionHere(const QString &path, const QString &destination);
     void startArchiveExtractionTo(const QString &path, const QString &destination);
+    void startArchiveExtractionAuto(const QString &path, const QString &destination);
     void startArchiveCreation(
         const QStringList &sources,
         const QString &archiveName,
@@ -86,6 +87,9 @@ signals:
         bool ok,
         const QVariantMap &data,
         const QString &error);
+    // Emitted when a smart extraction published an item directly into the folder
+    // that is currently displayed, so the view can select it once it is listed.
+    void extractedPathReady(const QString &path);
 
 private slots:
     void handleProgress(
@@ -101,7 +105,8 @@ private:
     void startArchiveExtractionRequest(
         const QString &path,
         const QString &destination,
-        const QString &destinationMode);
+        const QString &destinationMode,
+        const QString &conflictPolicy);
     void finishWaitingWorkflowAsCancelled();
     BackendRequestId startRequest(const ArchiveOperationRequest &request);
     void startPasswordContinuation(const QString &password);

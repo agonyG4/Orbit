@@ -142,6 +142,9 @@ QtObject {
     function startArchiveExtractionTo(path, destination) {
         if (bridge) bridge.startArchiveExtractionTo(path, destination)
     }
+    function startArchiveExtractionAuto(path, destination) {
+        if (bridge) bridge.startArchiveExtractionAuto(path, destination)
+    }
     function submitArchivePassword(password) { if (bridge) bridge.submitArchivePassword(password) }
     function cancelArchivePassword() { if (bridge) bridge.cancelArchivePassword() }
     function submitArchiveConflict(policy) { if (bridge) bridge.submitArchiveConflict(policy) }

@@ -1123,7 +1123,7 @@ void AppStateFacadeTest::resetsArchivePresentationStateAcrossOperations()
     compressed.operation = QStringLiteral("create");
     compressed.state = QStringLiteral("provider-failed");
     compressed.errorMessage = QStringLiteral("archive failed");
-    fixture.client.completeArchiveOperation(3, compressed);
+    fixture.client.completeArchiveOperation(2, compressed);
     QTRY_COMPARE(facade.archiveExtractionRunning(), false);
     QCOMPARE(facade.archiveExtractionError(), QStringLiteral("archive failed"));
     QCOMPARE(facade.archiveExtractionTotalCount(), 0);

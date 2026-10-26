@@ -534,17 +534,10 @@ ApplicationWindow {
                         trackColor: Theme.hover
                         fillColor: Theme.text
                         errorColor: "#ff8b8b"
-
-                        Button {
-                            visible: operationProgressPresenter.activeKind === "archive"
-                                && AppState.archiveExtractionRunning
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: 8
-                            text: "Cancel"
-                            flat: true
-                            onClicked: AppState.cancelArchiveOperation()
-                        }
+                        cancelable: operationProgressPresenter.activeKind === "archive"
+                            && AppState.archiveExtractionRunning
+                        cancelText: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.cancelar"]) || "Cancel")
+                        onCancelRequested: AppState.cancelArchiveOperation()
                     }
                 }
 

@@ -213,13 +213,15 @@ void ArchiveController::startArchiveExtraction(const QString &path, const QStrin
     const QString currentPath = m_navigation == nullptr ? QString() : m_navigation->currentPath();
     const QString destination = QDir(currentPath).filePath(
         folderName.isEmpty() ? defaultName : folderName);
-    startArchiveExtractionRequest(path, destination, QStringLiteral("new-directory"));
+    startArchiveExtractionRequest(
+        path, destination, QStringLiteral("new-directory"), QStringLiteral("prompt"));
 }
 
 void ArchiveController::startArchiveExtractionRequest(
     const QString &path,
     const QString &destination,
-    const QString &destinationMode)
+    const QString &destinationMode,
+    const QString &conflictPolicy)
 {
     if (workflowOccupied() || path.isEmpty() || destination.isEmpty()
         || (!m_capabilities.isEmpty() && !canExtractArchive(path))) {
@@ -229,7 +231,7 @@ void ArchiveController::startArchiveExtractionRequest(
     request.kind = QStringLiteral("extract");
     request.archivePath = path;
     request.destination = destination;
-    request.conflictPolicy = QStringLiteral("prompt");
+    request.conflictPolicy = conflictPolicy;
     request.destinationMode = destinationMode;
     m_path = path;
     m_destination = destination;
@@ -267,11 +269,19 @@ void ArchiveController::startArchiveExtractionHere(
     }
 }
 
+void ArchiveController::startArchiveExtractionAuto(
+    const QString &path,
+    const QString &destination)
+{
+    startArchiveExtractionRequest(
+        path, destination, QStringLiteral("auto"), QStringLiteral("keep-both"));
+}
+
 void ArchiveController::startArchiveExtractionTo(
     const QString &path,
     const QString &destination)
 {
-    startArchiveExtractionRequest(path, destination, QStringLiteral("into-directory"));
+    startArchiveExtractionAuto(path, destination);
 }
 
 void ArchiveController::startArchiveCreation(
@@ -457,6 +467,7 @@ void ArchiveController::handleFinished(
     m_phase = result.phase;
     m_error = success ? QString() : result.errorMessage;
     m_status = success ? QStringLiteral("Completed") : QStringLiteral("Failed");
+    QString selectablePath;
     if (result.state == QStringLiteral("password-required")
         || result.state == QStringLiteral("bad-password")) {
         m_workflowState = QStringLiteral("waiting-password");
@@ -478,15 +489,23 @@ void ArchiveController::handleFinished(
     } else if (success) {
         m_workflowState = QStringLiteral("success");
         m_destinationResult = result.destination;
+        // Smart extraction stays where it was started; only the published item is selected,
+        // and only when it landed in the folder the user is looking at.
+        const QString currentPath = m_navigation == nullptr ? QString() : m_navigation->currentPath();
         if (completedOperation == QStringLiteral("extract") && !m_destinationResult.isEmpty()
-            && m_navigation != nullptr) {
-            m_navigation->navigateTo(m_destinationResult);
+            && !currentPath.isEmpty()
+            && QDir::cleanPath(QFileInfo(m_destinationResult).absolutePath())
+                == QDir::cleanPath(currentPath)) {
+            selectablePath = m_destinationResult;
         }
     } else {
         m_workflowState = QStringLiteral("failed");
     }
     m_request = 0;
     publishState();
+    if (!selectablePath.isEmpty()) {
+        emit extractedPathReady(selectablePath);
+    }
     if (result.state == QStringLiteral("password-required")
         || result.state == QStringLiteral("bad-password")
         || result.state == QStringLiteral("destination-conflict")) {

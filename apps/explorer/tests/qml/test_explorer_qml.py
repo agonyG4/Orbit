@@ -288,8 +288,21 @@ class ExplorerRecentPersistenceTests(unittest.TestCase):
 
         self.assertIn("function startArchiveExtraction", file_ops_qml)
         self.assertIn("bridge.startArchiveExtraction", file_ops_qml)
+        self.assertIn("bridge.startArchiveExtractionAuto", file_ops_qml)
         self.assertNotIn("Quickshell", file_ops_qml)
         self.assertNotIn("Process", file_ops_qml)
+
+    def test_archive_cancel_uses_the_shared_progress_card_affordance(self):
+        main_qml = (APP_ROOT / "Main.qml").read_text(encoding="utf-8")
+        progress_card = (
+            APP_ROOT.parents[2] / "shared" / "qml" / "Astrea" / "Components" / "feedback" / "ProgressCard.qml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("onCancelRequested: AppState.cancelArchiveOperation()", main_qml)
+        self.assertNotIn('text: "Cancel"', main_qml)
+        self.assertIn("property bool cancelable: false", progress_card)
+        self.assertIn("signal cancelRequested()", progress_card)
+        self.assertIn("Components.Button {", progress_card)
 
     def test_archive_progress_surface_remains_available_to_main(self):
         file_ops_qml = (APP_ROOT / "state" / "FileOperationsState.qml").read_text(encoding="utf-8")
@@ -350,13 +363,13 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
         self.assertIn("compressionFormat", menu)
         self.assertIn("compressionProfile", menu)
         self.assertIn('return capability.id === menuRoot.compressionFormat && capability.profiles.length > 0', menu)
-        self.assertIn('label: "Extract Here"', menu)
-        self.assertIn('label: "Extract to \\"" + menuRoot.extractionFolderName()', menu)
-        self.assertIn('label: "Extract…"', menu)
-        self.assertIn("function runExtractHere()", menu)
-        self.assertIn("AppState.startArchiveExtractionHere(itemPath, AppState.currentPath)", menu)
-        self.assertIn("function runExtractToNamedFolder()", menu)
-        self.assertIn("AppState.startArchiveExtraction(itemPath, extractionFolderName())", menu)
+        self.assertIn("file_context_menu.label.extrair\"]", menu)
+        self.assertIn("file_context_menu.label.extrair_para\"]", menu)
+        self.assertNotIn('label: "Extract Here"', menu)
+        self.assertNotIn("runExtractToNamedFolder", menu)
+        self.assertIn("function runExtract()", menu)
+        self.assertIn("AppState.startArchiveExtractionAuto(itemPath, AppState.currentPath)", menu)
+        self.assertNotIn("AppState.startArchiveExtractionHere", menu)
         self.assertIn('signal extractToRequested(string archivePath)', menu)
         self.assertIn("extractToRequested(archivePath)", menu)
         self.assertNotIn("pendingExtractionPath", menu)

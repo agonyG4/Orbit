@@ -692,7 +692,7 @@ void AppStateCompatibilityTest::appStatePublishesArchiveOperationSnapshots()
     QTRY_COMPARE(pipelinePresenter->property("activeKind").toString(), QStringLiteral("archive"));
     QCOMPARE(pipelinePresenter->property("phase").toString(), QStringLiteral("running"));
     QCOMPARE(pipelinePresenter->property("indeterminate").toBool(), true);
-    const BackendRequestId compressionRequestId = 3;
+    const BackendRequestId compressionRequestId = 2;
     ArchiveOperationResult compressionSuccess;
     compressionSuccess.operation = QStringLiteral("create");
     compressionSuccess.state = QStringLiteral("success");
@@ -710,7 +710,7 @@ void AppStateCompatibilityTest::appStatePublishesArchiveOperationSnapshots()
 
     facade.startArchiveExtraction(QStringLiteral("/tmp/failing.zip"), QStringLiteral("failed"));
     QTRY_COMPARE(archiveSpy.count(), 5);
-    const BackendRequestId failedRequestId = 4;
+    const BackendRequestId failedRequestId = 3;
     ArchiveOperationResult failedResult;
     failedResult.operation = QStringLiteral("extract");
     failedResult.state = QStringLiteral("provider-failed");
@@ -732,7 +732,7 @@ void AppStateCompatibilityTest::appStatePublishesArchiveOperationSnapshots()
     ArchiveOperationResult cancelled;
     cancelled.operation = QStringLiteral("extract");
     cancelled.state = QStringLiteral("cancelled");
-    client.completeArchiveOperation(5, cancelled);
+    client.completeArchiveOperation(4, cancelled);
     QTRY_COMPARE(archiveSpy.count(), 8);
     const QVariantMap cancelledSnapshot = archiveSpy.at(7).at(0).toMap();
     QCOMPARE(cancelledSnapshot.value(QStringLiteral("state")).toString(), QStringLiteral("cancelled"));
@@ -1039,7 +1039,8 @@ void AppStateCompatibilityTest::mainExtractionDialogLifecycleAndSignalPath()
     QCOMPARE(request.kind, QStringLiteral("extract"));
     QCOMPARE(request.archivePath, sourcePath);
     QCOMPARE(request.destination, destinationPath);
-    QCOMPARE(request.destinationMode, QStringLiteral("into-directory"));
+    QCOMPARE(request.destinationMode, QStringLiteral("auto"));
+    QCOMPARE(request.conflictPolicy, QStringLiteral("keep-both"));
 
     delete main;
 }

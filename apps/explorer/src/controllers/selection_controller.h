@@ -29,6 +29,10 @@ public:
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void selectByName(const QString &name);
     Q_INVOKABLE void selectByPath(const QString &path);
+    // Selects the path as soon as the model lists it (e.g. after a directory refresh).
+    void selectPathWhenAvailable(const QString &path);
+    // Drops a pending selection that does not belong to the folder now shown.
+    void discardPendingSelectOutside(const QString &folderPath);
     Q_INVOKABLE void prepareSelectionForDrag(const QString &name, int index);
     Q_INVOKABLE void handleSelection(
         const QString &name,
@@ -51,6 +55,7 @@ private:
     QString pathAt(int index) const;
     QString nameAt(int index) const;
     int indexForPath(const QString &path) const;
+    bool applyPendingSelectPath();
     int selectedPathIndex(const QString &path, const QString &name) const;
     void applySelection(
         const QStringList &paths,
@@ -67,6 +72,7 @@ private:
     QStringList m_selectedPaths;
     QString m_selectedPath;
     QString m_anchorPath;
+    QString m_pendingSelectPath;
 };
 
 } // namespace Astrea::Explorer::Native::Backend

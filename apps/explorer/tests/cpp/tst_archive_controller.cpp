@@ -42,6 +42,7 @@ private slots:
     void capabilityCatalogDrivesArchiveDetection();
     void createsMixedSourcesAndConsumesRealProgress();
     void extractionActionsUseDistinctDestinationModes();
+    void smartExtractionReportsPublishedPathOnlyForCurrentFolder();
     void serializesJobsAndCancelsByRequestIdentity();
     void passwordContinuationUsesStructuredStates();
     void conflictContinuationUsesImplementedPolicies();
@@ -152,10 +153,53 @@ void ArchiveControllerTest::extractionActionsUseDistinctDestinationModes()
         QStringLiteral("into-directory"));
     fixture.client.completeArchiveOperation(3, cancelled);
 
+    fixture.archive.startArchiveExtractionAuto(
+        QStringLiteral("/tmp/archive.tar.zst"), QStringLiteral("/tmp/current"));
+    QCOMPARE(fixture.client.archiveOperationRequests().constLast().destinationMode,
+        QStringLiteral("auto"));
+    QCOMPARE(fixture.client.archiveOperationRequests().constLast().conflictPolicy,
+        QStringLiteral("keep-both"));
+    QCOMPARE(fixture.client.archiveOperationRequests().constLast().destination,
+        QStringLiteral("/tmp/current"));
+    fixture.client.completeArchiveOperation(4, cancelled);
+
     fixture.archive.startArchiveExtractionTo(
         QStringLiteral("/tmp/archive.tar.zst"), QStringLiteral("/tmp/selected"));
     QCOMPARE(fixture.client.archiveOperationRequests().constLast().destinationMode,
-        QStringLiteral("into-directory"));
+        QStringLiteral("auto"));
+    QCOMPARE(fixture.client.archiveOperationRequests().constLast().conflictPolicy,
+        QStringLiteral("keep-both"));
+}
+
+void ArchiveControllerTest::smartExtractionReportsPublishedPathOnlyForCurrentFolder()
+{
+    ArchiveFixture fixture;
+    fixture.loadCapabilities();
+    fixture.navigation.navigateTo(QStringLiteral("/tmp/current"));
+    const QString current = fixture.navigation.currentPath();
+    QVERIFY(!current.isEmpty());
+    QSignalSpy publishedSpy(&fixture.archive, &ArchiveController::extractedPathReady);
+
+    fixture.archive.startArchiveExtractionAuto(QStringLiteral("/tmp/archive.zip"), current);
+    const BackendRequestId firstRequest = fixture.archive.request();
+    ArchiveOperationResult success;
+    success.operation = QStringLiteral("extract");
+    success.state = QStringLiteral("success");
+    success.destination = QDir(current).filePath(QStringLiteral("archive"));
+    fixture.client.completeArchiveOperation(firstRequest, success);
+    QCOMPARE(fixture.archive.workflowState(), QStringLiteral("success"));
+    QCOMPARE(publishedSpy.count(), 1);
+    QCOMPARE(publishedSpy.constFirst().constFirst().toString(), success.destination);
+    QCOMPARE(fixture.navigation.currentPath(), current);
+
+    fixture.archive.startArchiveExtractionTo(
+        QStringLiteral("/tmp/archive.zip"), QStringLiteral("/tmp/elsewhere"));
+    ArchiveOperationResult elsewhere = success;
+    elsewhere.destination = QStringLiteral("/tmp/elsewhere/archive");
+    fixture.client.completeArchiveOperation(fixture.archive.request(), elsewhere);
+    QCOMPARE(fixture.archive.destinationResult(), QStringLiteral("/tmp/elsewhere/archive"));
+    QCOMPARE(publishedSpy.count(), 1);
+    QCOMPARE(fixture.navigation.currentPath(), current);
 }
 
 void ArchiveControllerTest::serializesJobsAndCancelsByRequestIdentity()

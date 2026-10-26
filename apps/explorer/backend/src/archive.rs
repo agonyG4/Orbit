@@ -1956,7 +1956,7 @@ fn extraction_staging_parent(destination: &Path, mode: &str) -> Result<PathBuf, 
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf()),
-        "into-directory" => Ok(destination.to_path_buf()),
+        "into-directory" | "auto" => Ok(destination.to_path_buf()),
         _ => Err(ArchiveError::InvalidRequest(
             "unknown extraction destination mode".into(),
         )),
@@ -1996,13 +1996,13 @@ fn extract_archive(
         emitter,
     )?;
     let destination = request.destination.clone();
-    if request.destination_mode == "into-directory" {
+    if request.destination_mode == "into-directory" || request.destination_mode == "auto" {
         let metadata = fs::symlink_metadata(&destination).map_err(|error| {
             ArchiveError::InvalidRequest(format!("read extraction container: {error}"))
         })?;
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(ArchiveError::InvalidRequest(
-                "into-directory extraction requires an existing directory".into(),
+                "extraction into a folder requires an existing directory".into(),
             ));
         }
     } else if request.destination_mode != "new-directory" {
@@ -2123,13 +2123,24 @@ fn extract_archive(
     if cancellation.is_cancelled() {
         return Err(ArchiveError::Cancelled);
     }
-    let target = publish_extraction(
-        &mut stage,
-        &destination,
-        &request.destination_mode,
-        &request.conflict_policy,
-        cancellation,
-    )?;
+    let target = if request.destination_mode == "auto" {
+        let archive_stem = request
+            .archive_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .map(canonical_archive_stem)
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or_else(|| "extracted".into());
+        publish_auto_extraction(&mut stage, &destination, &archive_stem, cancellation)?
+    } else {
+        publish_extraction(
+            &mut stage,
+            &destination,
+            &request.destination_mode,
+            &request.conflict_policy,
+            cancellation,
+        )?
+    };
     stage.finish();
     emitter.emit(
         "extract",
@@ -2582,6 +2593,61 @@ fn publish_extraction_with_faults(
         Ok(destination.to_path_buf())
     })();
     let publication = finish_publication(&mut transaction, faults, result);
+    stage.finish();
+    publication
+}
+
+// Nautilus-style smart extraction: a single top-level member is published
+// directly into the destination folder, anything else is wrapped in a folder
+// named after the archive stem. Name clashes never prompt; they keep both.
+fn publish_auto_extraction(
+    stage: &mut Stage,
+    destination: &Path,
+    archive_stem: &str,
+    cancellation: &Cancellation,
+) -> Result<PathBuf, ArchiveError> {
+    let entries = staged_top_level_paths(&stage.path)?;
+    let mut faults = PublicationFaults::default();
+    let mut transaction = PublicationTransaction::new(Some(destination), destination);
+    let result = (|| {
+        let mut reserved = std::collections::HashSet::new();
+        if let [entry] = entries.as_slice() {
+            let name = entry
+                .file_name()
+                .and_then(|value| value.to_str())
+                .ok_or_else(|| {
+                    ArchiveError::UnsafeMember("staged member has no valid name".into())
+                })?;
+            if name.starts_with(".astrea-extract-") {
+                return Err(ArchiveError::InvalidRequest(
+                    "archive member uses a private extraction name".into(),
+                ));
+            }
+            let target = unique_child_target(destination, name, &mut reserved);
+            let relative = target
+                .strip_prefix(destination)
+                .unwrap_or_else(|_| Path::new(name));
+            publish_entry(
+                entry,
+                &target,
+                relative,
+                &mut transaction,
+                cancellation,
+                &mut faults,
+            )?;
+            return Ok(target);
+        }
+        if cancellation.is_cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
+        let target = unique_child_target(destination, archive_stem, &mut reserved);
+        fs::rename(&stage.path, &target).map_err(|error| {
+            ArchiveError::ProviderFailed(format!("publish extracted archive: {error}"))
+        })?;
+        transaction.published.push(target.clone());
+        Ok(target)
+    })();
+    let publication = finish_publication(&mut transaction, &mut faults, result);
     stage.finish();
     publication
 }
@@ -3762,6 +3828,206 @@ mod tests {
                 .to_string_lossy()
                 .starts_with(".astrea-archive-")
         }));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn bsdtar_zip_fixture(root: &Path, name: &str, source: &Path, members: &[&str]) -> PathBuf {
+        let archive = root.join(name);
+        let mut args = vec![
+            "-cf".to_string(),
+            archive.to_str().unwrap().to_string(),
+            "--format=zip".to_string(),
+            "-C".to_string(),
+            source.to_str().unwrap().to_string(),
+        ];
+        args.extend(members.iter().map(|member| member.to_string()));
+        let output = std::process::Command::new("bsdtar")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        archive
+    }
+
+    fn auto_request(archive: &Path, destination: &Path) -> OperationRequest {
+        serde_json::from_value(json!({
+            "kind": "extract",
+            "archivePath": archive,
+            "destination": destination,
+            "destinationMode": "auto",
+            "profile": "balanced",
+            "password": "",
+            "conflictPolicy": "keep-both"
+        }))
+        .unwrap()
+    }
+
+    fn assert_no_staging_left(directory: &Path) {
+        assert!(!fs::read_dir(directory).unwrap().flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".astrea-extract-")
+        }));
+    }
+
+    #[test]
+    fn auto_single_top_level_file_publishes_loose_into_destination() {
+        if !super::discover_providers().bsdtar {
+            return;
+        }
+        let root = test_root("auto-single-file");
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("notes.txt"), b"notes").unwrap();
+        let archive = bsdtar_zip_fixture(&root, "single.zip", &source, &["notes.txt"]);
+        let destination = root.join("here");
+        fs::create_dir_all(&destination).unwrap();
+
+        let result = extract_archive(
+            &auto_request(&archive, &destination),
+            &Cancellation { marker: None },
+            &mut ProgressEmitter::new(),
+        )
+        .unwrap();
+        assert_eq!(result["state"], Value::String("success".into()));
+        assert_eq!(fs::read(destination.join("notes.txt")).unwrap(), b"notes");
+        assert!(!destination.join("single").exists());
+        assert_eq!(
+            PathBuf::from(result["destination"].as_str().unwrap()),
+            destination.join("notes.txt")
+        );
+        assert_no_staging_left(&destination);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn auto_single_top_level_directory_publishes_that_directory() {
+        if !super::discover_providers().bsdtar {
+            return;
+        }
+        let root = test_root("auto-single-dir");
+        let source = root.join("source");
+        fs::create_dir_all(source.join("photos")).unwrap();
+        fs::write(source.join("photos/a.jpg"), b"photo").unwrap();
+        let archive = bsdtar_zip_fixture(&root, "gallery.zip", &source, &["photos"]);
+        let destination = root.join("here");
+        fs::create_dir_all(&destination).unwrap();
+
+        let result = extract_archive(
+            &auto_request(&archive, &destination),
+            &Cancellation { marker: None },
+            &mut ProgressEmitter::new(),
+        )
+        .unwrap();
+        assert_eq!(result["state"], Value::String("success".into()));
+        assert_eq!(fs::read(destination.join("photos/a.jpg")).unwrap(), b"photo");
+        assert!(!destination.join("gallery").exists());
+        assert_eq!(
+            PathBuf::from(result["destination"].as_str().unwrap()),
+            destination.join("photos")
+        );
+        assert_no_staging_left(&destination);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn auto_multiple_top_level_entries_are_wrapped_in_archive_stem() {
+        if !super::discover_providers().bsdtar {
+            return;
+        }
+        let root = test_root("auto-multiple");
+        let source = root.join("source");
+        mixed_fixture(&source);
+        let archive = bsdtar_zip_fixture(
+            &root,
+            "bundle.zip",
+            &source,
+            &["report.txt", "photos", "notes"],
+        );
+        let destination = root.join("here");
+        fs::create_dir_all(&destination).unwrap();
+
+        let result = extract_archive(
+            &auto_request(&archive, &destination),
+            &Cancellation { marker: None },
+            &mut ProgressEmitter::new(),
+        )
+        .unwrap();
+        assert_eq!(result["state"], Value::String("success".into()));
+        assert_eq!(
+            fs::read(destination.join("bundle/report.txt")).unwrap(),
+            b"report"
+        );
+        assert_eq!(
+            fs::read(destination.join("bundle/photos/a.jpg")).unwrap(),
+            b"photo"
+        );
+        assert!(!destination.join("report.txt").exists());
+        assert_eq!(
+            PathBuf::from(result["destination"].as_str().unwrap()),
+            destination.join("bundle")
+        );
+        assert_no_staging_left(&destination);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn auto_existing_names_are_kept_both_without_prompting() {
+        if !super::discover_providers().bsdtar {
+            return;
+        }
+        let root = test_root("auto-keep-both");
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("notes.txt"), b"incoming").unwrap();
+        let single = bsdtar_zip_fixture(&root, "single.zip", &source, &["notes.txt"]);
+        mixed_fixture(&source);
+        let bundle = bsdtar_zip_fixture(
+            &root,
+            "bundle.zip",
+            &source,
+            &["report.txt", "photos", "notes"],
+        );
+        let destination = root.join("here");
+        fs::create_dir_all(destination.join("bundle")).unwrap();
+        fs::write(destination.join("bundle/keep.txt"), b"unrelated").unwrap();
+        fs::write(destination.join("notes.txt"), b"existing").unwrap();
+
+        let single_result = extract_archive(
+            &auto_request(&single, &destination),
+            &Cancellation { marker: None },
+            &mut ProgressEmitter::new(),
+        )
+        .unwrap();
+        assert_eq!(single_result["state"], Value::String("success".into()));
+        assert_eq!(fs::read(destination.join("notes.txt")).unwrap(), b"existing");
+        assert_eq!(fs::read(destination.join("notes (2).txt")).unwrap(), b"incoming");
+        assert_eq!(
+            PathBuf::from(single_result["destination"].as_str().unwrap()),
+            destination.join("notes (2).txt")
+        );
+
+        let bundle_result = extract_archive(
+            &auto_request(&bundle, &destination),
+            &Cancellation { marker: None },
+            &mut ProgressEmitter::new(),
+        )
+        .unwrap();
+        assert_eq!(bundle_result["state"], Value::String("success".into()));
+        assert_eq!(
+            fs::read(destination.join("bundle/keep.txt")).unwrap(),
+            b"unrelated"
+        );
+        assert_eq!(
+            fs::read(destination.join("bundle (2)/report.txt")).unwrap(),
+            b"report"
+        );
+        assert_eq!(
+            PathBuf::from(bundle_result["destination"].as_str().unwrap()),
+            destination.join("bundle (2)")
+        );
+        assert_no_staging_left(&destination);
         fs::remove_dir_all(root).unwrap();
     }
 

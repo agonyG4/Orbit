@@ -22,6 +22,8 @@
     "apps.explorer.components.common.file_context_menu.label.abrir": "Abrir",
     "apps.explorer.components.common.file_context_menu.label.cancelar": "Cancelar",
     "apps.explorer.components.common.file_context_menu.label.compactar": "Compactar",
+    "apps.explorer.components.common.file_context_menu.label.extrair": "Extrair",
+    "apps.explorer.components.common.file_context_menu.label.extrair_para": "Extrair para…",
     "apps.explorer.components.common.file_context_menu.label.copiar_caminho": "Copiar Caminho",
     "apps.explorer.components.common.file_context_menu.label.criar": "Criar",
     "apps.explorer.components.common.file_context_menu.label.definir_como_wallpaper": "Definir como wallpaper",

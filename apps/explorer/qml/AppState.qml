@@ -414,6 +414,9 @@ QtObject {
     function startArchiveExtractionTo(archivePath, destination) {
         fileOps.startArchiveExtractionTo(archivePath, destination)
     }
+    function startArchiveExtractionAuto(archivePath, destination) {
+        fileOps.startArchiveExtractionAuto(archivePath, destination)
+    }
     function submitArchivePassword(password) { fileOps.submitArchivePassword(password) }
     function cancelArchivePassword() { fileOps.cancelArchivePassword() }
     function submitArchiveConflict(policy) { fileOps.submitArchiveConflict(policy) }

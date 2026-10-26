@@ -1,5 +1,8 @@
 #include "controllers/selection_controller.h"
 
+#include <QDir>
+#include <QFileInfo>
+
 #include <utility>
 
 namespace Astrea::Explorer::Native::Backend {
@@ -142,6 +145,33 @@ void SelectionController::selectByPath(const QString &path)
     applySelection({path}, {name}, path, name, path, index);
 }
 
+void SelectionController::selectPathWhenAvailable(const QString &path)
+{
+    if (path.isEmpty()) {
+        return;
+    }
+    m_pendingSelectPath = path;
+    applyPendingSelectPath();
+}
+
+void SelectionController::discardPendingSelectOutside(const QString &folderPath)
+{
+    if (!m_pendingSelectPath.isEmpty()
+        && QFileInfo(m_pendingSelectPath).absolutePath() != QDir(folderPath).absolutePath()) {
+        m_pendingSelectPath.clear();
+    }
+}
+
+bool SelectionController::applyPendingSelectPath()
+{
+    if (m_pendingSelectPath.isEmpty() || indexForPath(m_pendingSelectPath) < 0) {
+        return false;
+    }
+    const QString path = std::exchange(m_pendingSelectPath, QString());
+    selectByPath(path);
+    return true;
+}
+
 void SelectionController::prepareSelectionForDrag(const QString &name, int index)
 {
     if (name.isEmpty()) {
@@ -217,6 +247,9 @@ void SelectionController::handleSelection(
 
 void SelectionController::reconcileAfterModelChange()
 {
+    if (applyPendingSelectPath()) {
+        return;
+    }
     if (m_selectedPaths.isEmpty()) {
         if (!m_selectedFiles.isEmpty() || !m_selectedFile.isEmpty()
             || m_lastSelectedIndex != -1) {
