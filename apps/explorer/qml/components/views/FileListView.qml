@@ -527,6 +527,10 @@ Item {
                                                     livePreviewUrl !== ""
             readonly property bool   hasPreview:  !isHeaderRow && livePreviewUrl !== ""
             property url    activePreviewUrl: isHeaderRow ? "" : livePreviewUrl
+            // Path whose preview pixels were last Ready; compared with itemPath so a reused row
+            // never shows the previous file's pixels while a new preview loads.
+            property string shownPreviewPath: ""
+            readonly property bool   previewShown: itemPath !== "" && shownPreviewPath === itemPath
 
             ListView.onReused: {
                 activePreviewUrl = ""
@@ -600,7 +604,8 @@ Item {
 
                             Image {
                                 anchors.centerIn: parent
-                                visible: !row.hasPreview || previewImage.status !== Image.Ready
+                                // Keep the fallback hidden while the shown preview is only being replaced.
+                                visible: !row.hasPreview || !row.previewShown || previewImage.status === Image.Error
                                 source: AppState.richFileIconSource(row.itemPath, row.itemIsDir, row.itemExecutable, root.iconFrameSize, row.itemIconName, row.itemIconNames, row.itemIconFileUrl, row.itemIconFileVersion, root.effectiveDpr)
                                 width: root.iconFrameSize; height: root.iconFrameSize
                                 fillMode: Image.PreserveAspectFit
@@ -614,11 +619,16 @@ Item {
                             Image {
                                 id: previewImage
                                 anchors.centerIn: parent
-                                visible: row.isPreviewable && status === Image.Ready
+                                visible: row.isPreviewable && row.previewShown && status !== Image.Error
                                 width: row.previewDisplaySize; height: row.previewDisplaySize
                                 source: row.activePreviewUrl
                                 asynchronous: true
                                 cache: true
+                                retainWhileLoading: true
+                                onStatusChanged: {
+                                    if (status === Image.Ready)
+                                        row.shownPreviewPath = row.itemPath
+                                }
                                 smooth: true
                                 mipmap: true
                                 fillMode: Image.PreserveAspectFit

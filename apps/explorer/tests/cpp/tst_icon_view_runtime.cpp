@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include <QImage>
 #include <QGuiApplication>
 #include <QScopeGuard>
@@ -66,6 +67,26 @@ QQuickItem *thumbnailImage(QQuickItem *root)
             return image;
     }
     return nullptr;
+}
+
+// Image-like items in depth-first order. Each tile's theme fallback precedes its preview.
+QList<QQuickItem *> imageItems(QQuickItem *root)
+{
+    QList<QQuickItem *> result;
+    if (root->metaObject()->indexOfProperty("asynchronous") >= 0
+            && root->metaObject()->indexOfProperty("sourceSize") >= 0)
+        result.append(root);
+    for (auto *child : root->childItems())
+        result.append(imageItems(child));
+    return result;
+}
+
+QUrl writePng(const QTemporaryDir &directory, const QString &name, Qt::GlobalColor color)
+{
+    QImage image(16, 16, QImage::Format_ARGB32);
+    image.fill(color);
+    const auto file = directory.filePath(name);
+    return image.save(file) ? QUrl::fromLocalFile(file) : QUrl();
 }
 
 QVector<DirectoryEntry> fixtureEntries(int count)
@@ -139,6 +160,8 @@ private slots:
     void largeDateGroupHasBoundedLiveTilesDuringScroll();
     void thumbnailArrivalPreservesExistingTile();
     void returningToCachedFolderKeepsThumbnailsReady();
+    void previewUpgradeKeepsThumbnailVisible();
+    void previewDoesNotCarryOverToAnotherFile();
     void navigationDoesNotShowEmptyTiles();
     void rightClickSelectsOnlyTarget_data();
     void rightClickSelectsOnlyTarget();
@@ -258,6 +281,112 @@ void IconViewRuntimeTest::returningToCachedFolderKeepsThumbnailsReady()
     QVERIFY2(stableTile, "Backend refresh recreated the thumbnail tile");
     QCOMPARE(tileForIndex(view, 0), stableTile.data());
     QCOMPARE(thumbnailImage(stableTile)->property("status").toInt(), 1);
+}
+
+void IconViewRuntimeTest::previewUpgradeKeepsThumbnailVisible()
+{
+    QTest::failOnWarning(QRegularExpression(QStringLiteral(".*Failed to get image from provider.*")));
+    // Counts every time the theme fallback or the preview hides or shows during the upgrade.
+    int fallbackShown = 0;
+    int previewHidden = 0;
+    ViewFixture fixture;
+    auto *view = fixture.load(3);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTRY_VERIFY(tileForIndex(view, 0));
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto directUrl = writePng(directory, QStringLiteral("direct.png"), Qt::red);
+    const auto thumbUrl = writePng(directory, QStringLiteral("thumbnail.png"), Qt::blue);
+    QVERIFY(directUrl.isValid());
+    QVERIFY(thumbUrl.isValid());
+    const auto path = QStringLiteral("/fixture/file-0.jpg");
+    QVERIFY(fixture.model.updatePreview(path, directUrl, fixture.model.generation()));
+    QTRY_VERIFY(tileForIndex(view, 0) && imageItems(tileForIndex(view, 0)).size() == 2);
+    QTRY_COMPARE(imageItems(tileForIndex(view, 0)).value(1)->property("status").toInt(), 1); // Image.Ready
+
+    QQuickItem *tile = tileForIndex(view, 0);
+    QQuickItem *fallback = imageItems(tile).value(0);
+    QQuickItem *thumb = imageItems(tile).value(1);
+    QVERIFY(fallback);
+    QVERIFY(thumb);
+    QObject::connect(fallback, &QQuickItem::visibleChanged, this, [&] { if (fallback->isVisible()) ++fallbackShown; });
+    QObject::connect(thumb, &QQuickItem::visibleChanged, this, [&] { if (!thumb->isVisible()) ++previewHidden; });
+
+    // The cache thumbnail replaces the direct preview for the same file. Until it is Ready,
+    // the previous pixels must stay on screen and the theme fallback must never appear.
+    QVERIFY(fixture.model.updatePreview(path, thumbUrl, fixture.model.generation()));
+    QVERIFY2(!fallback->isVisible(), "Theme fallback showed right after the preview upgrade");
+    bool upgraded = false;
+    QElapsedTimer timer;
+    timer.start();
+    while (!upgraded && timer.elapsed() < 5000) {
+        upgraded = thumb->property("status").toInt() == 1
+                && thumb->property("source").toString().contains(QStringLiteral("thumbnail.png"));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QTest::qWait(1);
+    }
+    QVERIFY2(upgraded, "Upgraded thumbnail never became ready");
+    QCOMPARE(fallbackShown, 0);
+    QCOMPARE(previewHidden, 0);
+    QVERIFY(!fallback->isVisible());
+    QVERIFY(thumb->isVisible());
+}
+
+void IconViewRuntimeTest::previewDoesNotCarryOverToAnotherFile()
+{
+    QTest::failOnWarning(QRegularExpression(QStringLiteral(".*Failed to get image from provider.*")));
+    ViewFixture fixture;
+    auto *view = fixture.load(3);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTRY_VERIFY(tileForIndex(view, 0));
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto redUrl = writePng(directory, QStringLiteral("direct.png"), Qt::red);
+    const auto greenUrl = writePng(directory, QStringLiteral("other-a.png"), Qt::green);
+    QVERIFY(redUrl.isValid());
+    QVERIFY(greenUrl.isValid());
+    QVERIFY(fixture.model.updatePreview(QStringLiteral("/fixture/file-0.jpg"), redUrl, fixture.model.generation()));
+    QTRY_VERIFY(tileForIndex(view, 0) && imageItems(tileForIndex(view, 0)).size() == 2);
+    QTRY_COMPARE(imageItems(tileForIndex(view, 0)).value(1)->property("status").toInt(), 1); // Image.Ready
+
+    // Row 0 now shows a different file whose preview is not decoded yet. The old file's
+    // pixels must not be visible under the new path while that preview loads.
+    const auto otherPath = QStringLiteral("/other/other-a.png");
+    DirectoryEntry other;
+    other.fileName = QStringLiteral("other-a.png");
+    other.filePath = otherPath;
+    other.fileUrl = QUrl::fromLocalFile(otherPath);
+    other.fileKind = QStringLiteral("Image");
+    other.fileModified = QDateTime::fromSecsSinceEpoch(1700000000);
+    other.filePreviewUrl = greenUrl;
+    fixture.client.completeList(fixture.navigation.navigateTo(QStringLiteral("/other")), {other});
+    QTRY_COMPARE(tiles(view).size(), 1);
+
+    bool shown = false;
+    QElapsedTimer timer;
+    timer.start();
+    while (!shown && timer.elapsed() < 5000) {
+        QQuickItem *tile = tileForIndex(view, 0);
+        QVERIFY(tile);
+        QCOMPARE(tile->property("itemPath").toString(), otherPath);
+        QQuickItem *fallback = imageItems(tile).value(0);
+        QQuickItem *thumb = imageItems(tile).value(1);
+        QVERIFY(fallback);
+        QVERIFY(thumb);
+        if (thumb->isVisible()) {
+            QVERIFY2(thumb->property("status").toInt() == 1
+                     && thumb->property("source").toString().contains(QStringLiteral("other-a.png")),
+                     "Previous file's preview stayed visible under the new file");
+        } else {
+            QVERIFY2(fallback->isVisible(), "Neither the preview nor the fallback was visible");
+        }
+        shown = thumb->isVisible();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QTest::qWait(1);
+    }
+    QVERIFY2(shown, "New file's preview never became visible");
 }
 
 void IconViewRuntimeTest::navigationDoesNotShowEmptyTiles()

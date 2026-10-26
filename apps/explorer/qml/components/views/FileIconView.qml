@@ -587,6 +587,11 @@ Item {
                                                                 livePreviewUrl !== ""
                         readonly property bool   hasPreview: livePreviewUrl !== ""
                         property url    activePreviewUrl: livePreviewUrl
+                        // Path whose preview pixels were last Ready. Compared with itemPath rather than
+                        // reset, so a reused delegate never shows the previous file's pixels and no
+                        // reset ordering can strand the fallback after a cached Ready.
+                        property string shownPreviewPath: ""
+                        readonly property bool   previewShown: itemPath !== "" && shownPreviewPath === itemPath
                         readonly property int    previewRequestSize: grid.previewReqSize
                         readonly property int    previewDisplaySize: Math.min(grid.iconSize, Math.round(grid.iconSize * grid.previewFillRatios[AppState.thumbnailLevel()]))
                         readonly property int    dragPreviewSize: Math.max(48, Math.round(grid.iconSize * 0.78))
@@ -629,7 +634,8 @@ Item {
 
                             Image {
                                 anchors.centerIn: parent
-                               visible: !tile.hasPreview || previewImage.status !== Image.Ready
+                               // Keep the fallback hidden while the shown preview is only being replaced.
+                               visible: !tile.hasPreview || !tile.previewShown || previewImage.status === Image.Error
                                source: AppState.richFileIconSource(tile.itemPath, tile.itemIsDir, tile.itemExecutable, grid.iconDecodeSize, tile.cachedIconName, tile.itemIconNames, tile.itemIconFileUrl, tile.itemIconFileVersion, root.effectiveDpr)
                                 width: grid.iconSize; height: grid.iconSize
                                 fillMode: Image.PreserveAspectFit
@@ -643,13 +649,19 @@ Item {
                             Image {
                                 id: previewImage
                                 anchors.centerIn: parent
-                                visible: tile.isPreviewable && status === Image.Ready
+                                visible: tile.isPreviewable && tile.previewShown && status !== Image.Error
                                 width: tile.previewDisplaySize; height: tile.previewDisplaySize
                                 asynchronous: true
                                 cache: true
+                                retainWhileLoading: true
                                 smooth: true
                                 mipmap: true
                                 fillMode: Image.PreserveAspectFit
+
+                                onStatusChanged: {
+                                    if (status === Image.Ready)
+                                        tile.shownPreviewPath = tile.itemPath
+                                }
 
                                 // Decoded thumbnails load synchronously so a return visit never shows
                                 // the fallback. Set imperatively: asynchronous must change before source
