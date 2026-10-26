@@ -46,6 +46,13 @@ function prepareScrollRestore(root, appState, viewMode, path) {
     root.restoreAttempts = 0
 }
 
+// Scroll offsets are absolute contentY values: the top of the content is originY,
+// not necessarily 0, so both ends of the range are measured from originY.
+function scrollRange(flickable) {
+    var minY = flickable.originY
+    return { minY: minY, maxY: minY + Math.max(0, flickable.contentHeight - flickable.height) }
+}
+
 function applyPendingScrollRestore(root, appState, flickable) {
     if (!root.restoringScroll || !root.trackedPath ||
             root.trackedPath !== appState.currentPath || appState.searchActive)
@@ -53,12 +60,13 @@ function applyPendingScrollRestore(root, appState, flickable) {
 
     var retryTimer = root.restoreRetryTimerRef
 
-    var maxY = Math.max(0, flickable.contentHeight - flickable.height)
-    var targetY = clamp(root.pendingRestoreY, 0, maxY)
+    var range = scrollRange(flickable)
+    var maxY = range.maxY
+    var targetY = clamp(root.pendingRestoreY, range.minY, maxY)
     if (Math.abs(flickable.contentY - targetY) > 0.5)
         flickable.contentY = targetY
 
-    if (root.pendingRestoreY <= 0 || maxY >= root.pendingRestoreY || root.restoreAttempts >= 24) {
+    if (root.pendingRestoreY <= range.minY || maxY >= root.pendingRestoreY || root.restoreAttempts >= 24) {
         root.restoringScroll = false
         root.scrollSyncReady = true
         if (retryTimer)
@@ -82,8 +90,8 @@ function refreshAfterModelChange(root, appState, flickable, viewMode, rebuildFn,
     if (preserveCurrentScroll) {
         appState.rememberScrollPosition(root.trackedPath, viewMode, preservedY)
         Qt.callLater(function() {
-            var maxY = Math.max(0, flickable.contentHeight - flickable.height)
-            flickable.contentY = clamp(preservedY, 0, maxY)
+            var range = scrollRange(flickable)
+            flickable.contentY = clamp(preservedY, range.minY, range.maxY)
         })
         return
     }

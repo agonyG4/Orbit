@@ -104,6 +104,23 @@ QVector<DirectoryEntry> fixtureEntries(int count)
     return entries;
 }
 
+// Two date groups ("Ontem" and "Ultimos 7 dias") so the grid has section headers.
+QVector<DirectoryEntry> datedEntries(int count)
+{
+    QVector<DirectoryEntry> entries;
+    const auto now = QDateTime::currentDateTime();
+    for (int i = 0; i < count; ++i) {
+        DirectoryEntry entry;
+        entry.fileName = QStringLiteral("doc-%1.txt").arg(i);
+        entry.filePath = QStringLiteral("/fixture/") + entry.fileName;
+        entry.fileUrl = QUrl::fromLocalFile(entry.filePath);
+        entry.fileKind = QStringLiteral("Text");
+        entry.fileModified = i % 2 ? now.addDays(-1) : now.addDays(-3);
+        entries.append(entry);
+    }
+    return entries;
+}
+
 QQuickItem *tileForIndex(QQuickItem *root, int sourceIndex)
 {
     for (auto *tile : tiles(root)) {
@@ -127,8 +144,13 @@ struct ViewFixture {
 
     QQuickItem *load(int count, const QString &viewFile = QStringLiteral("FileIconView.qml"))
     {
+        return loadEntries(fixtureEntries(count), viewFile);
+    }
+
+    QQuickItem *loadEntries(const QVector<DirectoryEntry> &entries, const QString &viewFile = QStringLiteral("FileIconView.qml"))
+    {
         navigation.setSortField(QStringLiteral("date"));
-        client.completeList(navigation.navigateTo(QStringLiteral("/fixture")), fixtureEntries(count));
+        client.completeList(navigation.navigateTo(QStringLiteral("/fixture")), entries);
         QCoreApplication::processEvents();
         qmlRegisterSingletonInstance<AppStateFacade>("Astrea.Explorer.Native", 1, 0, "NativeAppState", &facade);
         engine.addImportPath(QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT));
@@ -152,6 +174,62 @@ struct ViewFixture {
         return view;
     }
 };
+
+void resizeView(ViewFixture &fixture, QQuickItem *view, int width, int height)
+{
+    fixture.window.resize(width, height);
+    view->setSize(QSizeF(width, height));
+    QCoreApplication::processEvents();
+    QTest::qWait(30);
+}
+
+// Enters a child folder, resizes the window while the child is shown, then returns
+// to the parent: first the cached restore, then the backend refresh that follows it.
+void resizeInChildThenReturn(ViewFixture &fixture, QQuickItem *view, const QVector<DirectoryEntry> &parentEntries,
+                             int width, int height)
+{
+    const auto childRequest = fixture.navigation.navigateTo(QStringLiteral("/fixture/child"));
+    fixture.client.completeList(childRequest, fixtureEntries(2));
+    QTest::qWait(30);
+    resizeView(fixture, view, width, height);
+    const auto backRequest = fixture.navigation.navigateTo(QStringLiteral("/fixture"));
+    QCoreApplication::processEvents();
+    QTest::qWait(30);
+    fixture.client.completeList(backRequest, parentEntries);
+    QTest::qWait(60);
+}
+
+// Layout facts for the icon grid after a return. Tile y values are in the grid viewport.
+struct GridState {
+    qreal contentY = 0;
+    qreal originY = 0;
+    qreal contentHeight = 0;
+    qreal height = 0;
+    qreal topVisibleTileY = 0;
+    qreal bottomTileY = 0;
+};
+
+GridState gridState(QQuickItem *view)
+{
+    GridState state;
+    auto *surface = scrollSurface(view);
+    if (!surface)
+        return state;
+    state.contentY = surface->property("contentY").toReal();
+    state.originY = surface->property("originY").toReal();
+    state.contentHeight = surface->property("contentHeight").toReal();
+    state.height = surface->height();
+    state.topVisibleTileY = 1e9;
+    for (auto *tile : tiles(view)) {
+        const qreal y = tile->mapToItem(surface, 0, 0).y();
+        if (y + tile->height() <= 0 || y >= state.height)
+            continue;
+        state.topVisibleTileY = qMin(state.topVisibleTileY, y);
+        state.bottomTileY = qMax(state.bottomTileY, y + tile->height());
+    }
+    return state;
+}
+
 }
 
 class IconViewRuntimeTest final : public QObject {
@@ -160,6 +238,9 @@ private slots:
     void largeDateGroupHasBoundedLiveTilesDuringScroll();
     void thumbnailArrivalPreservesExistingTile();
     void returningToCachedFolderKeepsThumbnailsReady();
+    void returningAfterResizeKeepsGridAtTop();
+    void returningAfterResizeKeepsLongGridInRange();
+    void returningToWindowedKeepsGridAtTop();
     void previewUpgradeKeepsThumbnailVisible();
     void previewDoesNotCarryOverToAnotherFile();
     void navigationDoesNotShowEmptyTiles();
@@ -281,6 +362,84 @@ void IconViewRuntimeTest::returningToCachedFolderKeepsThumbnailsReady()
     QVERIFY2(stableTile, "Backend refresh recreated the thumbnail tile");
     QCOMPARE(tileForIndex(view, 0), stableTile.data());
     QCOMPARE(thumbnailImage(stableTile)->property("status").toInt(), 1);
+}
+
+void IconViewRuntimeTest::returningAfterResizeKeepsGridAtTop()
+{
+    // A short folder grown to fullscreen, then returned to: it must sit at the top, not be pushed down.
+    ViewFixture fixture;
+    const auto parent = datedEntries(8);
+    auto *view = fixture.loadEntries(parent);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTRY_COMPARE(tiles(view).size(), 8);
+
+    resizeInChildThenReturn(fixture, view, parent, 1920, 1080);
+
+    const auto state = gridState(view);
+    qInfo() << "small windowed->fullscreen: contentY" << state.contentY << "originY" << state.originY
+            << "contentHeight" << state.contentHeight << "height" << state.height
+            << "topVisibleTileY" << state.topVisibleTileY << "bottomTileY" << state.bottomTileY;
+    QCOMPARE(tiles(view).size(), 8);
+    QCOMPARE(state.contentY, state.originY);
+    QVERIFY2(state.topVisibleTileY >= 0 && state.topVisibleTileY < 40,
+             qPrintable(QStringLiteral("First row starts at y=%1, expected near the top").arg(state.topVisibleTileY)));
+    QVERIFY2(state.bottomTileY <= state.height,
+             qPrintable(QStringLiteral("Last row ends at y=%1, beyond the viewport %2").arg(state.bottomTileY).arg(state.height)));
+}
+
+void IconViewRuntimeTest::returningToWindowedKeepsGridAtTop()
+{
+    // Reverse direction: a short folder left fullscreen, returned to after the window shrinks.
+    ViewFixture fixture;
+    const auto parent = datedEntries(8);
+    auto *view = fixture.loadEntries(parent);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTRY_COMPARE(tiles(view).size(), 8);
+
+    resizeView(fixture, view, 1920, 1080);
+    resizeInChildThenReturn(fixture, view, parent, 600, 400);
+
+    const auto state = gridState(view);
+    qInfo() << "small fullscreen->windowed: contentY" << state.contentY << "originY" << state.originY
+            << "contentHeight" << state.contentHeight << "height" << state.height
+            << "topVisibleTileY" << state.topVisibleTileY << "bottomTileY" << state.bottomTileY;
+    QCOMPARE(state.contentY, state.originY);
+    QVERIFY2(state.topVisibleTileY >= 0 && state.topVisibleTileY < 40,
+             qPrintable(QStringLiteral("First row starts at y=%1, expected near the top").arg(state.topVisibleTileY)));
+}
+
+void IconViewRuntimeTest::returningAfterResizeKeepsLongGridInRange()
+{
+    // A long folder scrolled partway, grown to fullscreen, then returned to: the restored
+    // offset must lie inside the new scroll range and leave no gap above the first visible row.
+    ViewFixture fixture;
+    const auto parent = datedEntries(200);
+    auto *view = fixture.loadEntries(parent);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTRY_VERIFY(!tiles(view).isEmpty());
+    auto *surface = scrollSurface(view);
+    QVERIFY(surface);
+    // Let the initial scroll restore finish first, so it cannot overwrite the offset set below.
+    QTest::qWait(50);
+    surface->setProperty("contentY", 1500.0);
+    QTest::qWait(30);
+
+    resizeInChildThenReturn(fixture, view, parent, 1920, 1080);
+
+    const auto state = gridState(view);
+    qInfo() << "long windowed->fullscreen: contentY" << state.contentY << "originY" << state.originY
+            << "contentHeight" << state.contentHeight << "height" << state.height
+            << "topVisibleTileY" << state.topVisibleTileY << "bottomTileY" << state.bottomTileY;
+    const qreal maxY = state.originY + qMax(0.0, state.contentHeight - state.height);
+    QVERIFY2(state.contentY >= state.originY - 0.5,
+             qPrintable(QStringLiteral("contentY %1 is above originY %2").arg(state.contentY).arg(state.originY)));
+    QVERIFY2(state.contentY <= maxY + 0.5,
+             qPrintable(QStringLiteral("contentY %1 is past the scroll range end %2").arg(state.contentY).arg(maxY)));
+    QVERIFY2(state.topVisibleTileY < 2 * tiles(view).first()->height(),
+             qPrintable(QStringLiteral("Blank gap above first visible row: y=%1").arg(state.topVisibleTileY)));
 }
 
 void IconViewRuntimeTest::previewUpgradeKeepsThumbnailVisible()
