@@ -134,6 +134,7 @@ target_include_directories(astrea_explorer_native_icons PUBLIC
 )
 
 target_link_libraries(astrea_explorer_native_icons PUBLIC
+    AstreaSDK::Core
     Qt6::Core
     Qt6::Gui
 )

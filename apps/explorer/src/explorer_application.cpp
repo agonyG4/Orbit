@@ -1,4 +1,5 @@
 #include "explorer_application.h"
+#include <AstreaSDK/Core.hpp>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -359,9 +360,12 @@ int ExplorerApplication::run(int argc, char **argv)
         &appState);
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider(
-        QStringLiteral("astrea-icons"),
-        new Astrea::Explorer::Native::Runtime::AstreaIconImageProvider(&iconThemeService));
+    QString sdkError;
+    if (!AstreaSDK::Core::initializeQmlEngine(engine, &sdkError)
+        || !AstreaSDK::Core::initializeFileIcons(engine, iconThemeService, &sdkError)) {
+        qCritical().noquote() << "Astrea SDK initialization failed:" << sdkError;
+        return 1;
+    }
     engine.addImageProvider(QStringLiteral("astrea-thumbnails"),
         new Astrea::Explorer::Native::Runtime::ThumbnailImageProvider);
     const I18nContext i18n = loadI18nContext(runtimePaths.root);

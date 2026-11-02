@@ -781,26 +781,12 @@ class ExplorerIconRenderingRegressionTests(unittest.TestCase):
     def test_native_icon_service_replaces_qml_theme_and_extension_selection(self):
         preview_state = (APP_ROOT / "state" / "PreviewState.qml").read_text(encoding="utf-8")
         app_state = (APP_ROOT / "AppState.qml").read_text(encoding="utf-8")
-        icon_service = (EXPLORER_ROOT / "src" / "services" / "icon_theme_service.cpp").read_text(encoding="utf-8")
-
         self.assertIn("bridge.fileIconSource", preview_state)
         self.assertIn("bridge.richFileIconSource", preview_state)
         self.assertIn("iconThemeRevision", app_state)
         self.assertIn("nativeAppState.iconThemeRevision", app_state)
-        self.assertIn("QMimeDatabase::MatchExtension", icon_service)
-        self.assertIn("image://astrea-icons/theme/", icon_service)
-        self.assertIn('QStringLiteral("desktop_icon_theme")', icon_service)
-        self.assertNotIn('QStringLiteral("icon_theme")', icon_service)
-        self.assertIn("configuredBaseTheme", icon_service)
-        self.assertIn("resolveAppearanceVariant", icon_service)
-        self.assertIn("AppearanceMode", icon_service)
-        self.assertIn("symbolicIconSourceForNames", icon_service)
-
-        self.assertIn("symbolicCandidatesForNames", icon_service)
-        self.assertNotIn("mode=symbolic", icon_service)
-        self.assertNotIn("symbolicImage", icon_service)
-        provider = (EXPLORER_ROOT / "src/runtime/astrea_icon_image_provider.cpp").read_text(encoding="utf-8")
-        self.assertNotIn("IconRenderMode::Symbolic", provider)
+        # Native resolution/provider behavior is exercised by the C++ fixture
+        # suites against the installed AstreaSDK, rather than source strings.
         for forbidden in [
             "MacTahoe-dark",
             ".local/share/icons/%1",

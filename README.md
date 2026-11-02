@@ -11,7 +11,27 @@ archive boundary, not part of the active build. `Bench/` and the former
 ## Build
 
 Prerequisites are Qt 6.11+, a C++17 compiler, CMake 3.23+, Rust/Cargo, and a
-session D-Bus implementation for the portal test.
+session D-Bus implementation for the portal test, plus the installed Eclipse
+`AstreaSDK::Core` package (including shared file icons).
+
+Point CMake at the SDK installation using `CMAKE_PREFIX_PATH`. For local
+normal development, keep both build trees and the SDK staging prefix on Aether:
+
+```sh
+export TMPDIR=/mnt/Aether/Desktop/GitHub/tmp
+export XDG_CACHE_HOME=/mnt/Aether/Desktop/GitHub/cache
+export CARGO_TARGET_DIR=/mnt/Aether/Desktop/GitHub/Orbit-build/apps/explorer/cargo-target
+cmake -S /home/agony/GitHub/Orbit -B /mnt/Aether/Desktop/GitHub/Orbit-build \
+  -DCMAKE_PREFIX_PATH=/mnt/Aether/Desktop/GitHub/Eclipse-build/sdk-runtime-prefix
+cmake --build /mnt/Aether/Desktop/GitHub/Orbit-build
+```
+
+The SDK can be staged there with Eclipse's `cmake --install` using
+`--component AstreaSDK --prefix` and that prefix. Orbit uses package discovery;
+it does not embed Eclipse source paths. Installed Explorer requires the SDK
+shared library to be discoverable by the platform loader. For a nonstandard
+staging prefix, configure an install RPATH or use `LD_LIBRARY_PATH` when testing.
+The CMake build automatically records the discovered library's build RPATH.
 
 ```sh
 cmake --preset debug

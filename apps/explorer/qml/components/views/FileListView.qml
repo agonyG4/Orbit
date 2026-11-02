@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import Astrea.Shared 1.0 as SDK
 import QtQuick.Controls 2.15
 import QtQuick.Controls.impl 2.15
 import QtQuick.Window 2.15
@@ -630,17 +631,17 @@ Item {
                             width: root.iconFrameSize; height: root.iconFrameSize
                             anchors.verticalCenter: parent.verticalCenter
 
-                            Image {
+                            SDK.AstreaFileIcon {
                                 anchors.centerIn: parent
                                 // Keep the fallback hidden while the shown preview is only being replaced.
                                 visible: !row.hasPreview || !row.previewShown || previewImage.status === Image.Error
                                 source: AppState.richFileIconSource(row.itemPath, row.itemIsDir, row.itemExecutable, root.iconFrameSize, row.itemIconName, row.itemIconNames, row.itemIconFileUrl, row.itemIconFileVersion, root.effectiveDpr)
                                 width: root.iconFrameSize; height: root.iconFrameSize
-                                fillMode: Image.PreserveAspectFit
                                 asynchronous: false
-                                cache: true
                                 retainWhileLoading: true
-                                smooth: true
+                                iconSize: root.iconFrameSize
+                                maximumPresentationLogicalSize: root.iconFrameSize
+                                devicePixelRatioOverride: root.effectiveDpr
                                 sourceSize: Qt.size(root.physicalDecodeSize(root.iconFrameSize), root.physicalDecodeSize(root.iconFrameSize))
                             }
 

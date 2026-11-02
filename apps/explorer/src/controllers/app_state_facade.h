@@ -1,4 +1,5 @@
 #pragma once
+#include <AstreaSDK/IconThemeService.hpp>
 
 #include <QAbstractItemModel>
 #include <QObject>
@@ -14,7 +15,7 @@ namespace Astrea::Explorer::Native::Services {
 
 class FilesystemService;
 class DirectoryMetricsService;
-class IconThemeService;
+using IconThemeService = AstreaSDK::IconThemeService;
 class LaunchService;
 class MimeAppsService;
 class SettingsService;

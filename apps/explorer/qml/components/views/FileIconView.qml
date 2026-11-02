@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import Astrea.Shared 1.0 as SDK
 import QtQuick.Controls 2.15
 import QtQuick.Controls.impl 2.15
 import QtQuick.Window 2.15
@@ -680,18 +681,18 @@ Item {
                             x: Math.round((parent.width - width) / 2)
                             y: hl.y + grid.iconTopPad
 
-                            Image {
+                            SDK.AstreaFileIcon {
                                 anchors.centerIn: parent
                                // Keep the fallback hidden while the shown preview is only being replaced.
                                visible: !tile.hasPreview || !tile.previewShown || previewImage.status === Image.Error
                                source: AppState.richFileIconSource(tile.itemPath, tile.itemIsDir, tile.itemExecutable, grid.iconDecodeSize, tile.cachedIconName, tile.itemIconNames, tile.itemIconFileUrl, tile.itemIconFileVersion, root.effectiveDpr)
                                 width: grid.iconSize; height: grid.iconSize
-                                fillMode: Image.PreserveAspectFit
                                 asynchronous: false
-                                cache: true
                                 retainWhileLoading: true
-                                smooth: true
-                               sourceSize: Qt.size(grid.iconDecodePhysicalSize, grid.iconDecodePhysicalSize)
+                                iconSize: grid.iconDecodeSize
+                                maximumPresentationLogicalSize: grid.iconDecodeSize
+                                devicePixelRatioOverride: root.effectiveDpr
+                                sourceSize: Qt.size(grid.iconDecodePhysicalSize, grid.iconDecodePhysicalSize)
                             }
 
                             Image {

@@ -73,8 +73,7 @@ QQuickItem *thumbnailImage(QQuickItem *root)
 QList<QQuickItem *> imageItems(QQuickItem *root)
 {
     QList<QQuickItem *> result;
-    if (root->metaObject()->indexOfProperty("asynchronous") >= 0
-            && root->metaObject()->indexOfProperty("sourceSize") >= 0)
+    if (root->inherits("QQuickImage"))
         result.append(root);
     for (auto *child : root->childItems())
         result.append(imageItems(child));
