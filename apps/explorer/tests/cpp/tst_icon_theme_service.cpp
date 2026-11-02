@@ -279,6 +279,8 @@ class IconThemeServiceTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void fractionalSvgFillsPhysicalTarget_data();
+    void fractionalSvgFillsPhysicalTarget();
     void rejectsUnsafeThemeIdentifiers();
     void resolvesConfigThemeAndMimeCandidates();
     void ignoresBorealisIconThemeForDesktopSelection();
@@ -328,6 +330,45 @@ private slots:
     void installingCompatibilityVariantInvalidatesTopology();
     void unrelatedThemeDoesNotInvalidateTopology();
 };
+
+void IconThemeServiceTest::fractionalSvgFillsPhysicalTarget_data()
+{
+    QTest::addColumn<qreal>("dpr");
+    QTest::addColumn<int>("pixels");
+    QTest::newRow("1x") << qreal(1) << 91;
+    QTest::newRow("1.25x") << qreal(1.25) << 114;
+    QTest::newRow("1.5x") << qreal(1.5) << 137;
+    QTest::newRow("1.75x") << qreal(1.75) << 160;
+    QTest::newRow("2x") << qreal(2) << 182;
+}
+
+void IconThemeServiceTest::fractionalSvgFillsPhysicalTarget()
+{
+    QFETCH(qreal, dpr);
+    QFETCH(int, pixels);
+    if (!QImageReader::supportedImageFormats().contains("svg"))
+        QSKIP("SVG image plugin unavailable");
+    ThemeSearchPathGuard guard;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString themeRoot = directory.filePath("Fractional");
+    writeFile(themeRoot + "/index.theme", QByteArrayLiteral(
+        "[Icon Theme]\nName=Fractional\nComment=Physical raster fixture\nDirectories=scalable/apps\n"
+        "[scalable/apps]\nSize=32\nType=Scalable\nMinSize=1\nMaxSize=512\n"));
+    writeSvgIcon(themeRoot, "scalable/apps", "fractional", QColor("#339977"));
+    QIcon::setThemeSearchPaths({directory.path()});
+    const QString configPath = directory.filePath("theme.json");
+    writeThemeConfig(configPath, "Fractional");
+    qunsetenv("ASTREA_ICON_THEME");
+    IconThemeService service(configPath);
+    const QImage image = service.renderIcon({"fractional"}, QSize(91, 91), dpr);
+    QCOMPARE(image.size(), QSize(pixels, pixels));
+    QCOMPARE(image.devicePixelRatio(), dpr);
+    // Ceil must not leave an unpainted row/column at fractional scale.
+    QCOMPARE(image.pixelColor(pixels - 1, pixels / 2), QColor("#339977"));
+    QCOMPARE(image.pixelColor(pixels / 2, pixels - 1), QColor("#339977"));
+    QCOMPARE(service.renderIcon({"fractional"}, QSize(91, 91), dpr), image);
+}
 
 void IconThemeServiceTest::rejectsUnsafeThemeIdentifiers()
 {

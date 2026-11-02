@@ -720,7 +720,6 @@ class ExplorerIconRenderingRegressionTests(unittest.TestCase):
         self.assertIn("if (zoomLevel < 1.9) return 5", preview_state)
         self.assertIn("return 6", preview_state)
         self.assertIn("absoluteTileWidths: [72, 90, 120, 160, 220, 300, 400]", icon_view)
-        self.assertIn("iconDecodeSizes: [48, 64, 96, 128, 160, 256, 384]", icon_view)
         self.assertIn("previewReqSizes: [128, 128, 160, 192, 256, 320, 384]", icon_view)
         self.assertIn("previewReqSizes[AppState.thumbnailLevel()]", icon_view)
 
@@ -734,18 +733,6 @@ class ExplorerIconRenderingRegressionTests(unittest.TestCase):
         self.assertIn("readonly property int   iconTopPad: AppState.thumbnailLevel() >= 5 ? 6 : 8", icon_view)
         self.assertIn("readonly property int   labelTopGap: AppState.thumbnailLevel() >= 5 ? 14 : 6", icon_view)
         self.assertIn("readonly property int   labelBottomPad: AppState.thumbnailLevel() >= 5 ? 12 : 0", icon_view)
-
-    def test_icon_grid_decodes_theme_icons_at_stable_size_during_resize(self):
-        icon_view = (APP_ROOT / "components" / "views" / "FileIconView.qml").read_text(encoding="utf-8")
-
-        self.assertIn("readonly property int   iconDecodeSize", icon_view)
-        self.assertIn(
-            "AppState.richFileIconSource(tile.itemPath, tile.itemIsDir, tile.itemExecutable, grid.iconDecodeSize, tile.cachedIconName, tile.itemIconNames, tile.itemIconFileUrl, tile.itemIconFileVersion, root.effectiveDpr)",
-            icon_view,
-        )
-        self.assertIn("readonly property int   iconDecodePhysicalSize", icon_view)
-        self.assertIn("sourceSize: Qt.size(grid.iconDecodePhysicalSize, grid.iconDecodePhysicalSize)", icon_view)
-        self.assertNotIn("sourceSize: Qt.size(grid.iconSize, grid.iconSize)", icon_view)
 
     def test_preview_surfaces_report_native_ranges_and_physical_decode_sizes(self):
         preview_state = (APP_ROOT / "state/PreviewState.qml").read_text(encoding="utf-8")

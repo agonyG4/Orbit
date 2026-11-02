@@ -250,6 +250,7 @@ GridState gridState(QQuickItem *view)
 class IconViewRuntimeTest final : public QObject {
     Q_OBJECT
 private slots:
+    void themeRasterMatchesFinalPhysicalSizeAfterResize();
     void largeDateGroupHasBoundedLiveTilesDuringScroll();
     void thumbnailArrivalPreservesExistingTile();
     void returningToCachedFolderKeepsThumbnailsReady();
@@ -272,6 +273,41 @@ private slots:
     void firstScreenPreviewsSettleAfterVisiblePreviewsAndLatch();
     void coldNavigationStaysUnreadyUntilFirstScreenIsComplete();
 };
+
+void IconViewRuntimeTest::themeRasterMatchesFinalPhysicalSizeAfterResize()
+{
+    ViewFixture fixture;
+    auto *view = fixture.load(3);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    qInfo() << "Raster test DPR:" << fixture.window.devicePixelRatio();
+    const auto findIcon = [](QQuickItem *item, const auto &recurse) -> QQuickItem * {
+        if (item->metaObject()->indexOfProperty("thumbnailSource") >= 0)
+            return item;
+        for (auto *child : item->childItems()) {
+            if (auto *found = recurse(child, recurse))
+                return found;
+        }
+        return nullptr;
+    };
+    QPointer<QQuickItem> icon;
+    QTRY_VERIFY((icon = findIcon(view, findIcon)) != nullptr);
+    const auto expectedSize = [&] {
+        return QSize(qCeil(icon->width() * fixture.window.devicePixelRatio()),
+                     qCeil(icon->height() * fixture.window.devicePixelRatio()));
+    };
+    QTRY_COMPARE(icon->property("sourceSize").toSize(), expectedSize());
+    const QSize previous = icon->property("sourceSize").toSize();
+    // Keep resizing for longer than one debounce interval. Raster requests
+    // must stay stable until the final geometry has settled.
+    for (int step = 1; step <= 6; ++step) {
+        resizeView(fixture, view, 600 + step * 2, 400);
+        QVERIFY(icon);
+        QCOMPARE(icon->property("sourceSize").toSize(), previous);
+    }
+    QTRY_COMPARE(icon->property("sourceSize").toSize(), expectedSize());
+    QVERIFY(icon->property("sourceSize").toSize() != previous);
+}
 
 void IconViewRuntimeTest::largeDateGroupHasBoundedLiveTilesDuringScroll()
 {

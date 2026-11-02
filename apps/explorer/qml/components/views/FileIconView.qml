@@ -415,8 +415,23 @@ Item {
         readonly property int   iconSize:   AppState.isPortalDialog
                                             ? Math.round(tileWidth * 0.68)
                                             : Math.round(tileWidth * thumbnailFillRatios[AppState.thumbnailLevel()])
-        readonly property var   iconDecodeSizes: [48, 64, 96, 128, 160, 256, 384]
-        readonly property int   iconDecodeSize: AppState.isPortalDialog ? 96 : iconDecodeSizes[AppState.thumbnailLevel()]
+        // Keep the previous raster during interactive resizing, then request
+        // the exact final logical size (physical pixels are rounded up below).
+        property int iconDecodeSize: Math.max(1, Math.min(512, iconSize))
+        function commitIconRasterSize() {
+            iconRasterTimer.stop()
+            iconDecodeSize = Math.max(1, Math.min(512, iconSize))
+        }
+        onIconSizeChanged: iconRasterTimer.restart()
+        Timer {
+            id: iconRasterTimer
+            interval: 120
+            onTriggered: grid.commitIconRasterSize()
+        }
+        Connections {
+            target: AppState
+            function onZoomLevelChanged() { Qt.callLater(grid.commitIconRasterSize) }
+        }
         readonly property int   iconDecodePhysicalSize: root.physicalDecodeSize(iconDecodeSize)
         readonly property var   previewReqSizes: [128, 128, 160, 192, 256, 320, 384]
         readonly property int   previewReqSize: AppState.isPortalDialog ? 160 : previewReqSizes[AppState.thumbnailLevel()]
@@ -486,7 +501,12 @@ Item {
             root.applyPendingScrollRestore()
         }
         onContentHeightChanged: root.applyPendingScrollRestore()
-        Component.onCompleted: root.schedulePreviewWork()
+        Component.onCompleted: {
+            // Detach the initial binding; later resize requests are debounced.
+            commitIconRasterSize()
+            Qt.callLater(grid.commitIconRasterSize)
+            root.schedulePreviewWork()
+        }
 
         // While a cover waits for this folder's first screen, schedule its previews on the next frame instead of
         // after the 80 ms debounce that only coalesces scrolling.
