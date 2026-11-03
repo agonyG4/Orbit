@@ -624,12 +624,6 @@ ApplicationWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.text.carregando"]) || "Loading..."); color: Theme.textTer; font.pixelSize: 15
-                        visible: AppState.loadingDir
-                    }
-
-                    Text {
-                        anchors.centerIn: parent
                         text: AppState.loadError; color: "#ff8b8b"; font.pixelSize: 15
                         visible: AppState.loadError !== ""
                     }
