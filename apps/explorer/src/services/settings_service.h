@@ -8,6 +8,7 @@ struct ExplorerSettings
 {
     QString currentPath;
     bool showPreview = false;
+    bool previewsEnabled = true;
     QString viewMode {QStringLiteral("list")};
     QString sortField {QStringLiteral("name")};
     bool sortAscending = true;

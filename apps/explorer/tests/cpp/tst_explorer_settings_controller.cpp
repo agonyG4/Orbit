@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QSignalSpy>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -21,6 +22,7 @@ class ExplorerSettingsControllerTest final : public QObject
 private slots:
     void startupSettingsApplyToNavigationAndDevice();
     void previewPanelDoesNotDisableThumbnails();
+    void thumbnailToggleRestoresAcrossRestart();
     void navigationChangesPersist();
     void controllerSettingsWritesPersist();
     void zoomLevelIsClamped();
@@ -100,6 +102,27 @@ void ExplorerSettingsControllerTest::previewPanelDoesNotDisableThumbnails()
     fixture.navigation.setPreviews(false);
     QVERIFY(controller.showPreview());
     QVERIFY(settings.load().showPreview);
+}
+
+void ExplorerSettingsControllerTest::thumbnailToggleRestoresAcrossRestart()
+{
+    QTemporaryDir directory;
+    const auto path = QDir(directory.path()).filePath(QStringLiteral("explorer.conf"));
+    {
+        QSettings initial(path, QSettings::IniFormat);
+        initial.setValue(QStringLiteral("Explorer/previewsEnabled"), false);
+        initial.sync();
+    }
+    SettingsService settings(path);
+    SettingsFixture fixture;
+    ExplorerSettingsController controller(&settings);
+    controller.bindNavigation(&fixture.navigation);
+    QVERIFY(!fixture.navigation.previews());
+    fixture.navigation.setPreviews(true);
+    SettingsFixture restored;
+    ExplorerSettingsController second(&settings);
+    second.bindNavigation(&restored.navigation);
+    QVERIFY(restored.navigation.previews());
 }
 
 void ExplorerSettingsControllerTest::navigationChangesPersist()

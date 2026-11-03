@@ -15,8 +15,10 @@ retry policy.
 The details sidebar (`showPreview`) and folder thumbnails (`previewsEnabled`)
 are independent. Hiding the sidebar must not disable thumbnail scheduling or
 thumbnail rendering in the grid/list. Thumbnails are enabled by default for
-local files; the explicit `previewsEnabled` switch controls the native
-scheduler independently of the persisted sidebar visibility setting.
+local files. `previewsEnabled` is persisted in explorer.conf and controls grid/list
+rendering, viewport generation and automatic preparation. The selected-item
+panel can request a thumbnail independently while its own `showPreview` option
+is enabled.
 
 ## Returning to a local directory
 
@@ -191,9 +193,13 @@ capabilities:
 - ImageMagick handles raster images and SVG, with aspect-ratio preservation.
 - FFmpeg extracts a frame from local video files and scales it into the
   selected square target.
+- Poppler's optional `pdftoppm` renders only the first PDF page into the existing
+  private staging file. Missing renderer or invalid PDF retains the file icon
+  through the existing failure policy. Cached PDFs and videos are discoverable
+  by ordinary listings just like cached images.
 
-Explorer does not execute arbitrary .thumbnailer programs and does not
-broaden this pipeline to PDF, office, or general document thumbnailers.
+Explorer does not execute arbitrary .thumbnailer programs. Office and general
+document thumbnailers remain unsupported.
 Generation uses one process-wide Rayon pool with at most four workers. A
 single item failure is encoded in that item's result; it does not fail the
 whole batch.
@@ -255,3 +261,48 @@ deferred means the file is still changing and is retryable,
 unavailable means the source cannot currently be read and is not polled,
 direct means the source is already a cache thumbnail, and failed means
 generation failed or a source-version-scoped failure entry was found.
+
+## Adaptive background preparation
+
+Preparation runs while Explorer is open. This is a thumbnail cache warmer,
+not a full-text search index or a system-wide always-running daemon. The view
+menu exposes “Mostrar conteúdo nos ícones” and current-folder modes automatic,
+always prepare, and only on open. Most-specific ancestor overrides win;
+automatic removes the exact override and inherits parent/default policy.
+The toggle leaves existing disk thumbnails intact. Its current value is saved
+in explorer.conf; history and folder overrides are atomically stored in
+$XDG_STATE_HOME/Astrea/explorer/thumbnail-preparation.json (owner-only access).
+
+XDG Documents, Pictures and Movies are baseline roots. Empty locations, / and
+the entire home directory are never inferred as baseline roots. Other local
+folders earn one visit per UTC date after two seconds of successful navigation
+dwell. Refreshes and repeated same-day visits add no weight. A 28-day bounded
+history uses seven-day exponential half-life: three distinct visit days and
+score >=2.5 promote a folder; score <0.75 removes its automatic preparation.
+This hysteresis avoids rapidly toggling folder membership. At most 16 learned
+roots, 512 visit records and 512 explicit overrides are kept. Expired folders
+leave the background list without deleting their cached thumbnails.
+
+The controller waits five seconds after foreground activity and never starts
+a background batch while navigation or selected/visible thumbnail work is
+pending. It submits one batch of at most four paths at 256 physical pixels,
+yielding for 500 ms between batches. Already-running generators finish normally;
+a new foreground request can wait for that bounded current batch. Existing
+source version and Freedesktop cache validation decide whether rendering is
+needed. Selection/viewport results retain their normal generation checks;
+background results only warm disk and never mutate a listing from another folder.
+
+Enumeration runs on a Qt Concurrent worker with copied policy state and an
+atomic cancellation flag. Passes inspect at most 4096 entries, traverse at most
+four levels below a root and queue at most 256 directories. The 512 candidate
+window prioritizes recent files initially and rotates on later scans; roots
+are scheduled by oldest due time to avoid starvation. Each root is revisited
+after ten minutes. These budgets make preparation best-effort: large or deep
+libraries may still generate some thumbnails only when opened.
+
+Hidden children, symlinks, unsupported types, the shared thumbnail-cache tree,
+network/unknown filesystems, USB and removable block devices are excluded from
+background traversal. Explicit folder modes do not bypass those eligibility
+checks. The main view keeps its existing on-demand behavior for other folders.
+Disabling thumbnails cancels queued/scanning background work; a completed scan
+from the disabled lifecycle is discarded. No second thumbnail cache is created.

@@ -10,7 +10,7 @@ QtObject {
     readonly property var bridge: app ? app.nativeAppState : null
     property bool showPreview: bridge ? bridge.showPreview : false
     property string viewMode: bridge ? bridge.viewMode : "list"
-    property bool previewsEnabled: bridge ? bridge.previewsEnabled : false
+    readonly property bool previewsEnabled: bridge ? bridge.previewsEnabled : false
     property real zoomLevel: bridge ? bridge.zoomLevel : 1.0
     readonly property var iconThemeRevision: app ? app.iconThemeRevision : 0
 

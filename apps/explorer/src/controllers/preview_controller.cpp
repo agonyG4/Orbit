@@ -72,6 +72,7 @@ void PreviewController::beginGeneration(
     quint64 generation,
     bool remoteDirectoryActive)
 {
+    emit workRequested();
     m_generation = generation;
     m_remoteDirectoryActive = remoteDirectoryActive;
     m_dispatchTimer.stop();
@@ -103,6 +104,7 @@ void PreviewController::requestVisibleRange(
     int lastIndex,
     int physicalTarget)
 {
+    emit workRequested();
     m_hasVisibleRange = m_enabled
         && !m_remoteDirectoryActive
         && lastIndex >= firstIndex;
@@ -119,7 +121,8 @@ void PreviewController::requestSelectedPreview(
     const QString &filePath,
     int physicalTarget)
 {
-    if (!m_enabled || m_remoteDirectoryActive) {
+    emit workRequested();
+    if (m_remoteDirectoryActive) {
         return;
     }
     if (filePath.isEmpty()) {
@@ -171,6 +174,11 @@ bool PreviewController::applyPreview(
 quint64 PreviewController::generation() const
 {
     return m_generation;
+}
+
+bool PreviewController::hasPendingWork() const
+{
+    return !m_inFlight.isEmpty() || !m_viewportQueue.isEmpty() || m_hasSelectedIntent;
 }
 
 bool PreviewController::isEligible(const DirectoryEntry &entry)
@@ -340,17 +348,17 @@ void PreviewController::replaceViewportQueue(
 
 void PreviewController::scheduleDispatch(int delayMs)
 {
-    if (!m_enabled || m_remoteDirectoryActive) {
+    if (m_remoteDirectoryActive) {
         return;
     }
-    if (!m_viewportQueue.isEmpty() || m_hasSelectedIntent) {
+    if ((m_enabled && !m_viewportQueue.isEmpty()) || m_hasSelectedIntent) {
         m_dispatchTimer.start(qMax(0, delayMs));
     }
 }
 
 void PreviewController::armDeferredRetryTimer()
 {
-    if (!m_enabled || m_remoteDirectoryActive) {
+    if (m_remoteDirectoryActive) {
         m_deferredRetryTimer.stop();
         return;
     }
@@ -360,7 +368,7 @@ void PreviewController::armDeferredRetryTimer()
     for (auto it = m_deferredPreviews.cbegin();
          it != m_deferredPreviews.cend();
          ++it) {
-        if (!it.value().retryable) {
+        if (!it.value().retryable || (!m_enabled && !it.value().selectedPriority)) {
             continue;
         }
         if (it.value().retryAfter <= now) {
@@ -394,7 +402,7 @@ void PreviewController::clearQueuedWork()
 
 void PreviewController::handleDeferredRetry()
 {
-    if (!m_enabled || m_remoteDirectoryActive) {
+    if (m_remoteDirectoryActive) {
         return;
     }
 
@@ -403,7 +411,7 @@ void PreviewController::handleDeferredRetry()
     for (auto it = m_deferredPreviews.cbegin();
          it != m_deferredPreviews.cend();
          ++it) {
-        if (it.value().retryable && it.value().retryAfter <= now) {
+        if (it.value().retryable && (m_enabled || it.value().selectedPriority) && it.value().retryAfter <= now) {
             hasDueRetry = true;
             break;
         }
@@ -413,7 +421,7 @@ void PreviewController::handleDeferredRetry()
         return;
     }
 
-    if (m_hasVisibleRange) {
+    if (m_enabled && m_hasVisibleRange) {
         replaceViewportQueue(
             m_lastVisibleFirst,
             m_lastVisibleLast,
@@ -468,7 +476,7 @@ void PreviewController::dispatchQueued()
 
 void PreviewController::dispatchBatch()
 {
-    if (!m_enabled
+    if ((!m_enabled && !m_hasSelectedIntent)
         || m_remoteDirectoryActive
         || !m_inFlight.isEmpty()
         || m_client == nullptr) {
@@ -555,8 +563,8 @@ void PreviewController::finishRequest(BackendRequestId requestId)
     if (m_inFlight.remove(requestId) == 0) {
         return;
     }
-    if (m_enabled && !m_remoteDirectoryActive
-        && (!m_viewportQueue.isEmpty() || m_hasSelectedIntent)) {
+    if (!m_remoteDirectoryActive
+        && ((m_enabled && !m_viewportQueue.isEmpty()) || m_hasSelectedIntent)) {
         scheduleDispatch(0);
     }
 }
@@ -581,8 +589,8 @@ void PreviewController::handleUtilityReady(
         }
     }
 
-    if (m_enabled && !m_remoteDirectoryActive
-        && (!m_viewportQueue.isEmpty() || m_hasSelectedIntent)) {
+    if (!m_remoteDirectoryActive
+        && ((m_enabled && !m_viewportQueue.isEmpty()) || m_hasSelectedIntent)) {
         scheduleDispatch(0);
     }
 }
@@ -609,7 +617,7 @@ void PreviewController::applyBatchItem(
         }
     }
     if (!requested || request.generation != m_generation
-        || m_remoteDirectoryActive || !m_enabled) {
+        || m_remoteDirectoryActive || (!m_enabled && !request.selectedPriority)) {
         return;
     }
 

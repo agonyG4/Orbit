@@ -22,6 +22,7 @@ ExplorerSettings SettingsService::load() const
                              .toString();
     result.showPreview = settings.value(QStringLiteral("showPreview"), defaults.showPreview)
                              .toBool();
+    result.previewsEnabled = settings.value(QStringLiteral("previewsEnabled"), defaults.previewsEnabled).toBool();
     result.viewMode = settings.value(QStringLiteral("viewMode"), defaults.viewMode).toString();
     result.sortField = settings.value(QStringLiteral("sortField"), defaults.sortField).toString();
     result.sortAscending = settings.value(QStringLiteral("sortAsc"), defaults.sortAscending)
@@ -60,6 +61,7 @@ bool SettingsService::save(const ExplorerSettings &settingsToSave) const
     settings.beginGroup(QStringLiteral("Explorer"));
     settings.setValue(QStringLiteral("currentPath"), settingsToSave.currentPath);
     settings.setValue(QStringLiteral("showPreview"), settingsToSave.showPreview);
+    settings.setValue(QStringLiteral("previewsEnabled"), settingsToSave.previewsEnabled);
     settings.setValue(QStringLiteral("viewMode"), settingsToSave.viewMode);
     settings.setValue(QStringLiteral("sortField"), settingsToSave.sortField);
     settings.setValue(QStringLiteral("sortAsc"), settingsToSave.sortAscending);

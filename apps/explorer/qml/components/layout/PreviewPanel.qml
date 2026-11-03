@@ -22,7 +22,7 @@ Rectangle {
     readonly property bool selectedMetadataLimited: Boolean(selectedItem && selectedItem.fileMetadataLimited)
     readonly property string selectedKind: selectedItem && selectedItem.fileKind ? selectedItem.fileKind : fallbackKind(selectedName, selectedIsDir)
     readonly property string selectedPreviewUrl: selectedItem ? (selectedItem.filePreviewUrl || "") : ""
-    readonly property bool selectedPreviewable: AppState.previewsEnabled && selectedPath !== ""
+    readonly property bool selectedPreviewable: selectedPath !== ""
         && !selectedIsDir && !selectedRemote && !selectedMetadataLimited
     readonly property string selectedPreviewSource: selectedPreviewUrl
 
@@ -53,6 +53,12 @@ Rectangle {
     onSelectedNameChanged: selectedPreviewTimer.restart()
     onSelectedPreviewUrlChanged: selectedPreviewTimer.restart()
     onVisibleChanged: selectedPreviewTimer.restart()
+
+    Connections {
+        target: AppState
+        function onShowPreviewChanged() { selectedPreviewTimer.restart() }
+        function onPreviewsEnabledChanged() { selectedPreviewTimer.restart() }
+    }
 
    Timer {
         id: selectedPreviewTimer

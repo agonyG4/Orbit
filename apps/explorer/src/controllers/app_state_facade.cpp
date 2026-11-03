@@ -24,6 +24,7 @@
 #include "controllers/navigation_controller.h"
 #include "controllers/open_with_controller.h"
 #include "controllers/preview_controller.h"
+#include "controllers/thumbnail_preparation_controller.h"
 #include "controllers/recent_controller.h"
 #include "controllers/selection_controller.h"
 #include "controllers/sidebar_favorites_controller.h"
@@ -43,6 +44,7 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
     , m_selection(dependencies.selection)
     , m_model(dependencies.model)
     , m_previewController(dependencies.preview)
+    , m_thumbnailPreparation(dependencies.thumbnailPreparation)
     , m_settingsController(dependencies.settings)
     , m_sidebarFavorites(dependencies.sidebarFavorites)
     , m_archive(dependencies.archive)
@@ -62,6 +64,24 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
     Q_ASSERT(m_navigation != nullptr);
     Q_ASSERT(m_selection != nullptr);
     Q_ASSERT(m_model != nullptr);
+
+    if (m_thumbnailPreparation) {
+        const auto updatePreparation = [this]() {
+            m_thumbnailPreparation->setEnabled(m_navigation->previews());
+            m_thumbnailPreparation->setForegroundBusy(m_navigation->loading());
+            m_thumbnailPreparation->observeFolder(m_navigation->currentPath(),
+                !m_navigation->loading() && m_navigation->loadError().isEmpty()
+                && !m_navigation->searchActive() && !m_navigation->remoteDirectoryActive());
+        };
+        connect(m_navigation, &NavigationController::currentPathChanged, this, updatePreparation);
+        connect(m_navigation, &NavigationController::loadingChanged, this, updatePreparation);
+        connect(m_navigation, &NavigationController::remoteStateChanged, this, updatePreparation);
+        connect(m_navigation, &NavigationController::searchStateChanged, this, updatePreparation);
+        connect(m_navigation, &NavigationController::listingOptionsChanged, this, updatePreparation);
+        connect(m_navigation, &NavigationController::currentPathChanged, this, &AppStateFacade::thumbnailPreparationModeChanged);
+        connect(m_thumbnailPreparation, &ThumbnailPreparationController::policyChanged, this, &AppStateFacade::thumbnailPreparationModeChanged);
+        updatePreparation();
+    }
 
     if (m_windowsLaunchController != nullptr) {
         connect(
@@ -1053,6 +1073,16 @@ void AppStateFacade::setShowPreview(bool showPreviewValue)
     }
     m_showPreview = showPreviewValue;
     emit showPreviewChanged();
+}
+
+QString AppStateFacade::thumbnailPreparationMode() const
+{
+    return m_thumbnailPreparation ? m_thumbnailPreparation->folderMode(currentPath()) : QStringLiteral("automatic");
+}
+
+void AppStateFacade::setThumbnailPreparationMode(const QString &mode)
+{
+    if (m_thumbnailPreparation) m_thumbnailPreparation->setFolderMode(currentPath(), mode);
 }
 
 void AppStateFacade::setPreviewsEnabled(bool enabled)

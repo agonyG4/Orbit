@@ -36,6 +36,9 @@ public:
         const QUrl &previewUrl,
         quint64 generation);
     quint64 generation() const;
+    bool hasPendingWork() const;
+signals:
+    void workRequested();
 
 private slots:
     void dispatchQueued();

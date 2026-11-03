@@ -258,6 +258,8 @@ private slots:
     void returningAfterResizeKeepsLongGridInRange();
     void returningToWindowedKeepsGridAtTop();
     void previewUpgradeKeepsThumbnailVisible();
+    void disablingThumbnailsImmediatelyShowsThemeIcon_data();
+    void disablingThumbnailsImmediatelyShowsThemeIcon();
     void previewDoesNotCarryOverToAnotherFile();
     void navigationDoesNotShowEmptyTiles();
     void rightClickSelectsOnlyTarget_data();
@@ -543,6 +545,54 @@ void IconViewRuntimeTest::previewUpgradeKeepsThumbnailVisible()
     QCOMPARE(previewHidden, 0);
     QVERIFY(!fallback->isVisible());
     QVERIFY(thumb->isVisible());
+}
+
+void IconViewRuntimeTest::disablingThumbnailsImmediatelyShowsThemeIcon_data()
+{
+    QTest::addColumn<QString>("viewFile");
+    QTest::newRow("icons") << QStringLiteral("FileIconView.qml");
+    QTest::newRow("list") << QStringLiteral("FileListView.qml");
+}
+
+void IconViewRuntimeTest::disablingThumbnailsImmediatelyShowsThemeIcon()
+{
+    QFETCH(QString, viewFile);
+    ViewFixture fixture;
+    auto *view = fixture.load(3, viewFile);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    QTemporaryDir directory;
+    const auto url = writePng(directory, QStringLiteral("thumbnail.png"), Qt::red);
+    const auto path = QStringLiteral("/fixture/file-0.jpg");
+    QVERIFY(fixture.model.updatePreview(path, url, fixture.model.generation()));
+    QTRY_VERIFY(tileForIndex(view, 0) && imageItems(tileForIndex(view, 0)).size() >= 2);
+    auto *tile = tileForIndex(view, 0);
+    QQuickItem *fallback = nullptr;
+    QQuickItem *thumb = nullptr;
+    const auto locate = [&]() {
+        for (auto *image : imageItems(tile)) {
+            if (image->property("source").toString().contains(QStringLiteral("thumbnail.png"))) thumb = image;
+            for (auto *ancestor = image->parentItem(); ancestor && ancestor != tile; ancestor = ancestor->parentItem()) {
+                if (ancestor->metaObject()->indexOfProperty("thumbnailSource") >= 0) fallback = ancestor;
+            }
+        }
+        return fallback && thumb;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(locate(), 1500);
+    QTRY_COMPARE(thumb->property("status").toInt(), 1);
+    QVERIFY(thumb->isVisible());
+    QVERIFY(!fallback->isVisible());
+    fixture.facade.setPreviewsEnabled(false);
+    QCoreApplication::processEvents();
+    QVERIFY2(fallback->isVisible(), "Disabling thumbnails left the file without an icon");
+    QVERIFY(!thumb->isVisible());
+    QVERIFY(thumb->property("source").toUrl().isEmpty());
+    DirectoryEntry retained;
+    QVERIFY(fixture.model.entryForPath(path, &retained));
+    QCOMPARE(retained.filePreviewUrl, url); // presentation switch preserves cached metadata
+    fixture.facade.setPreviewsEnabled(true);
+    QTRY_VERIFY(thumb->isVisible());
+    QVERIFY(!fallback->isVisible());
 }
 
 void IconViewRuntimeTest::previewDoesNotCarryOverToAnotherFile()

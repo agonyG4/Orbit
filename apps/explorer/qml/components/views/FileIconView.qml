@@ -647,7 +647,7 @@ Item {
                                                                 !itemIsDir &&
                                                                 livePreviewUrl !== ""
                         readonly property bool   hasPreview: livePreviewUrl !== ""
-                        property url    activePreviewUrl: livePreviewUrl
+                        property url    activePreviewUrl: isPreviewable ? livePreviewUrl : ""
                         // Path whose preview pixels were last Ready. Compared with itemPath rather than
                         // reset, so a reused delegate never shows the previous file's pixels and no
                         // reset ordering can strand the fallback after a cached Ready.
@@ -665,7 +665,7 @@ Item {
                         readonly property int    previewDisplaySize: Math.min(grid.iconSize, Math.round(grid.iconSize * grid.previewFillRatios[AppState.thumbnailLevel()]))
                         readonly property int    dragPreviewSize: Math.max(48, Math.round(grid.iconSize * 0.78))
                         readonly property url    dragImageUrl: AstreaFiles.DragDropSupport.dragImageUrl(
-                                                   hasPreview && activePreviewUrl ? activePreviewUrl : "",
+                                                   isPreviewable && activePreviewUrl ? activePreviewUrl : "",
                                                     AppState.richFileIconSource(itemPath, itemIsDir, itemExecutable, dragPreviewSize, cachedIconName, itemIconNames, itemIconFileUrl, itemIconFileVersion, root.effectiveDpr))
 
                         onItemPathChanged: {
@@ -704,7 +704,7 @@ Item {
                             SDK.AstreaFileIcon {
                                 anchors.centerIn: parent
                                // Keep the fallback hidden while the shown preview is only being replaced.
-                               visible: !tile.hasPreview || !tile.previewShown || previewImage.status === Image.Error
+                               visible: !tile.isPreviewable || !tile.previewShown || previewImage.status === Image.Error
                                source: AppState.richFileIconSource(tile.itemPath, tile.itemIsDir, tile.itemExecutable, grid.iconDecodeSize, tile.cachedIconName, tile.itemIconNames, tile.itemIconFileUrl, tile.itemIconFileVersion, root.effectiveDpr)
                                 width: grid.iconSize; height: grid.iconSize
                                 asynchronous: false

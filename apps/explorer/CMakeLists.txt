@@ -419,6 +419,10 @@ add_library(astrea_explorer_native_navigation STATIC
     src/controllers/navigation_controller.cpp
     src/controllers/selection_controller.h
     src/controllers/selection_controller.cpp
+    src/services/thumbnail_preparation_policy.h
+    src/services/thumbnail_preparation_policy.cpp
+    src/controllers/thumbnail_preparation_controller.h
+    src/controllers/thumbnail_preparation_controller.cpp
     src/controllers/preview_controller.h
     src/controllers/preview_controller.cpp
     src/controllers/device_controller.h
@@ -439,6 +443,7 @@ target_include_directories(astrea_explorer_native_navigation PUBLIC
 
 target_link_libraries(astrea_explorer_native_navigation PUBLIC
     Qt6::Core
+    Qt6::Concurrent
     astrea_explorer_native_backend
     astrea_explorer_native_icons
     astrea_explorer_native_settings
@@ -940,3 +945,10 @@ install(PROGRAMS "${ASTREA_EXPLORER_LAUNCH_ARTIFACT}"
 install(PROGRAMS
     "${ASTREA_EXPLORER_SESSION_SCRIPT}"
     DESTINATION "${ASTREA_INSTALL_RUNTIME_ROOT}/System/services")
+
+foreach(thumbnail_test IN ITEMS thumbnail_preparation_policy thumbnail_preparation_controller)
+    qt_add_executable(tst_${thumbnail_test} tests/cpp/tst_${thumbnail_test}.cpp)
+    target_include_directories(tst_${thumbnail_test} PRIVATE src)
+    target_link_libraries(tst_${thumbnail_test} PRIVATE Qt6::Core Qt6::Test astrea_explorer_native_navigation)
+    add_test(NAME ${thumbnail_test} COMMAND tst_${thumbnail_test})
+endforeach()

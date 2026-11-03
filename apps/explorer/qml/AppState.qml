@@ -138,7 +138,10 @@ QtObject {
 
     property bool showPreview: nativeAppState.showPreview
     property string viewMode: nativeAppState.viewMode
-    property alias previewsEnabled: previewObj.previewsEnabled
+    readonly property bool previewsEnabled: nativeAppState.previewsEnabled
+    readonly property string thumbnailPreparationMode: nativeAppState.thumbnailPreparationMode
+    function setPreviewsEnabled(enabled) { nativeAppState.previewsEnabled = enabled }
+    function setThumbnailPreparationMode(mode) { nativeAppState.setThumbnailPreparationMode(mode) }
     property real zoomLevel: nativeAppState.zoomLevel
 
     property alias deviceModel: deviceNetObj.deviceModel

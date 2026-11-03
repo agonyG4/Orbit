@@ -803,6 +803,38 @@ Rectangle {
                 onTriggered: AppState.showPreview = !AppState.showPreview
             }
 
+            SettingsAction {
+                label: "Mostrar conteúdo nos ícones"
+                icon: AppState.previewsEnabled ? "◉" : "○"
+                checked: AppState.previewsEnabled
+                onTriggered: AppState.setPreviewsEnabled(!AppState.previewsEnabled)
+            }
+
+            Text {
+                text: "PREPARAÇÃO DESTA PASTA"
+                color: Theme.textTer
+                font { pixelSize: 9; weight: Font.DemiBold; letterSpacing: 1.0 }
+                leftPadding: 10
+                topPadding: 8
+                bottomPadding: 2
+            }
+            Repeater {
+                model: [
+                    { label: "Automática, conforme o uso", mode: "automatic" },
+                    { label: "Sempre preparar", mode: "always" },
+                    { label: "Somente ao abrir", mode: "on-open" }
+                ]
+                SettingsAction {
+                    label: modelData.label
+                    icon: AppState.thumbnailPreparationMode === modelData.mode ? "●" : "○"
+                    checked: AppState.thumbnailPreparationMode === modelData.mode
+                    isEnabled: AppState.previewsEnabled && !AppState.loadingDir
+                        && !AppState.searchActive && !AppState.remoteDirectoryActive
+                        && AppState.currentPath.startsWith("/")
+                    onTriggered: AppState.setThumbnailPreparationMode(modelData.mode)
+                }
+            }
+
             Item { width: parent.width; height: 6 }
             Rectangle { width: parent.width; height: 1; color: Qt.rgba(1,1,1,0.07) }
 

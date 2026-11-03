@@ -135,6 +135,7 @@ void ExplorerSettingsController::bindNavigation(NavigationController *navigation
         return;
     }
 
+    m_navigation->setPreviews(m_settings.previewsEnabled);
     m_navigation->setShowHidden(m_settings.showHidden);
     m_navigation->setSortField(m_settings.sortField);
     m_navigation->setSortAscending(m_settings.sortAscending);
@@ -310,15 +311,17 @@ void ExplorerSettingsController::handleListingOptionsChanged()
         return;
     }
 
+    const bool previewsValueChanged = m_settings.previewsEnabled != m_navigation->previews();
     const bool sortFieldValueChanged = m_settings.sortField != m_navigation->sortField();
     const bool sortAscendingValueChanged = m_settings.sortAscending != m_navigation->sortAscending();
     const bool showHiddenValueChanged = m_settings.showHidden != m_navigation->showHidden();
     const bool foldersFirstValueChanged = m_settings.foldersFirst != m_navigation->foldersFirst();
     if (!sortFieldValueChanged && !sortAscendingValueChanged
-        && !showHiddenValueChanged && !foldersFirstValueChanged) {
+        && !showHiddenValueChanged && !foldersFirstValueChanged && !previewsValueChanged) {
         return;
     }
 
+    m_settings.previewsEnabled = m_navigation->previews();
     m_settings.sortField = m_navigation->sortField();
     m_settings.sortAscending = m_navigation->sortAscending();
     m_settings.showHidden = m_navigation->showHidden();

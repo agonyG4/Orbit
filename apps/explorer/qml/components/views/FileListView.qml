@@ -537,6 +537,7 @@ Item {
             readonly property var    itemEmblemNames: isHeaderRow ? [] : ModelAdapters.stringList(fileEmblemNames)
             readonly property int    modelRevision: AppState.fileModelRevision
             readonly property string livePreviewUrl: {
+                var revision = modelRevision
                 if (isHeaderRow || itemSourceIndex < 0 || itemSourceIndex >= AppState.fileModel.count)
                     return filePreviewUrl || ""
                 var item = AppState.fileModel.get(itemSourceIndex)
@@ -549,7 +550,7 @@ Item {
                                                     !itemIsDir &&
                                                     livePreviewUrl !== ""
             readonly property bool   hasPreview:  !isHeaderRow && livePreviewUrl !== ""
-            property url    activePreviewUrl: isHeaderRow ? "" : livePreviewUrl
+            property url    activePreviewUrl: isPreviewable ? livePreviewUrl : ""
             // Path whose preview pixels were last Ready; compared with itemPath so a reused row
             // never shows the previous file's pixels while a new preview loads.
             property string shownPreviewPath: ""
@@ -564,13 +565,13 @@ Item {
             ListView.onReused: {
                 activePreviewUrl = ""
                 if (!isHeaderRow)
-                    activePreviewUrl = Qt.binding(function(){ return livePreviewUrl })
+                    activePreviewUrl = Qt.binding(function(){ return row.isPreviewable ? row.livePreviewUrl : "" })
             }
             readonly property int    previewRequestSize: root.previewSize
             readonly property int    previewDisplaySize: Math.min(root.iconFrameSize, Math.round(root.iconFrameSize * 0.82))
             readonly property int    dragPreviewSize: Math.max(42, Math.round(root.iconFrameSize * 0.9))
             readonly property url    dragImageUrl: AstreaFiles.DragDropSupport.dragImageUrl(
-                                                    hasPreview && activePreviewUrl ? activePreviewUrl : "",
+                                                    isPreviewable && activePreviewUrl ? activePreviewUrl : "",
                                                    isHeaderRow ? Qt.resolvedUrl("") : AppState.richFileIconSource(itemPath, itemIsDir, itemExecutable, dragPreviewSize, itemIconName, itemIconNames, itemIconFileUrl, itemIconFileVersion, root.effectiveDpr))
 
             // Drag support
@@ -634,7 +635,7 @@ Item {
                             SDK.AstreaFileIcon {
                                 anchors.centerIn: parent
                                 // Keep the fallback hidden while the shown preview is only being replaced.
-                                visible: !row.hasPreview || !row.previewShown || previewImage.status === Image.Error
+                                visible: !row.isPreviewable || !row.previewShown || previewImage.status === Image.Error
                                 source: AppState.richFileIconSource(row.itemPath, row.itemIsDir, row.itemExecutable, root.iconFrameSize, row.itemIconName, row.itemIconNames, row.itemIconFileUrl, row.itemIconFileVersion, root.effectiveDpr)
                                 width: root.iconFrameSize; height: root.iconFrameSize
                                 asynchronous: false

@@ -33,6 +33,8 @@
 #include "controllers/file_operations_controller.h"
 #include "controllers/navigation_controller.h"
 #include "controllers/preview_controller.h"
+#include "controllers/thumbnail_preparation_controller.h"
+#include "services/thumbnail_preparation_policy.h"
 #include "controllers/open_with_controller.h"
 #include "controllers/portal_controller.h"
 #include "controllers/recent_controller.h"
@@ -308,6 +310,15 @@ int ExplorerApplication::run(int argc, char **argv)
     navigation.setPreviewController(&previewController);
     explorerSettingsController.bindNavigation(&navigation);
     explorerSettingsController.bindDeviceController(&devices);
+    ThumbnailPreparationPolicy thumbnailPolicy(
+        QDir(QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation))
+            .filePath(QStringLiteral("Astrea/explorer/thumbnail-preparation.json")),
+        {QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+         QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+         QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)});
+    thumbnailPolicy.load();
+    ThumbnailPreparationController thumbnailPreparation(
+        &backendClient, &previewController, &thumbnailPolicy, {}, &application);
     SidebarFavoritesController sidebarFavorites(&explorerSettingsController, &application);
     ArchiveController archive(&archiveOperationService, &navigation, &application);
     mark(QStringLiteral("services.archive.refresh_capabilities.begin"));
@@ -335,6 +346,7 @@ int ExplorerApplication::run(int argc, char **argv)
     appStateDependencies.selection = &selection;
     appStateDependencies.model = &directoryModel;
     appStateDependencies.preview = &previewController;
+    appStateDependencies.thumbnailPreparation = &thumbnailPreparation;
     appStateDependencies.settings = &explorerSettingsController;
     appStateDependencies.sidebarFavorites = &sidebarFavorites;
     appStateDependencies.archive = &archive;

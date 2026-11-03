@@ -32,6 +32,7 @@ private slots:
     void rejectsBrokenSymlinkFromThumbnailScheduling();
     void followsValidSymlinkForThumbnailScheduling();
     void disabledPreviewsBlockScheduling();
+    void selectedPanelStillSchedulesWhenGridPreviewsDisabled();
     void staleGenerationSamePathQueuesCurrentViewportAfterCompletion();
     void staleGenerationSamePathQueuesCurrentSelectedPreviewAfterCompletion();
     void disabledInFlightResultsDoNotHydrateOrPoisonEnabledLifecycle();
@@ -407,6 +408,30 @@ void PreviewControllerTest::disabledPreviewsBlockScheduling()
     controller.requestVisibleRange(0, 0, 128);
     QTest::qWait(80);
     QCOMPARE(client.utilityRequests().size(), 0);
+}
+
+void PreviewControllerTest::selectedPanelStillSchedulesWhenGridPreviewsDisabled()
+{
+    DirectoryModel model;
+    FakeRustBackendClient client;
+    const auto path = QStringLiteral("/fixture/movie.mp4");
+    model.applyEntries({previewEntry(path)}, 16);
+    PreviewController controller(&client, &model);
+    controller.beginGeneration(16, false);
+    controller.setEnabled(false);
+    controller.requestVisibleRange(0, 0, 128);
+    controller.requestSelectedPreview(path, 320);
+    QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 1, 1000);
+    QCOMPARE(client.utilityRequests().first().arguments, QStringList({"320", path}));
+    UtilityResult ready;
+    ready.operation = QStringLiteral("thumbnail-batch");
+    ready.data = QJsonObject {{QStringLiteral("items"), QJsonArray {QJsonObject {
+        {QStringLiteral("filePath"), path}, {QStringLiteral("sourceVersion"), QStringLiteral("0:0")},
+        {QStringLiteral("status"), QStringLiteral("ready")}, {QStringLiteral("cacheTier"), QStringLiteral("x-large")},
+        {QStringLiteral("previewUrl"), QStringLiteral("file:///cache/panel.png")}}}}};
+    client.completeUtility(1, ready);
+    DirectoryEntry updated;
+    QTRY_VERIFY(model.entryForPath(path, &updated) && !updated.filePreviewUrl.isEmpty());
 }
 
 void PreviewControllerTest::staleGenerationSamePathQueuesCurrentViewportAfterCompletion()

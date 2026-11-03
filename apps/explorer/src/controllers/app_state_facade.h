@@ -35,6 +35,7 @@ class NavigationController;
 class OpenWithController;
 class RecentController;
 class PreviewController;
+class ThumbnailPreparationController;
 class SelectionController;
 class SidebarFavoritesController;
 
@@ -44,6 +45,7 @@ struct AppStateFacadeDependencies
     SelectionController *selection = nullptr;
     DirectoryModel *model = nullptr;
     PreviewController *preview = nullptr;
+    ThumbnailPreparationController *thumbnailPreparation = nullptr;
 
     ExplorerSettingsController *settings = nullptr;
     SidebarFavoritesController *sidebarFavorites = nullptr;
@@ -119,6 +121,7 @@ class AppStateFacade final : public QObject
     Q_PROPERTY(bool fileModelFilling READ fileModelFilling NOTIFY loadingDirChanged)
     Q_PROPERTY(bool showPreview READ showPreview WRITE setShowPreview NOTIFY showPreviewChanged)
     Q_PROPERTY(bool previewsEnabled READ previewsEnabled WRITE setPreviewsEnabled NOTIFY previewsEnabledChanged)
+    Q_PROPERTY(QString thumbnailPreparationMode READ thumbnailPreparationMode NOTIFY thumbnailPreparationModeChanged)
     Q_PROPERTY(QString viewMode READ viewMode WRITE setViewMode NOTIFY viewModeChanged)
     Q_PROPERTY(QString sortField READ sortField WRITE setSortField NOTIFY sortFieldChanged)
     Q_PROPERTY(bool sortAsc READ sortAsc WRITE setSortAsc NOTIFY sortAscChanged)
@@ -250,6 +253,8 @@ public:
     bool fileModelFilling() const;
     bool showPreview() const;
     bool previewsEnabled() const;
+    QString thumbnailPreparationMode() const;
+    Q_INVOKABLE void setThumbnailPreparationMode(const QString &mode);
     QString viewMode() const;
     QString sortField() const;
     bool sortAsc() const;
@@ -557,6 +562,7 @@ signals:
     void fileModelRevisionChanged();
     void showPreviewChanged();
     void previewsEnabledChanged();
+    void thumbnailPreparationModeChanged();
     void viewModeChanged();
     void sortFieldChanged();
     void sortAscChanged();
@@ -601,6 +607,7 @@ private:
     SelectionController *m_selection = nullptr;
     DirectoryModel *m_model = nullptr;
     PreviewController *m_previewController = nullptr;
+    ThumbnailPreparationController *m_thumbnailPreparation = nullptr;
     ExplorerSettingsController *m_settingsController = nullptr;
     bool m_showPreview = false;
     SidebarFavoritesController *m_sidebarFavorites = nullptr;

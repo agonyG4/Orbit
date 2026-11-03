@@ -24,6 +24,7 @@
 #include "controllers/archive_controller.h"
 #include "controllers/app_state_facade.h"
 #include "controllers/preview_controller.h"
+#include "controllers/thumbnail_preparation_controller.h"
 
 using namespace Astrea::Explorer::Native::Backend;
 using namespace Astrea::Explorer::Native::Services;
@@ -40,6 +41,7 @@ private slots:
     void exposesTransactionalFavoriteModel();
     void exposesCoreQmlContract();
     void locksPublicQmlContract();
+    void routesAndPersistsFolderPreparationMode();
     void exposesResolverAndDialogCompatibility();
     void propagatesNavigationAndBackendFailure();
     void preservesSelectionAcrossModelRefresh();
@@ -405,6 +407,7 @@ void AppStateFacadeTest::locksPublicQmlContract()
         {"fileModelFilling", "bool", false},
         {"showPreview", "bool", true},
         {"previewsEnabled", "bool", true},
+        {"thumbnailPreparationMode", "QString", false},
         {"viewMode", "QString", true},
         {"sortField", "QString", true},
         {"sortAsc", "bool", true},
@@ -852,6 +855,32 @@ void AppStateFacadeTest::reportsDirectoryMetricsStartFailureImmediately()
     QCOMPARE(facade.directoryMetricsState(), QStringLiteral("failed"));
     QVERIFY(!facade.directoryMetricsError().isEmpty());
     QCOMPARE(facade.directoryMetricsRunning(), false);
+}
+
+void AppStateFacadeTest::routesAndPersistsFolderPreparationMode()
+{
+    QTemporaryDir directory;
+    FacadeFixture fixture;
+    ThumbnailPreparationPolicy policy(directory.filePath(QStringLiteral("policy.json")));
+    ThumbnailPreparationController preparation(&fixture.client, &fixture.preview, &policy);
+    auto dependencies = facadeDependencies(fixture);
+    dependencies.thumbnailPreparation = &preparation;
+    AppStateFacade facade(dependencies);
+    const auto request = facade.navigateTo(directory.path());
+    fixture.client.completeList(request, {});
+    QCOMPARE(facade.thumbnailPreparationMode(), QStringLiteral("automatic"));
+    QSignalSpy changed(&facade, &AppStateFacade::thumbnailPreparationModeChanged);
+    facade.setThumbnailPreparationMode(QStringLiteral("always"));
+    QCOMPARE(facade.thumbnailPreparationMode(), QStringLiteral("always"));
+    QVERIFY(!changed.isEmpty());
+    ThumbnailPreparationPolicy restored(directory.filePath(QStringLiteral("policy.json")));
+    QVERIFY(restored.load());
+    QCOMPARE(restored.mode(directory.path()), ThumbnailPreparationPolicy::Mode::Always);
+    facade.setThumbnailPreparationMode(QStringLiteral("invalid"));
+    QCOMPARE(facade.thumbnailPreparationMode(), QStringLiteral("always"));
+    facade.setPreviewsEnabled(false);
+    QVERIFY(!facade.previewsEnabled());
+    QCOMPARE(facade.thumbnailPreparationMode(), QStringLiteral("always"));
 }
 
 void AppStateFacadeTest::exposesResolverAndDialogCompatibility()
