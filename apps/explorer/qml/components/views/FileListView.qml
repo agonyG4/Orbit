@@ -651,7 +651,6 @@ Item {
                                 anchors.centerIn: parent
                                 visible: row.isPreviewable && row.previewShown && status !== Image.Error
                                 width: row.previewDisplaySize; height: row.previewDisplaySize
-                                source: row.activePreviewUrl
                                 asynchronous: true
                                 cache: true
                                 retainWhileLoading: true
@@ -663,6 +662,24 @@ Item {
                                 mipmap: true
                                 fillMode: Image.PreserveAspectFit
                                 sourceSize: Qt.size(root.previewPhysicalSize, root.previewPhysicalSize)
+                                function reload() {
+                                    const preview = row.activePreviewUrl.toString()
+                                    const physicalSize = root.previewPhysicalSize
+                                    asynchronous = preview === ""
+                                        || !AppState.canLoadThumbnailSynchronously(row.activePreviewUrl, physicalSize)
+                                    sourceSize = Qt.size(physicalSize, physicalSize)
+                                    source = preview !== "" ? "image://astrea-thumbnails/" + encodeURIComponent(preview) : ""
+                                }
+                                Component.onCompleted: reload()
+                                Connections {
+                                    target: row
+                                    function onActivePreviewUrlChanged() { previewImage.reload() }
+                                }
+                                Connections {
+                                    target: root
+                                    function onPreviewPhysicalSizeChanged() { previewImage.reload() }
+                                }
+
                             }
 
                             Repeater {

@@ -810,7 +810,7 @@ class ExplorerIconRenderingRegressionTests(unittest.TestCase):
         self.assertIn("iconSourceForNames({iconName}", facade)
         self.assertIn("symbolicIconSourceForNames({iconName}", facade)
 
-    def test_theme_images_are_synchronous_but_thumbnails_remain_async(self):
+    def test_theme_images_are_synchronous(self):
         for relative in [
             "components/views/FileIconView.qml",
             "components/views/FileListView.qml",
@@ -824,14 +824,8 @@ class ExplorerIconRenderingRegressionTests(unittest.TestCase):
                         encoding="utf-8"
                     )
                 self.assertIn("asynchronous: false", source)
-        icon_view = (APP_ROOT / "components/views/FileIconView.qml").read_text(encoding="utf-8")
-        self.assertIn("const preview = tile.activePreviewUrl.toString()", icon_view)
-        self.assertIn(
-            "asynchronous = preview === \"\"\n                                        || (!AppState.isThumbnailCached(tile.activePreviewUrl, physicalSize)\n                                            && !(AppState.covering && cachedTier))",
-            icon_view,
-        )
-        # Only cached XDG tiles decode on the GUI thread, and only while a cover waits; direct originals stay async.
-        self.assertIn("const cachedTier = preview.indexOf(\"cacheTier=\") >= 0", icon_view)
+        # Thumbnail loading policy is covered by the real Qt provider and
+        # grid/list cold-cache and eviction tests in tst_icon_view_runtime.
 
     def test_theme_icon_fallbacks_retain_cached_image_while_loading(self):
         for relative in [

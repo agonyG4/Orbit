@@ -529,6 +529,7 @@ QtObject {
     function requestVisibleThumbnailRange(firstIndex, lastIndex, physicalTarget) {
         preview.requestVisibleThumbnailRange(firstIndex, lastIndex, physicalTarget)
     }
+    function canLoadThumbnailSynchronously(previewUrl, physicalSize) { return preview.canLoadThumbnailSynchronously(previewUrl, physicalSize) }
     function isThumbnailCached(previewUrl, physicalSize) { return preview.isThumbnailCached(previewUrl, physicalSize) }
     function requestSelectedThumbnail(filePath, physicalTarget) {
         preview.requestSelectedThumbnail(filePath, physicalTarget)

@@ -61,6 +61,11 @@ QtObject {
             bridge.requestVisibleThumbnailRange(
                 firstIndex || 0, lastIndex || firstIndex || 0, physicalTarget || 128)
     }
+    function canLoadThumbnailSynchronously(previewUrl, physicalSize) {
+        return bridge && typeof bridge.canLoadThumbnailSynchronously === "function"
+            ? bridge.canLoadThumbnailSynchronously(previewUrl || "", physicalSize || 128)
+            : false
+    }
     function isThumbnailCached(previewUrl, physicalSize) {
         return bridge && typeof bridge.isThumbnailCached === "function"
             ? bridge.isThumbnailCached(previewUrl || "", physicalSize || 128)

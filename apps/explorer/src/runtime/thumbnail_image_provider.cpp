@@ -7,6 +7,7 @@
 #include <QImageReader>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QUrlQuery>
 
 namespace Astrea::Explorer::Native::Runtime {
 
@@ -59,6 +60,25 @@ bool ThumbnailImageProvider::contains(const QUrl &source, const QSize &requested
     auto &cache = decodedCache();
     QMutexLocker lock(&cache.mutex);
     return cache.images.contains(cacheKey(source, file, requestedSize));
+}
+
+bool ThumbnailImageProvider::canLoadSynchronously(const QUrl &source, const QSize &requestedSize)
+{
+    if (contains(source, requestedSize))
+        return true;
+    const QString tier = QUrlQuery(source).queryItemValue(QStringLiteral("cacheTier"));
+    if (tier != QStringLiteral("normal") && tier != QStringLiteral("large")
+        && tier != QStringLiteral("x-large") && tier != QStringLiteral("xx-large"))
+        return false;
+    QFileInfo file;
+    // Only bounded cached PNGs may use the immediate path. Original photos and
+    // unusually large/corrupt cache entries keep decoding on the loader thread.
+    if (!resolveLocalSource(source, &file) || file.size() <= 0 || file.size() > 1024 * 1024)
+        return false;
+    QImageReader reader(file.absoluteFilePath());
+    const QSize extent = reader.size();
+    return reader.format() == "png" && extent.width() > 0 && extent.height() > 0
+        && extent.width() <= 1024 && extent.height() <= 1024;
 }
 
 QImage ThumbnailImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)

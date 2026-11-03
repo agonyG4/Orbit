@@ -1,6 +1,7 @@
 #include <functional>
 
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -23,6 +24,7 @@ class NavigationControllerTest final : public QObject
 private slots:
     void rejectsLateNavigationResult();
     void returningToDirectoryRestoresHydratedEntriesImmediately();
+    void refreshRetainsBetterCachedThumbnail();
     void refreshedSourceDropsCachedThumbnail();
     void directoryCacheSeparatesListingOptions();
     void failedRefreshInvalidatesCachedDirectory();
@@ -160,6 +162,86 @@ void NavigationControllerTest::refreshedSourceDropsCachedThumbnail()
     client.completeList(refresh, {entry});
     QTRY_COMPARE(model.get(0).value(QStringLiteral("fileSize")).toLongLong(), 200);
     QVERIFY(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl().isEmpty());
+}
+
+void NavigationControllerTest::refreshRetainsBetterCachedThumbnail()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    const QString sourcePath = directory.filePath(QStringLiteral("photo.jpg"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write("source image"), qint64(12));
+    source.close();
+
+    const QString thumbnailPath = directory.filePath(QStringLiteral("thumbnail.png"));
+    QFile thumbnail(thumbnailPath);
+    QVERIFY(thumbnail.open(QIODevice::WriteOnly));
+    QCOMPARE(thumbnail.write("cached thumbnail"), qint64(16));
+    thumbnail.close();
+
+    auto entry = navigationEntry(QStringLiteral("photo.jpg"), sourcePath);
+    entry.fileSize = QFileInfo(sourcePath).size();
+    entry.fileModified = QFileInfo(sourcePath).lastModified();
+    entry.filePreviewUrl = QUrl::fromLocalFile(sourcePath);
+    entry.filePreviewTier = QStringLiteral("direct");
+
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    const auto first = navigation.navigateTo(directory.path());
+    client.completeList(first, {entry});
+    QTRY_VERIFY(!navigation.loading());
+
+    QUrl retainedThumbnail = QUrl::fromLocalFile(thumbnailPath);
+    retainedThumbnail.setQuery(QStringLiteral("cacheTier=large"));
+    QVERIFY(model.updatePreview(sourcePath, retainedThumbnail, model.generation()));
+
+    const auto elsewhere = navigation.navigateTo(directory.filePath(QStringLiteral("elsewhere")));
+    client.completeList(elsewhere, {});
+    QTRY_VERIFY(!navigation.loading());
+
+    const auto refresh = navigation.navigateTo(directory.path());
+    QCOMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), retainedThumbnail);
+    QVERIFY(refresh != 0);
+
+    // The source metadata still matches, but a fresh listing names the original image directly.
+    client.completeList(refresh, {
+        entry,
+        navigationEntry(QStringLiteral("new.txt"), directory.filePath(QStringLiteral("new.txt")))});
+    QTRY_COMPARE(model.count(), 2);
+    QCOMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), retainedThumbnail);
+
+    const QString higherTierPath = directory.filePath(QStringLiteral("higher-tier.png"));
+    QFile higherTierFile(higherTierPath);
+    QVERIFY(higherTierFile.open(QIODevice::WriteOnly));
+    QCOMPARE(higherTierFile.write("higher tier"), qint64(11));
+    higherTierFile.close();
+    QUrl higherTier = QUrl::fromLocalFile(higherTierPath);
+    higherTier.setQuery(QStringLiteral("cacheTier=x-large"));
+    auto higherTierEntry = entry;
+    higherTierEntry.filePreviewUrl = higherTier;
+    higherTierEntry.filePreviewTier = QStringLiteral("x-large");
+
+    const auto betterRefresh = navigation.refreshCurrentFolder();
+    client.completeList(betterRefresh, {higherTierEntry});
+    QTRY_COMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), higherTier);
+
+    // A missing old cache file must not replace a fresh direct source URL.
+    QVERIFY(QFile::remove(higherTierPath));
+    const auto leave = navigation.navigateTo(directory.filePath(QStringLiteral("elsewhere")));
+    client.completeList(leave, {});
+    QTRY_VERIFY(!navigation.loading());
+    const auto returnToFolder = navigation.navigateTo(directory.path());
+    QVERIFY(returnToFolder != 0);
+    client.completeList(returnToFolder, {
+        entry,
+        navigationEntry(QStringLiteral("another.txt"), directory.filePath(QStringLiteral("another.txt")))});
+    QTRY_COMPARE(model.count(), 2);
+    QCOMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), entry.filePreviewUrl);
 }
 
 void NavigationControllerTest::directoryCacheSeparatesListingOptions()

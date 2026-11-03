@@ -14,6 +14,8 @@ public:
 
     // True when requestImage would return decoded pixels from the shared cache.
     static bool contains(const QUrl &source, const QSize &requestedSize);
+    // Resident pixels or a small, dimension-bounded standard-cache PNG.
+    static bool canLoadSynchronously(const QUrl &source, const QSize &requestedSize);
 };
 
 } // namespace Astrea::Explorer::Native::Runtime

@@ -10,6 +10,7 @@ class DirectoryModelTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void hydratedThumbnailRetainsItsActualCacheTier();
     void exposesLegacyRolesAndValues();
     void exposesQmlListModelCompatibility();
     void startsEmpty();
@@ -380,6 +381,21 @@ void DirectoryModelTest::looksUpEntryByPath()
     QCOMPARE(actual.fileName, expected.fileName);
     QCOMPARE(actual.fileUrl, expected.fileUrl);
     QVERIFY(!model.entryForPath(QStringLiteral("/tmp/missing.txt"), &actual));
+}
+
+void DirectoryModelTest::hydratedThumbnailRetainsItsActualCacheTier()
+{
+    DirectoryModel model;
+    DirectoryEntry entry;
+    entry.filePath = QStringLiteral("/fixture/photo.png");
+    entry.filePreviewTier = QStringLiteral("direct");
+    model.applyEntries({entry}, 1);
+    QSignalSpy changed(&model, &DirectoryModel::dataChanged);
+    QVERIFY(model.updatePreview(entry.filePath, QUrl(QStringLiteral("file:///cache/large/page.png?cacheTier=large")), 1));
+    DirectoryEntry updated;
+    QVERIFY(model.entryForPath(entry.filePath, &updated));
+    QCOMPARE(updated.filePreviewTier, QStringLiteral("large"));
+    QVERIFY(!changed.isEmpty());
 }
 
 QTEST_MAIN(DirectoryModelTest)

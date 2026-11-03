@@ -1752,6 +1752,11 @@ bool AppStateFacade::isThumbnailCached(const QUrl &previewUrl, int physicalSize)
     return Runtime::ThumbnailImageProvider::contains(previewUrl, QSize(physicalSize, physicalSize));
 }
 
+bool AppStateFacade::canLoadThumbnailSynchronously(const QUrl &previewUrl, int physicalSize) const
+{
+    return Runtime::ThumbnailImageProvider::canLoadSynchronously(previewUrl, QSize(physicalSize, physicalSize));
+}
+
 void AppStateFacade::traceStartupMilestone(const QString &milestone) const
 {
     Runtime::StartupTrace::mark(milestone);

@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QtTest>
 #include "runtime/thumbnail_image_provider.h"
 
@@ -15,6 +16,8 @@ private slots:
     void respectsVersionSizeAndMemoryBudget();
     void changedThumbnailInvalidatesDecodedPixels();
     void cachedLookupMatchesRequestedSize();
+    void boundedDiskThumbnailsCanLoadSynchronously();
+    void unboundedOrOriginalInputsStayAsynchronous();
 };
 
 QUrl sourceUrl(const QString &file, const QString &version = QStringLiteral("1"))
@@ -109,6 +112,38 @@ void ThumbnailImageProviderTest::cachedLookupMatchesRequestedSize()
     QVERIFY(ThumbnailImageProvider::contains(url, QSize(32, 32)));
     QVERIFY(!ThumbnailImageProvider::contains(url, QSize(16, 16)));
     QVERIFY(!ThumbnailImageProvider::contains(QUrl(QStringLiteral("https://example.com/x.png")), QSize(32, 32)));
+}
+
+void ThumbnailImageProviderTest::boundedDiskThumbnailsCanLoadSynchronously()
+{
+    QTemporaryDir directory;
+    const auto file = directory.filePath(QStringLiteral("cached-page.png"));
+    QImage image(256, 128, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(file));
+    auto url = sourceUrl(file);
+    url.setQuery(QStringLiteral("sourceVersion=1&cacheTier=large"));
+    ThumbnailImageProvider provider;
+    QVERIFY(!ThumbnailImageProvider::contains(url, QSize(256, 256)));
+    QVERIFY(ThumbnailImageProvider::canLoadSynchronously(url, QSize(256, 256)));
+}
+
+void ThumbnailImageProviderTest::unboundedOrOriginalInputsStayAsynchronous()
+{
+    QTemporaryDir directory;
+    const auto file = directory.filePath(QStringLiteral("image.png"));
+    QImage image(2048, 2048, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(file));
+    auto url = sourceUrl(file);
+    ThumbnailImageProvider provider;
+    QVERIFY(!ThumbnailImageProvider::canLoadSynchronously(url, QSize(256, 256)));
+    url.setQuery(QStringLiteral("cacheTier=large"));
+    QVERIFY(!ThumbnailImageProvider::canLoadSynchronously(url, QSize(256, 256)));
+    QFile broken(directory.filePath(QStringLiteral("broken.png")));
+    QVERIFY(broken.open(QIODevice::WriteOnly)); broken.write("broken PNG"); broken.close();
+    auto invalid = sourceUrl(broken.fileName()); invalid.setQuery(QStringLiteral("cacheTier=large"));
+    QVERIFY(!ThumbnailImageProvider::canLoadSynchronously(invalid, QSize(256, 256)));
 }
 
 QTEST_GUILESS_MAIN(ThumbnailImageProviderTest)

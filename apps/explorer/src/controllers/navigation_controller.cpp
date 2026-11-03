@@ -1,15 +1,62 @@
 #include "controllers/navigation_controller.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QVariantMap>
 #include <QUrl>
+#include <QUrlQuery>
 
 #include "controllers/preview_controller.h"
 #include "runtime/startup_trace.h"
 
 namespace Astrea::Explorer::Native::Backend {
+
+namespace {
+
+int previewTierRank(const QString &tier)
+{
+    if (tier == QStringLiteral("normal")) {
+        return 128;
+    }
+    if (tier == QStringLiteral("large")) {
+        return 256;
+    }
+    if (tier == QStringLiteral("x-large")) {
+        return 512;
+    }
+    if (tier == QStringLiteral("xx-large")) {
+        return 1024;
+    }
+    return 0;
+}
+
+QString previewTier(const QUrl &url, const QString &fallback)
+{
+    const QUrlQuery query(url);
+    if (query.hasQueryItem(QStringLiteral("cacheTier"))) {
+        const QString tier = query.queryItemValue(QStringLiteral("cacheTier"));
+        if (tier == QStringLiteral("normal") || tier == QStringLiteral("large")
+            || tier == QStringLiteral("x-large") || tier == QStringLiteral("xx-large")
+            || tier == QStringLiteral("direct")) {
+            return tier;
+        }
+    }
+    return fallback;
+}
+
+int previewTierRank(const QUrl &url, const QString &fallback)
+{
+    return previewTierRank(previewTier(url, fallback));
+}
+
+bool hasLocalCachedPreview(const QUrl &url)
+{
+    return url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile();
+}
+
+} // namespace
 
 NavigationController::NavigationController(
     IRustBackendClient *client,
@@ -1027,14 +1074,19 @@ void NavigationController::handleListReady(
         }
         for (auto &entry : refreshed) {
             const auto old = previous.constFind(entry.filePath);
-            if (old != previous.cend() && !entry.fileRemote && !entry.fileMetadataLimited
-                && entry.fileIsDir == old->fileIsDir
+            const bool sourceUnchanged = old != previous.cend() && !entry.fileRemote
+                && !entry.fileMetadataLimited && entry.fileIsDir == old->fileIsDir
                 && entry.fileIsSymlink == old->fileIsSymlink
                 && entry.fileSymlinkBroken == old->fileSymlinkBroken
-                && entry.fileModified == old->fileModified && entry.fileSize == old->fileSize
-                && entry.filePreviewUrl.isEmpty()) {
+                && entry.fileModified == old->fileModified && entry.fileSize == old->fileSize;
+            const bool missingFreshPreview = entry.filePreviewUrl.isEmpty();
+            const bool wouldDowngrade = sourceUnchanged && !missingFreshPreview
+                && previewTierRank(old->filePreviewUrl, old->filePreviewTier)
+                    > previewTierRank(entry.filePreviewUrl, entry.filePreviewTier)
+                && hasLocalCachedPreview(old->filePreviewUrl);
+            if (sourceUnchanged && (missingFreshPreview || wouldDowngrade)) {
                 entry.filePreviewUrl = old->filePreviewUrl;
-                entry.filePreviewTier = old->filePreviewTier;
+                entry.filePreviewTier = previewTier(old->filePreviewUrl, old->filePreviewTier);
             }
         }
     }

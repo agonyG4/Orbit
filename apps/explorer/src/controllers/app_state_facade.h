@@ -457,6 +457,7 @@ public:
         int lastIndex,
         int physicalTarget);
     Q_INVOKABLE bool isThumbnailCached(const QUrl &previewUrl, int physicalSize) const;
+    Q_INVOKABLE bool canLoadThumbnailSynchronously(const QUrl &previewUrl, int physicalSize) const;
     // Startup trace only (ASTREA_EXPLORER_STARTUP_TRACE=1): prints one line per call.
     Q_INVOKABLE void traceStartupMilestone(const QString &milestone) const;
     Q_INVOKABLE void requestSelectedThumbnail(

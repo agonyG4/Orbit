@@ -572,7 +572,7 @@ pub fn preview_url(path: &Path, is_dir: bool, modified_ms: i64, size: u64) -> St
     String::new()
 }
 
-/// Returns the first valid cached XDG thumbnail tier (large, x-large, then normal) for a local previewable file.
+/// Returns the first valid cached XDG thumbnail tier (large, x-large, normal, then xx-large).
 /// Validity is checked from the PNG header only, so the listing stays cheap. Returns the tier name and preview URL.
 pub(crate) fn listing_cached_preview(
     root: &Path,
@@ -592,6 +592,7 @@ pub(crate) fn listing_cached_preview(
         ThumbnailTier::Large,
         ThumbnailTier::XLarge,
         ThumbnailTier::Normal,
+        ThumbnailTier::XXLarge,
     ] {
         let candidate = tier_path(root, tier, &uri);
         if read_valid_thumbnail_header(&candidate, &uri, version).is_ok() {
@@ -1782,6 +1783,19 @@ mod listing_preview_tests {
         let (modified_ms, size) = millis(&source);
         assert!(listing_cached_preview(&cache, &source, modified_ms, size).is_some());
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn listing_reuses_xxlarge_when_no_smaller_cache_tier_exists() {
+        let root = fixture_root("xxlarge");
+        let cache = root.join("cache");
+        let source = root.join("photo.png");
+        fixture_png(&source);
+        cache_thumbnail(&source, &cache, ThumbnailTier::XXLarge);
+        let (modified_ms, size) = millis(&source);
+        let preview = listing_cached_preview(&cache, &source, modified_ms, size);
+        assert_eq!(preview.as_ref().map(|(tier, _)| *tier), Some("xx-large"));
         let _ = fs::remove_dir_all(root);
     }
 

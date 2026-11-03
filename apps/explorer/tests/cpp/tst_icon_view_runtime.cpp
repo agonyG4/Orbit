@@ -254,6 +254,8 @@ private slots:
     void largeDateGroupHasBoundedLiveTilesDuringScroll();
     void thumbnailArrivalPreservesExistingTile();
     void returningToCachedFolderKeepsThumbnailsReady();
+    void diskCachedThumbnailIsReadyWithoutThemeFrame_data();
+    void diskCachedThumbnailIsReadyWithoutThemeFrame();
     void returningAfterResizeKeepsGridAtTop();
     void returningAfterResizeKeepsLongGridInRange();
     void returningToWindowedKeepsGridAtTop();
@@ -417,6 +419,51 @@ void IconViewRuntimeTest::returningToCachedFolderKeepsThumbnailsReady()
     QVERIFY2(stableTile, "Backend refresh recreated the thumbnail tile");
     QCOMPARE(tileForIndex(view, 0), stableTile.data());
     QCOMPARE(thumbnailImage(stableTile)->property("status").toInt(), 1);
+}
+
+void IconViewRuntimeTest::diskCachedThumbnailIsReadyWithoutThemeFrame_data()
+{
+    QTest::addColumn<QString>("viewFile");
+    QTest::newRow("icons") << QStringLiteral("FileIconView.qml");
+    QTest::newRow("list") << QStringLiteral("FileListView.qml");
+}
+
+void IconViewRuntimeTest::diskCachedThumbnailIsReadyWithoutThemeFrame()
+{
+    QFETCH(QString, viewFile);
+    QTemporaryDir directory;
+    auto url = writePng(directory, QStringLiteral("page.png"), Qt::blue);
+    url.setQuery(QStringLiteral("sourceVersion=123:42&cacheTier=large"));
+    auto entry = fixtureEntries(1).first();
+    entry.fileName = QStringLiteral("document.pdf");
+    entry.filePath = QStringLiteral("/fixture/document.pdf");
+    entry.filePreviewUrl = url;
+    entry.filePreviewTier = QStringLiteral("large");
+    ViewFixture fixture;
+    auto *view = fixture.loadEntries({entry}, viewFile);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QCoreApplication::processEvents();
+    QQuickItem *tile = tileForIndex(view, 0);
+    QVERIFY(tile);
+    QQuickItem *preview = thumbnailImage(tile);
+    // Grid and list must use the shared provider and bounded disk-cache path.
+    QVERIFY(preview);
+    QVERIFY2(!preview->property("asynchronous").toBool(), "Cached PDF was queued behind asynchronous original decodes");
+    QCOMPARE(preview->property("status").toInt(), 1);
+    const auto away = fixture.navigation.navigateTo(QStringLiteral("/other"));
+    auto folder = fixtureEntries(1).first(); folder.filePath = QStringLiteral("/other/folder"); folder.fileIsDir = true;
+    fixture.client.completeList(away, {folder});
+    QCoreApplication::processEvents();
+    QQuickPixmap::purgeCache();
+    { Astrea::Explorer::Native::Runtime::ThumbnailImageProvider evict(0); }
+    Astrea::Explorer::Native::Runtime::ThumbnailImageProvider restoreBudget;
+    QVERIFY(!Astrea::Explorer::Native::Runtime::ThumbnailImageProvider::contains(url, QSize(128, 128)));
+    fixture.navigation.navigateTo(QStringLiteral("/fixture"));
+    QCoreApplication::processEvents();
+    tile = tileForIndex(view, 0); QVERIFY(tile);
+    preview = thumbnailImage(tile); QVERIFY(preview);
+    QVERIFY(!preview->property("asynchronous").toBool());
+    QCOMPARE(preview->property("status").toInt(), 1);
 }
 
 void IconViewRuntimeTest::returningAfterResizeKeepsGridAtTop()

@@ -27,7 +27,11 @@ already hydrated icons and thumbnail URLs. On return, it restores the snapshot
 in the current generation immediately and re-lists the directory in the
 background. The visible view stays available rather than clearing to Loading.
 Fresh results replace the listing; thumbnail URLs survive only when the path,
-mtime, size and symlink state still match. Listing errors clear the snapshot.
+mtime, size and symlink state still match. An existing higher-tier cached
+thumbnail is kept when fresh metadata offers an original-image URL or a lower
+tier, preventing a cache-to-original downgrade and redundant decoding. Higher
+incoming tiers and changed sources still replace it; a deleted old cache file
+cannot override a fresh nonempty URL. Listing errors clear the snapshot.
 
 The cache is partitioned by path, hidden-file preference, sort order, folders
 first and thumbnail preference. It retains at most eight directories and
@@ -49,9 +53,14 @@ Ctrl+wheel is intercepted for zoom; no tile-height multipliers override the
 system scroll distance.
 
 `ThumbnailImageProvider` keeps a process-wide, least-recently-used cache of
-decoded QImages with a 64 MiB cost limit. Misses decode asynchronously. The
-view asks `AppState.isThumbnailCached` and loads cached thumbnails
-synchronously, so a returning row shows its thumbnail without a Loading frame.
+decoded QImages with a 64 MiB cost limit. Misses decode asynchronously. Both grid and list use the same provider. The view asks
+`AppState.canLoadThumbnailSynchronously`: resident pixels and bounded standard
+cache PNGs can load immediately, including after a process restart or memory
+cache eviction. Disk candidates must carry a recognized cacheTier, be PNGs no
+larger than 1 MiB and at most 1024 pixels per dimension. Other originals, large
+or invalid cache candidates keep decoding asynchronously. This removes the
+loader-queue delay for already generated small thumbnails without putting
+full-resolution photo decoding on the GUI thread.
 The key includes the full versioned thumbnail URL, PNG mtime/size and physical
 decode size. A returning row can reuse decoded pixels even after Qt releases
 its delegate. Changed sources and decode sizes cannot reuse an older image.
@@ -306,3 +315,28 @@ background traversal. Explicit folder modes do not bypass those eligibility
 checks. The main view keeps its existing on-demand behavior for other folders.
 Disabling thumbnails cancels queued/scanning background work; a completed scan
 from the disabled lifecycle is discarded. No second thumbnail cache is created.
+
+## Restoration regressions (2026-11-03)
+
+Cold restart previously queued ready PDF PNGs on the asynchronous loader unless
+a cold-navigation cover happened to be active. Returning directory refreshes
+could also replace a better cached image URL with a nonempty direct-original
+URL. Hydration discarded filePreviewTier, causing avoidable thumbnail-batch
+requests in a new generation. Those three boundaries now retain and reuse the
+available representation. Initial cache lookup also accepts an xx-large-only
+entry; it no longer falls back to the original solely because no smaller tier
+exists.
+
+Regression tests exercise cold disk-only PDFs and return visits after evicting
+both Qt's unreferenced pixmaps and the provider's decoded cache, in grid and
+list. They also cover changed sources, missing old thumbnails, bounded PNG
+admission, asynchronous originals and acceptance of a higher-resolution result.
+No additional startup delay or larger RAM budget is used to hide the issue.
+
+Reference comparison: Nautilus' nautilus-image.c uses a per-file texture cache,
+checks source mtime before reuse and consults the disk thumbnail cache before
+creation. Its widget distinguishes loading attributes, loading a thumbnail and
+fallback states. Explorer retains its existing Qt provider and byte budget;
+the same useful principle is applied at the listing/decode boundary: preserve
+valid representations and avoid returning to an original unnecessarily.
+https://github.com/GNOME/nautilus/blob/main/src/nautilus-image.c

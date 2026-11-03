@@ -1,4 +1,5 @@
 #include "models/directory_model.h"
+#include <QUrlQuery>
 
 #include <QDateTime>
 #include <QSet>
@@ -463,8 +464,12 @@ bool DirectoryModel::updatePreview(
         }
 
         entry.filePreviewUrl = previewUrl;
-        // The listing's tier described the URL it named; a replaced URL is no longer that tier.
-        entry.filePreviewTier.clear();
+        // Carry the actual result tier across navigation generations. Keeping the
+        // listing's old tier (or losing it) would schedule an unnecessary upgrade.
+        const QString tier = QUrlQuery(previewUrl).queryItemValue(QStringLiteral("cacheTier"));
+        entry.filePreviewTier = (tier == QStringLiteral("normal") || tier == QStringLiteral("large")
+            || tier == QStringLiteral("x-large") || tier == QStringLiteral("xx-large")
+            || tier == QStringLiteral("direct")) ? tier : QString();
         const QModelIndex modelIndex = index(row, 0);
         emit dataChanged(modelIndex, modelIndex, {FilePreviewUrlRole});
         emit contentChanged();
