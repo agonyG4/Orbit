@@ -26,6 +26,14 @@ private slots:
     void reconcilesSelectionByStablePath();
     void removesSelectedPathsAfterReplacement();
     void selectsDuplicateNamesByPath();
+    void repeatedSelectionDoesNotEmitSignals();
+    void selectsPendingPathAfterModelRefresh();
+    void pendingSelectionReplacesPreviousSelectionAtomically();
+    void discardsPendingSelectionOutsideCurrentFolder();
+    void preservesUnicodeSelectionAcrossThumbnailUpdates();
+    void thumbnailUpdateClearsAnchorAfterLastItemIsDeselected();
+    void preservesLeadingUnicodeBomInFileNames();
+    void dropsUnresolvedRowSelectionAfterRefresh();
     void exposesFacadeToQmlEngine();
 };
 
@@ -196,6 +204,147 @@ void SelectionControllerTest::selectsDuplicateNamesByPath()
     QVERIFY(!selection.isPathSelected(QStringLiteral("/one/report.txt")));
     QCOMPARE(selection.selectedPaths(), QStringList({QStringLiteral("/two/report.txt")}));
     QCOMPARE(selection.selectedFiles(), QStringList({QStringLiteral("report.txt")}));
+}
+
+void SelectionControllerTest::repeatedSelectionDoesNotEmitSignals()
+{
+    DirectoryModel model;
+    QVERIFY(model.applyEntries(selectionEntries(), 1));
+    SelectionController selection(&model);
+    QSignalSpy selectionSpy(&selection, &SelectionController::selectionChanged);
+    QSignalSpy filesSpy(&selection, &SelectionController::selectedFilesChanged);
+
+    selection.handleSelection(QStringLiteral("two.txt"), 1, false, false, false);
+    QCOMPARE(selectionSpy.count(), 1);
+    QCOMPARE(filesSpy.count(), 1);
+
+    selection.handleSelection(QStringLiteral("two.txt"), 1, false, false, false);
+    QCOMPARE(selectionSpy.count(), 1);
+    QCOMPARE(filesSpy.count(), 1);
+}
+
+void SelectionControllerTest::selectsPendingPathAfterModelRefresh()
+{
+    DirectoryModel model;
+    SelectionController selection(&model);
+    selection.selectPathWhenAvailable(QStringLiteral("/fixture/two.txt"));
+
+    QVERIFY(model.applyEntries(selectionEntries(), 1));
+
+    QCOMPARE(selection.selectedPaths(), QStringList({QStringLiteral("/fixture/two.txt")}));
+    QCOMPARE(selection.selectedFiles(), QStringList({QStringLiteral("two.txt")}));
+    QCOMPARE(selection.selectedFile(), QStringLiteral("two.txt"));
+}
+
+void SelectionControllerTest::pendingSelectionReplacesPreviousSelectionAtomically()
+{
+    DirectoryModel model;
+    QVERIFY(model.applyEntries(selectionEntries(), 1));
+    SelectionController selection(&model);
+    selection.selectByPath(QStringLiteral("/fixture/one.txt"));
+    selection.selectPathWhenAvailable(QStringLiteral("/fixture/new.txt"));
+    QSignalSpy selectionSpy(&selection, &SelectionController::selectionChanged);
+    connect(&selection, &SelectionController::selectedFileChanged, this, [&selection] {
+        QCOMPARE(selection.selectedFile(), QStringLiteral("new.txt"));
+        QCOMPARE(selection.selectedPaths(), QStringList({QStringLiteral("/fixture/new.txt")}));
+    });
+
+    QVERIFY(model.applyEntries(
+        {selectionEntry(QStringLiteral("new.txt"), QStringLiteral("/fixture/new.txt"))}, 2));
+
+    QCOMPARE(selectionSpy.count(), 1);
+    QCOMPARE(selection.lastSelectedIndex(), 0);
+}
+
+void SelectionControllerTest::discardsPendingSelectionOutsideCurrentFolder()
+{
+    DirectoryModel model;
+    SelectionController selection(&model);
+    selection.selectPathWhenAvailable(QStringLiteral("/previous/new.txt"));
+    selection.discardPendingSelectOutside(QStringLiteral("/current"));
+    QVERIFY(model.applyEntries(
+        {selectionEntry(QStringLiteral("new.txt"), QStringLiteral("/previous/new.txt"))}, 1));
+    QVERIFY(selection.selectedPaths().isEmpty());
+
+    selection.selectPathWhenAvailable(QStringLiteral("/current/new.txt"));
+    selection.discardPendingSelectOutside(QStringLiteral("/current/./"));
+    QVERIFY(model.applyEntries(
+        {selectionEntry(QStringLiteral("new.txt"), QStringLiteral("/current/new.txt"))}, 2));
+    QCOMPARE(selection.selectedPaths(), QStringList({QStringLiteral("/current/new.txt")}));
+}
+
+void SelectionControllerTest::preservesUnicodeSelectionAcrossThumbnailUpdates()
+{
+    const QString name = QString::fromUtf8("ação-二-🌙.png");
+    const QString path = QStringLiteral("/fixture/") + name;
+    DirectoryModel model;
+    QVERIFY(model.applyEntries({selectionEntry(name, path)}, 1));
+    SelectionController selection(&model);
+    selection.selectByPath(path);
+    QSignalSpy selectionSpy(&selection, &SelectionController::selectionChanged);
+
+    QVERIFY(model.updatePreview(path, QUrl(QStringLiteral("file:///cache/preview.png")), 1));
+
+    QCOMPARE(selection.selectedFile(), name);
+    QCOMPARE(selection.selectedFiles(), QStringList({name}));
+    QCOMPARE(selection.selectedPaths(), QStringList({path}));
+    QVERIFY(selection.isSelected(name));
+    QVERIFY(selection.isPathSelected(path));
+    QCOMPARE(selectionSpy.count(), 0);
+}
+
+void SelectionControllerTest::thumbnailUpdateClearsAnchorAfterLastItemIsDeselected()
+{
+    DirectoryModel model;
+    QVERIFY(model.applyEntries(selectionEntries(), 1));
+    SelectionController selection(&model);
+    selection.handleSelection(QStringLiteral("one.txt"), 0, false, false, false);
+    selection.handleSelection(QStringLiteral("one.txt"), 0, true, false, false);
+    QVERIFY(selection.selectedPaths().isEmpty());
+    QCOMPARE(selection.lastSelectedIndex(), 0);
+    QSignalSpy indexSpy(&selection, &SelectionController::lastSelectedIndexChanged);
+    QSignalSpy selectionSpy(&selection, &SelectionController::selectionChanged);
+
+    QVERIFY(model.updatePreview(QStringLiteral("/fixture/one.txt"),
+        QUrl(QStringLiteral("file:///cache/preview.png")), 1));
+
+    QCOMPARE(selection.lastSelectedIndex(), -1);
+    QCOMPARE(indexSpy.count(), 1);
+    QCOMPARE(selectionSpy.count(), 1);
+    selection.handleSelection(QStringLiteral("three.txt"), 2, false, true, false);
+    QVERIFY(selection.selectedPaths().isEmpty());
+}
+
+void SelectionControllerTest::preservesLeadingUnicodeBomInFileNames()
+{
+    const QString name = QString(QChar(0xfeff)) + QStringLiteral("file.txt");
+    const QString path = QStringLiteral("/fixture/") + name;
+    DirectoryModel model;
+    QVERIFY(model.applyEntries({selectionEntry(name, path)}, 1));
+    SelectionController selection(&model);
+
+    selection.selectByPath(path);
+
+    QCOMPARE(selection.selectedFile(), name);
+    QCOMPARE(selection.selectedFiles(), QStringList({name}));
+    QCOMPARE(selection.selectedPaths(), QStringList({path}));
+    QVERIFY(selection.isSelected(name));
+}
+
+void SelectionControllerTest::dropsUnresolvedRowSelectionAfterRefresh()
+{
+    DirectoryModel model;
+    const auto entries = QVector<DirectoryEntry>({selectionEntry(QStringLiteral("unresolved"), {})});
+    QVERIFY(model.applyEntries(entries, 1));
+    SelectionController selection(&model);
+    selection.selectByName(QStringLiteral("unresolved"));
+    QCOMPARE(selection.selectedFile(), QStringLiteral("unresolved"));
+
+    QVERIFY(model.applyEntries(entries, 2));
+
+    QVERIFY(selection.selectedPaths().isEmpty());
+    QVERIFY(selection.selectedFiles().isEmpty());
+    QCOMPARE(selection.lastSelectedIndex(), -1);
 }
 
 void SelectionControllerTest::exposesFacadeToQmlEngine()

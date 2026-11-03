@@ -6,6 +6,7 @@ set(ASTREA_EXPLORER_BIN "${CMAKE_BINARY_DIR}/astrea-explorer")
 set(ASTREA_EXPLORER_RUNTIME_ROOT "${CMAKE_CURRENT_BINARY_DIR}/runtime/Astrea")
 set(ASTREA_EXPLORER_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 set(ASTREA_EXPLORER_BACKEND_ROOT "${CMAKE_SOURCE_DIR}/apps/explorer/backend")
+set(ASTREA_EXPLORER_CORE_ROOT "${CMAKE_SOURCE_DIR}/apps/explorer/core")
 set(ASTREA_EXPLORER_PORTAL_ROOT "${CMAKE_SOURCE_DIR}/services/filechooser-portal")
 set(ASTREA_EXPLORER_LAUNCH_ROOT "${CMAKE_SOURCE_DIR}/services/launch")
 set(ASTREA_EXPLORER_SESSION_SCRIPT "${CMAKE_SOURCE_DIR}/services/session/astrea-services.sh")
@@ -23,6 +24,8 @@ set(ASTREA_EXPLORER_PORTAL_ARTIFACT
     "${ASTREA_RUST_TARGET_DIR}/${ASTREA_RUST_PROFILE_DIR}/astrea-filechooser-portal")
 set(ASTREA_EXPLORER_LAUNCH_ARTIFACT
     "${ASTREA_RUST_TARGET_DIR}/${ASTREA_RUST_PROFILE_DIR}/astrea-launch")
+set(ASTREA_EXPLORER_CORE_ARTIFACT
+    "${ASTREA_RUST_TARGET_DIR}/${ASTREA_RUST_PROFILE_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}explorer_core${CMAKE_STATIC_LIBRARY_SUFFIX}")
 
 orbit_add_rust_package(
     TARGET astrea_explorer_backend
@@ -42,11 +45,18 @@ orbit_add_rust_package(
     MANIFEST_DIR "${ASTREA_EXPLORER_LAUNCH_ROOT}"
     ARTIFACT "${ASTREA_EXPLORER_LAUNCH_ARTIFACT}")
 
+orbit_add_rust_package(
+    TARGET astrea_explorer_core
+    PACKAGE explorer_core
+    MANIFEST_DIR "${ASTREA_EXPLORER_CORE_ROOT}"
+    ARTIFACT "${ASTREA_EXPLORER_CORE_ARTIFACT}")
+
 add_custom_target(astrea_explorer_rust_components
     DEPENDS
         astrea_explorer_backend
         astrea_explorer_portal
-        astrea_explorer_launch)
+        astrea_explorer_launch
+        astrea_explorer_core)
 
 file(GLOB_RECURSE ASTREA_EXPLORER_RUNTIME_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/qml/*"
@@ -439,7 +449,10 @@ add_library(astrea_explorer_native_navigation STATIC
 
 target_include_directories(astrea_explorer_native_navigation PUBLIC
     src
+    "${ASTREA_EXPLORER_CORE_ROOT}/include"
 )
+
+add_dependencies(astrea_explorer_native_navigation astrea_explorer_core)
 
 target_link_libraries(astrea_explorer_native_navigation PUBLIC
     Qt6::Core
@@ -450,6 +463,8 @@ target_link_libraries(astrea_explorer_native_navigation PUBLIC
     astrea_explorer_native_operations
     astrea_explorer_native_recent
     astrea_explorer_native_runtime
+    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
+    ${CMAKE_DL_LIBS}
 )
 
 target_link_libraries(astrea-explorer PRIVATE

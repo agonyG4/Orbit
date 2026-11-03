@@ -1,8 +1,11 @@
 #pragma once
 
 #include <QStringList>
+#include <memory>
 
 #include "models/directory_model.h"
+
+#include "explorer_core.h"
 
 namespace Astrea::Explorer::Native::Backend {
 
@@ -34,12 +37,8 @@ public:
     // Drops a pending selection that does not belong to the folder now shown.
     void discardPendingSelectOutside(const QString &folderPath);
     Q_INVOKABLE void prepareSelectionForDrag(const QString &name, int index);
-    Q_INVOKABLE void handleSelection(
-        const QString &name,
-        int index,
-        bool ctrlMode,
-        bool shiftMode,
-        bool preserveCurrentSelection);
+    Q_INVOKABLE void handleSelection(const QString &name, int index, bool ctrlMode, bool shiftMode,
+                                     bool preserveCurrentSelection);
 
 signals:
     void selectedFileChanged();
@@ -52,26 +51,17 @@ private slots:
     void reconcileAfterModelChange();
 
 private:
-    QString pathAt(int index) const;
-    QString nameAt(int index) const;
-    int indexForPath(const QString &path) const;
+    void syncRowsToCore();
+    void reconcileSelection();
+    void refreshSelectionSnapshot();
     bool applyPendingSelectPath();
-    int selectedPathIndex(const QString &path, const QString &name) const;
-    void applySelection(
-        const QStringList &paths,
-        const QStringList &names,
-        const QString &selectedPath,
-        const QString &selectedName,
-        const QString &anchorPath,
-        int anchorIndex);
 
     DirectoryModel *m_model = nullptr;
+    std::unique_ptr<ExplorerCoreState, decltype(&explorer_core_state_free)> m_core;
     QString m_selectedFile;
     QStringList m_selectedFiles;
     int m_lastSelectedIndex = -1;
     QStringList m_selectedPaths;
-    QString m_selectedPath;
-    QString m_anchorPath;
     QString m_pendingSelectPath;
 };
 

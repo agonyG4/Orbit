@@ -28,7 +28,7 @@ The native facade owns the following state and operations:
 | --- | --- |
 | `currentPath`, history, tabs, breadcrumbs, search, navigation | `NavigationController` |
 | `fileModel`, loading/error state, model revisions | `DirectoryModel` and `NavigationController` |
-| selection properties and selection operations | `SelectionController` |
+| selection properties and selection operations | Rust `explorer_core`, exposed through `SelectionController` |
 | listing, preview, zoom, and sidebar settings | `ExplorerSettingsController`, `SidebarFavoritesController` |
 | clipboard, file operations, and paste conflicts | `FileOperationsController` and `ClipboardService` |
 | archive extraction/compression and continuation state | `ArchiveController` and `FilesystemService` |
@@ -42,6 +42,21 @@ directly to `AppState.nativeAppState`; they do not select or emulate another
 runtime. `FileOperationsState` also synthesizes the aggregate operation
 snapshots consumed by `OperationProgressPresenter.qml` from the native
 `fileOperationStateChanged()` and `archiveStateChanged()` signals.
+
+## Rust selection boundary
+
+`apps/explorer/core` is a Qt-independent Rust library linked statically into
+the native executable. It owns selection transitions, range anchors, ordered
+selected paths/names and reconciliation by stable path. `SelectionController`
+adapts its synchronous C interface to QObject properties and change signals;
+pending-path availability and Qt path normalization remain in that adapter.
+
+Row identities are supplied on model identity changes. Selection clicks do not
+serialize the directory or use the process worker. Thumbnail-only model updates
+do not rebuild the Rust row cache. The C header documents ownership and borrowed
+UTF-8 buffer lifetimes; the adapter copies results before publishing signals.
+
+The existing Rust worker continues to handle asynchronous filesystem work.
 
 ## Archive admission
 

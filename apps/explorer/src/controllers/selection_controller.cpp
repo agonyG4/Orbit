@@ -1,32 +1,73 @@
 #include "controllers/selection_controller.h"
 
+#include <QByteArray>
 #include <QDir>
 #include <QFileInfo>
+#include <QStringDecoder>
 
 #include <utility>
+#include <vector>
 
 namespace Astrea::Explorer::Native::Backend {
 
+namespace {
+
+ExplorerCoreString toCoreString(const QByteArray &value)
+{
+    return {reinterpret_cast<const uint8_t *>(value.constData()), static_cast<size_t>(value.size())};
+}
+
+QString fromCoreString(ExplorerCoreString value)
+{
+    if (value.data == nullptr || value.len == 0) {
+        return {};
+    }
+    // File names are data, so an initial U+FEFF must not be consumed as an
+    // encoding marker (QString::fromUtf8 otherwise strips it).
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::ConvertInitialBom);
+    return decoder(QByteArrayView(reinterpret_cast<const char *>(value.data),
+                                 static_cast<qsizetype>(value.len)));
+}
+
+void checkCoreStatus(int32_t status)
+{
+    if (status != EXPLORER_CORE_OK) {
+        // A caught Rust panic can leave partially updated state. Continuing would
+        // present an inconsistent selection to operations such as delete or drag.
+        qFatal("Explorer selection core failed with status %d", status);
+    }
+}
+
+} // namespace
+
 SelectionController::SelectionController(DirectoryModel *model, QObject *parent)
-    : QObject(parent)
-    , m_model(model)
+    : QObject(parent), m_model(model), m_core(explorer_core_state_new(), &explorer_core_state_free)
 {
     Q_ASSERT(m_model != nullptr);
-    connect(
-        m_model,
-        &QAbstractItemModel::modelReset,
-        this,
-        &SelectionController::reconcileAfterModelChange);
-    connect(
-        m_model,
-        &QAbstractItemModel::rowsRemoved,
-        this,
-        &SelectionController::reconcileAfterModelChange);
-    connect(
-        m_model,
-        &QAbstractItemModel::dataChanged,
-        this,
-        &SelectionController::reconcileAfterModelChange);
+    if (!m_core) {
+        qFatal("Could not initialize Explorer selection core");
+    }
+
+    connect(m_model, &QAbstractItemModel::modelReset, this, &SelectionController::reconcileAfterModelChange);
+    connect(m_model, &QAbstractItemModel::rowsRemoved, this, &SelectionController::reconcileAfterModelChange);
+    connect(m_model, &QAbstractItemModel::rowsInserted, this,
+            &SelectionController::reconcileAfterModelChange);
+    connect(m_model, &QAbstractItemModel::rowsMoved, this, [this] { reconcileAfterModelChange(); });
+    connect(m_model, &QAbstractItemModel::layoutChanged, this, [this] { reconcileAfterModelChange(); });
+    connect(m_model, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                if (roles.isEmpty() || roles.contains(DirectoryModel::FileNameRole) ||
+                    roles.contains(DirectoryModel::FilePathRole)) {
+                    reconcileAfterModelChange();
+            } else {
+                // Metadata changes still normalize anchors and names, but do
+                // not require rebuilding the directory identity cache.
+                reconcileSelection();
+                }
+            });
+
+    // The model may already contain rows when the QObject adapter is constructed.
+    syncRowsToCore();
 }
 
 QString SelectionController::selectedFile() const
@@ -51,17 +92,20 @@ int SelectionController::lastSelectedIndex() const
 
 bool SelectionController::isSelected(const QString &name) const
 {
-    return !name.isEmpty() && m_selectedFiles.contains(name);
+    const QByteArray utf8 = name.toUtf8();
+    return explorer_core_is_name_selected(m_core.get(), toCoreString(utf8));
 }
 
 bool SelectionController::isPathSelected(const QString &path) const
 {
-    return !path.isEmpty() && m_selectedPaths.contains(path);
+    const QByteArray utf8 = path.toUtf8();
+    return explorer_core_is_path_selected(m_core.get(), toCoreString(utf8));
 }
 
 void SelectionController::clearSelection()
 {
-    applySelection({}, {}, {}, {}, {}, -1);
+    checkCoreStatus(explorer_core_clear(m_core.get()));
+    refreshSelectionSnapshot();
 }
 
 void SelectionController::removePaths(const QStringList &paths)
@@ -69,80 +113,38 @@ void SelectionController::removePaths(const QStringList &paths)
     if (paths.isEmpty() || m_selectedPaths.isEmpty()) {
         return;
     }
-    QStringList remainingPaths;
-    QStringList remainingNames;
-    for (const QString &path : m_selectedPaths) {
-        if (paths.contains(path)) {
-            continue;
-        }
-        remainingPaths.append(path);
-        const int index = indexForPath(path);
-        if (index >= 0) {
-            remainingNames.append(nameAt(index));
-        }
+    std::vector<QByteArray> utf8Paths;
+    std::vector<ExplorerCoreString> corePaths;
+    utf8Paths.reserve(static_cast<size_t>(paths.size()));
+    corePaths.reserve(static_cast<size_t>(paths.size()));
+    for (const QString &path : paths) {
+        utf8Paths.push_back(path.toUtf8());
     }
-    const QString selectedPath = remainingPaths.isEmpty() ? QString() : remainingPaths.constLast();
-    const QString selectedName = remainingNames.isEmpty() ? QString() : remainingNames.constLast();
-    applySelection(
-        remainingPaths,
-        remainingNames,
-        selectedPath,
-        selectedName,
-        selectedPath,
-        indexForPath(selectedPath));
+    for (const QByteArray &path : utf8Paths) {
+        corePaths.push_back(toCoreString(path));
+    }
+    checkCoreStatus(explorer_core_remove_paths(m_core.get(), corePaths.data(), corePaths.size()));
+    refreshSelectionSnapshot();
 }
 
 void SelectionController::selectAll()
 {
-    QStringList paths;
-    QStringList names;
-    paths.reserve(m_model->rowCount());
-    names.reserve(m_model->rowCount());
-    for (int row = 0; row < m_model->rowCount(); ++row) {
-        paths.append(pathAt(row));
-        names.append(nameAt(row));
-    }
-
-    const QString selectedPath = paths.isEmpty() ? QString() : paths.constLast();
-    const QString selectedName = names.isEmpty() ? QString() : names.constLast();
-    applySelection(
-        paths,
-        names,
-        selectedPath,
-        selectedName,
-        m_anchorPath,
-        m_lastSelectedIndex);
+    checkCoreStatus(explorer_core_select_all(m_core.get()));
+    refreshSelectionSnapshot();
 }
 
 void SelectionController::selectByName(const QString &name)
 {
-    if (name.isEmpty()) {
-        return;
-    }
-
-    const int index = [&]() {
-        for (int row = 0; row < m_model->rowCount(); ++row) {
-            if (nameAt(row) == name) {
-                return row;
-            }
-        }
-        return -1;
-    }();
-    const QString path = pathAt(index);
-    applySelection({path}, {name}, path, name, path, index);
+    const QByteArray utf8 = name.toUtf8();
+    checkCoreStatus(explorer_core_select_name(m_core.get(), toCoreString(utf8)));
+    refreshSelectionSnapshot();
 }
 
 void SelectionController::selectByPath(const QString &path)
 {
-    if (path.isEmpty()) {
-        return;
-    }
-    const int index = indexForPath(path);
-    if (index < 0) {
-        return;
-    }
-    const QString name = nameAt(index);
-    applySelection({path}, {name}, path, name, path, index);
+    const QByteArray utf8 = path.toUtf8();
+    checkCoreStatus(explorer_core_select_path(m_core.get(), toCoreString(utf8)));
+    refreshSelectionSnapshot();
 }
 
 void SelectionController::selectPathWhenAvailable(const QString &path)
@@ -156,212 +158,116 @@ void SelectionController::selectPathWhenAvailable(const QString &path)
 
 void SelectionController::discardPendingSelectOutside(const QString &folderPath)
 {
-    if (!m_pendingSelectPath.isEmpty()
-        && QFileInfo(m_pendingSelectPath).absolutePath() != QDir(folderPath).absolutePath()) {
+    if (!m_pendingSelectPath.isEmpty() &&
+        QFileInfo(m_pendingSelectPath).absolutePath() != QDir(folderPath).absolutePath()) {
         m_pendingSelectPath.clear();
     }
 }
 
 bool SelectionController::applyPendingSelectPath()
 {
-    if (m_pendingSelectPath.isEmpty() || indexForPath(m_pendingSelectPath) < 0) {
+    if (m_pendingSelectPath.isEmpty()) {
         return false;
     }
-    const QString path = std::exchange(m_pendingSelectPath, QString());
-    selectByPath(path);
+    const QByteArray utf8Path = m_pendingSelectPath.toUtf8();
+    if (!explorer_core_has_path(m_core.get(), toCoreString(utf8Path))) {
+        return false;
+    }
+    const QString selectedPath = std::exchange(m_pendingSelectPath, QString());
+    selectByPath(selectedPath);
     return true;
 }
 
 void SelectionController::prepareSelectionForDrag(const QString &name, int index)
 {
-    if (name.isEmpty()) {
-        return;
-    }
-    const QString path = pathAt(index);
-    if (!path.isEmpty() && isPathSelected(path)) {
-        return;
-    }
-    handleSelection(name, index, false, false, false);
+    const QByteArray utf8 = name.toUtf8();
+    checkCoreStatus(explorer_core_prepare_drag(m_core.get(), toCoreString(utf8), index));
+    refreshSelectionSnapshot();
 }
 
-void SelectionController::handleSelection(
-    const QString &name,
-    int index,
-    bool ctrlMode,
-    bool shiftMode,
-    bool preserveCurrentSelection)
+void SelectionController::handleSelection(const QString &name, int index, bool ctrlMode, bool shiftMode,
+                                          bool preserveCurrentSelection)
 {
-    if (name.isEmpty()) {
-        return;
-    }
-    if (preserveCurrentSelection && isPathSelected(pathAt(index))) {
-        return;
-    }
-
-    const QString path = pathAt(index);
-    if (!ctrlMode && !shiftMode) {
-        applySelection({path}, {name}, path, name, path, index);
-        return;
-    }
-
-    if (ctrlMode) {
-        QStringList paths = m_selectedPaths;
-        QStringList names = m_selectedFiles;
-        const int existingIndex = selectedPathIndex(path, name);
-        if (existingIndex >= 0) {
-            paths.removeAt(existingIndex);
-            names.removeAt(existingIndex);
-            QString selectedPath;
-            QString selectedName;
-            if (!names.isEmpty()) {
-                selectedPath = paths.constLast();
-                selectedName = names.constLast();
-            }
-            applySelection(paths, names, selectedPath, selectedName, path, index);
-        } else {
-            paths.append(path);
-            names.append(name);
-            applySelection(paths, names, path, name, path, index);
-        }
-        return;
-    }
-
-    if (shiftMode && m_lastSelectedIndex != -1 && index != -1) {
-        const int minimum = qMin(m_lastSelectedIndex, index);
-        const int maximum = qMax(m_lastSelectedIndex, index);
-        QStringList paths;
-        QStringList names;
-        for (int row = minimum; row <= maximum; ++row) {
-            paths.append(pathAt(row));
-            names.append(nameAt(row));
-        }
-        applySelection(
-            paths,
-            names,
-            path,
-            name,
-            m_anchorPath,
-            m_lastSelectedIndex);
-    }
+    const QByteArray utf8 = name.toUtf8();
+    checkCoreStatus(explorer_core_select(m_core.get(), toCoreString(utf8), index, ctrlMode, shiftMode,
+                                         preserveCurrentSelection));
+    refreshSelectionSnapshot();
 }
 
 void SelectionController::reconcileAfterModelChange()
 {
-    if (applyPendingSelectPath()) {
-        return;
-    }
-    if (m_selectedPaths.isEmpty()) {
-        if (!m_selectedFiles.isEmpty() || !m_selectedFile.isEmpty()
-            || m_lastSelectedIndex != -1) {
-            applySelection({}, {}, {}, {}, {}, -1);
-        }
-        return;
-    }
-
-    QStringList paths;
-    QStringList names;
-    paths.reserve(m_selectedPaths.size());
-    names.reserve(m_selectedPaths.size());
-    for (const QString &path : std::as_const(m_selectedPaths)) {
-        const int index = indexForPath(path);
-        if (index < 0) {
-            continue;
-        }
-        paths.append(path);
-        names.append(nameAt(index));
-    }
-
-    QString selectedPath = m_selectedPath;
-    QString selectedName;
-    if (indexForPath(selectedPath) < 0) {
-        selectedPath = paths.isEmpty() ? QString() : paths.constLast();
-    }
-    if (!selectedPath.isEmpty()) {
-        selectedName = nameAt(indexForPath(selectedPath));
-    }
-
-    QString anchorPath = m_anchorPath;
-    int anchorIndex = indexForPath(anchorPath);
-    if (anchorIndex < 0) {
-        anchorPath.clear();
-        anchorIndex = -1;
-    }
-    applySelection(paths, names, selectedPath, selectedName, anchorPath, anchorIndex);
+    syncRowsToCore();
+    reconcileSelection();
 }
 
-QString SelectionController::pathAt(int index) const
+void SelectionController::reconcileSelection()
 {
-    if (index < 0 || index >= m_model->rowCount()) {
-        return {};
+    if (!applyPendingSelectPath()) {
+        checkCoreStatus(explorer_core_reconcile(m_core.get()));
+        refreshSelectionSnapshot();
     }
-    return m_model->data(m_model->index(index, 0), DirectoryModel::FilePathRole).toString();
 }
 
-QString SelectionController::nameAt(int index) const
+void SelectionController::syncRowsToCore()
 {
-    if (index < 0 || index >= m_model->rowCount()) {
-        return {};
-    }
-    return m_model->data(m_model->index(index, 0), DirectoryModel::FileNameRole).toString();
-}
+    struct EncodedRow
+    {
+        QByteArray name;
+        QByteArray path;
+    };
 
-int SelectionController::indexForPath(const QString &path) const
-{
-    if (path.isEmpty()) {
-        return -1;
-    }
+    std::vector<EncodedRow> encodedRows;
+    encodedRows.reserve(static_cast<size_t>(m_model->rowCount()));
     for (int row = 0; row < m_model->rowCount(); ++row) {
-        if (pathAt(row) == path) {
-            return row;
-        }
+        const QModelIndex modelIndex = m_model->index(row, 0);
+        encodedRows.push_back({m_model->data(modelIndex, DirectoryModel::FileNameRole).toString().toUtf8(),
+                               m_model->data(modelIndex, DirectoryModel::FilePathRole).toString().toUtf8()});
     }
-    return -1;
+
+    std::vector<ExplorerCoreRow> rows;
+    rows.reserve(encodedRows.size());
+    for (const EncodedRow &row : encodedRows) {
+        rows.push_back({toCoreString(row.name), toCoreString(row.path)});
+    }
+    checkCoreStatus(explorer_core_set_rows(m_core.get(), rows.data(), rows.size()));
 }
 
-int SelectionController::selectedPathIndex(
-    const QString &path,
-    const QString &name) const
+void SelectionController::refreshSelectionSnapshot()
 {
-    if (!path.isEmpty()) {
-        return m_selectedPaths.indexOf(path);
+    QStringList selectedFiles;
+    QStringList selectedPaths;
+    const size_t pathCount = explorer_core_selected_count(m_core.get());
+    const size_t fileCount = explorer_core_selected_files_count(m_core.get());
+    selectedFiles.reserve(static_cast<qsizetype>(fileCount));
+    selectedPaths.reserve(static_cast<qsizetype>(pathCount));
+    for (size_t index = 0; index < fileCount; ++index) {
+        selectedFiles.append(fromCoreString(explorer_core_selected_name(m_core.get(), index)));
     }
-    return m_selectedFiles.indexOf(name);
-}
+    for (size_t index = 0; index < pathCount; ++index) {
+        selectedPaths.append(fromCoreString(explorer_core_selected_path(m_core.get(), index)));
+    }
+    const QString selectedFile = fromCoreString(explorer_core_selected_file(m_core.get()));
+    const int lastSelectedIndex = static_cast<int>(explorer_core_last_selected_index(m_core.get()));
 
-void SelectionController::applySelection(
-    const QStringList &paths,
-    const QStringList &names,
-    const QString &selectedPath,
-    const QString &selectedName,
-    const QString &anchorPath,
-    int anchorIndex)
-{
-    const bool fileChanged = m_selectedFile != selectedName;
-    const bool filesChanged = m_selectedFiles != names;
-    const bool pathsChanged = m_selectedPaths != paths;
-    const bool indexChanged = m_lastSelectedIndex != anchorIndex;
-    m_selectedPaths = paths;
-    m_selectedFile = selectedName;
-    m_selectedFiles = names;
-    m_selectedPath = selectedPath;
-    m_anchorPath = anchorPath;
-    m_lastSelectedIndex = anchorIndex;
+    const bool fileChanged = m_selectedFile != selectedFile;
+    const bool filesChanged = m_selectedFiles != selectedFiles;
+    const bool pathsChanged = m_selectedPaths != selectedPaths;
+    const bool indexChanged = m_lastSelectedIndex != lastSelectedIndex;
+    m_selectedFile = selectedFile;
+    m_selectedFiles = std::move(selectedFiles);
+    m_selectedPaths = std::move(selectedPaths);
+    m_lastSelectedIndex = lastSelectedIndex;
 
-    if (fileChanged) {
+    if (fileChanged)
         emit selectedFileChanged();
-    }
-    if (filesChanged) {
+    if (filesChanged)
         emit selectedFilesChanged();
-    }
-    if (pathsChanged) {
+    if (pathsChanged)
         emit selectedPathsChanged();
-    }
-    if (indexChanged) {
+    if (indexChanged)
         emit lastSelectedIndexChanged();
-    }
-    if (fileChanged || filesChanged || pathsChanged || indexChanged) {
+    if (fileChanged || filesChanged || pathsChanged || indexChanged)
         emit selectionChanged();
-    }
 }
 
 } // namespace Astrea::Explorer::Native::Backend

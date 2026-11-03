@@ -32,7 +32,6 @@ function(orbit_add_rust_package)
         COMMAND "${CMAKE_COMMAND}" -E env
             "CARGO_TARGET_DIR=${orbit_rust_target_dir}"
             "${ORBIT_CARGO_EXECUTABLE}" build
-            --workspace
             --locked
             --package "${ORBIT_PACKAGE}"
             ${orbit_rust_profile_arg}
