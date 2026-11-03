@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
@@ -38,6 +38,19 @@ impl ThumbnailGenerator for ProcessThumbnailGenerator {
             .map(|value| value.to_ascii_lowercase())
             .unwrap_or_default();
         let status = match file_media_type(input) {
+            Some("pdf") => {
+                let target = target.to_string();
+                Command::new("pdftoppm")
+                    .args(["-f", "1", "-l", "1", "-singlefile", "-scale-to"])
+                    .arg(target)
+                    .arg("-png")
+                    .arg(input)
+                    .stdout(Stdio::from(
+                        File::create(output)
+                            .map_err(|error| format!("create thumbnail output: {error}"))?,
+                    ))
+                    .status()
+            }
             Some("video") => {
                 let filter =
                     format!("scale={target}:{target}:force_original_aspect_ratio=decrease");
@@ -559,16 +572,15 @@ pub fn preview_url(path: &Path, is_dir: bool, modified_ms: i64, size: u64) -> St
     String::new()
 }
 
-/// The cached XDG thumbnail a directory listing can show at once for a local image: the first valid tier of
-/// large, x-large, then normal, identified exactly as a thumbnail batch result is. Validity is checked from the
-/// PNG header only, so the listing stays cheap. Returns the tier name and the preview URL.
+/// Returns the first valid cached XDG thumbnail tier (large, x-large, then normal) for a local previewable file.
+/// Validity is checked from the PNG header only, so the listing stays cheap. Returns the tier name and preview URL.
 pub(crate) fn listing_cached_preview(
     root: &Path,
     path: &Path,
     modified_ms: i64,
     size: u64,
 ) -> Option<(&'static str, String)> {
-    if !is_svg(path) && file_media_type(path) != Some("image") {
+    if !is_previewable(path) {
         return None;
     }
     let uri = canonical_uri(path).ok()?;
@@ -619,6 +631,7 @@ fn mime_for_path(path: &Path) -> Option<&'static str> {
         "avif" => Some("image/avif"),
         "heic" | "heif" => Some("image/heif"),
         "tiff" | "tif" => Some("image/tiff"),
+        "pdf" => Some("application/pdf"),
         "mp4" => Some("video/mp4"),
         "mkv" => Some("video/x-matroska"),
         "avi" => Some("video/x-msvideo"),
@@ -633,6 +646,7 @@ fn file_media_type(path: &Path) -> Option<&'static str> {
         "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "svg" | "avif" | "heic" | "heif"
         | "tiff" | "tif" | "tga" | "ico" | "psd" | "jxl" | "exr" | "dds" | "ppm" | "pbm"
         | "pgm" => Some("image"),
+        "pdf" => Some("pdf"),
         "mp4" | "mkv" | "avi" | "mov" | "webm" | "flv" | "wmv" | "m4v" | "ts" | "3gp" | "ogv"
         | "rm" | "rmvb" | "vob" | "divx" | "f4v" | "m2ts" | "mts" | "mpg" | "mpeg" | "asf"
         | "m2v" | "h264" | "h265" | "hevc" => Some("video"),
@@ -1669,10 +1683,106 @@ mod listing_preview_tests {
     }
 
     fn fixture_root(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("astrea-listing-preview-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "astrea-listing-preview-{name}-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("cache")).unwrap();
         root
+    }
+
+    fn write_two_page_pdf(path: &Path) {
+        let red = "1 0 0 rg 0 0 72 72 re f";
+        let blue = "0 0 1 rg 0 0 72 72 re f";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Contents 4 0 R >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{red}\nendstream", red.len() + 1),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Contents 6 0 R >>".to_string(),
+            format!(
+                "<< /Length {} >>\nstream\n{blue}\nendstream",
+                blue.len() + 1
+            ),
+        ];
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offsets = vec![0usize];
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", index + 1, object).as_bytes());
+        }
+        let xref_offset = pdf.len();
+        pdf.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+        );
+        for offset in offsets.iter().skip(1) {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+                objects.len() + 1,
+                xref_offset
+            )
+            .as_bytes(),
+        );
+        fs::write(path, pdf).unwrap();
+    }
+
+    #[test]
+    fn pdfs_are_previewable_but_do_not_use_direct_image_urls() {
+        let path = Path::new("a file.PDF");
+
+        assert_eq!(file_media_type(path), Some("pdf"));
+        assert_eq!(mime_for_path(path), Some("application/pdf"));
+        assert!(is_previewable(path));
+        assert!(preview_url(path, false, 0, 0).is_empty());
+    }
+
+    #[test]
+    fn real_pdf_generator_caches_only_the_first_page_for_directory_listings() {
+        if Command::new("pdftoppm").arg("-v").output().is_err() {
+            eprintln!("SKIPPED: pdftoppm is unavailable");
+            return;
+        }
+
+        let root = fixture_root("pdf");
+        let cache = root.join("cache");
+        let source = root.join("two page red then blue.PDF");
+        write_two_page_pdf(&source);
+
+        let result = run_batch_with_generator_at(
+            &["128".to_string(), source.to_string_lossy().into_owned()],
+            &ProcessThumbnailGenerator,
+            Some(&cache),
+            SystemTime::now() + Duration::from_secs(4),
+        )
+        .unwrap();
+        let item = serde_json::from_str::<serde_json::Value>(&result).unwrap()["items"][0].clone();
+        assert_eq!(item["status"], "ready");
+
+        let uri = canonical_uri(&source).unwrap();
+        let output = tier_path(&cache, ThumbnailTier::Normal, &uri);
+        let file = File::open(&output).unwrap();
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+            .read_info()
+            .unwrap();
+        let info = reader.info();
+        assert!(info.width <= 128 && info.height <= 128);
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        let center = ((frame.height / 2 * frame.width + frame.width / 2) as usize)
+            * frame.color_type.samples() as usize;
+        assert_eq!(&pixels[center..center + 3], &[255, 0, 0]);
+
+        let metadata = fs::metadata(&source).unwrap();
+        let version = SourceVersion::from_metadata(&metadata);
+        assert!(read_valid_thumbnail(&output, &uri, version, Some("application/pdf")).is_ok());
+        let (modified_ms, size) = millis(&source);
+        assert!(listing_cached_preview(&cache, &source, modified_ms, size).is_some());
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1709,11 +1819,26 @@ mod listing_preview_tests {
         let (modified_ms, size) = millis(&source);
 
         cache_thumbnail(&source, &cache, ThumbnailTier::Normal);
-        assert_eq!(listing_cached_preview(&cache, &source, modified_ms, size).unwrap().0, "normal");
+        assert_eq!(
+            listing_cached_preview(&cache, &source, modified_ms, size)
+                .unwrap()
+                .0,
+            "normal"
+        );
         cache_thumbnail(&source, &cache, ThumbnailTier::XLarge);
-        assert_eq!(listing_cached_preview(&cache, &source, modified_ms, size).unwrap().0, "x-large");
+        assert_eq!(
+            listing_cached_preview(&cache, &source, modified_ms, size)
+                .unwrap()
+                .0,
+            "x-large"
+        );
         cache_thumbnail(&source, &cache, ThumbnailTier::Large);
-        assert_eq!(listing_cached_preview(&cache, &source, modified_ms, size).unwrap().0, "large");
+        assert_eq!(
+            listing_cached_preview(&cache, &source, modified_ms, size)
+                .unwrap()
+                .0,
+            "large"
+        );
         let _ = fs::remove_dir_all(root);
     }
 

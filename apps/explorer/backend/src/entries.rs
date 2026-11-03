@@ -1096,6 +1096,8 @@ mod tests {
         let image_path = root.join("photo.png");
         let corrupt_image_path = root.join("corrupt.png");
         let video_path = root.join("clip.mp4");
+        let pdf_path = root.join("document.pdf");
+        let uncached_video = root.join("uncached.mp4");
         for path in [&image_path, &corrupt_image_path] {
             let file = fs::File::create(path).unwrap();
             let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 1, 1);
@@ -1105,6 +1107,8 @@ mod tests {
             writer.write_image_data(&[255, 0, 0, 255]).unwrap();
         }
         fs::write(&video_path, b"video fixture").unwrap();
+        fs::write(&uncached_video, b"video fixture").unwrap();
+        fs::write(&pdf_path, b"PDF fixture").unwrap();
 
         let image_version = SourceVersion::from_metadata(&fs::metadata(&image_path).unwrap());
         let image_uri = canonical_uri(&image_path).unwrap();
@@ -1133,6 +1137,17 @@ mod tests {
         )
         .unwrap();
 
+        let pdf_version = SourceVersion::from_metadata(&fs::metadata(&pdf_path).unwrap());
+        let pdf_uri = canonical_uri(&pdf_path).unwrap();
+        write_standard_thumbnail(
+            &image_path,
+            &tier_path(&cache, ThumbnailTier::Normal, &pdf_uri),
+            &pdf_uri,
+            pdf_version,
+            Some("application/pdf"),
+        )
+        .unwrap();
+
         let old_xdg = std::env::var_os("XDG_CACHE_HOME");
         let old_home = std::env::var_os("HOME");
         unsafe {
@@ -1156,7 +1171,7 @@ mod tests {
         }
 
         assert_eq!(validation_count, 0);
-        assert_eq!(entries.len(), 3);
+        assert_eq!(entries.len(), 5);
         // A valid cached thumbnail is listed at once; a truncated one falls back to the direct original.
         let photo = entries
             .iter()
@@ -1171,14 +1186,13 @@ mod tests {
             .unwrap();
         assert!(corrupt.preview_url.contains("cacheTier=direct"));
         assert_eq!(corrupt.preview_tier, "direct");
-        assert!(
-            entries
-                .iter()
-                .find(|entry| entry.path.ends_with("clip.mp4"))
-                .unwrap()
-                .preview_url
-                .is_empty()
-        );
+        // Background-prepared video/PDF thumbnails are available without running a generator.
+        for filename in ["clip.mp4", "document.pdf"] {
+            let cached = entries.iter().find(|entry| entry.path.ends_with(filename)).unwrap();
+            assert!(cached.preview_url.contains("cacheTier=normal"));
+            assert_eq!(cached.preview_tier, "normal");
+        }
+        assert!(entries.iter().find(|entry| entry.path.ends_with("uncached.mp4")).unwrap().preview_url.is_empty());
 
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(cache_home);
