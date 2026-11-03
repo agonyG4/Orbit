@@ -340,3 +340,26 @@ fallback states. Explorer retains its existing Qt provider and byte budget;
 the same useful principle is applied at the listing/decode boundary: preserve
 valid representations and avoid returning to an original unnecessarily.
 https://github.com/GNOME/nautilus/blob/main/src/nautilus-image.c
+
+## Recycled-cell preview ownership
+
+A ready Image does not necessarily emit another statusChanged when a new
+cached source also resolves immediately to Ready. On navigation between two
+warm folders, reused grid/list cells can receive their new preview URL before
+their itemPath alias updates. Assigning shownPreviewPath only in statusChanged
+can leave Ready pixels owned by the previous folder indefinitely, so the theme
+fallback remains visible despite the correct thumbnail being loaded.
+
+Each view now synchronizes preview ownership after the delegate bindings settle
+on source reload and path changes. It accepts readiness only when the actual
+Image source matches the current expected provider URL. Asynchronous upgrades
+for the same file retain their previous pixels; a different file cannot inherit
+the old image's readiness. This changes presentation state without restarting
+decodes, clearing caches or adding a timed delay.
+
+The sidebar regression navigates through AppState.navigateTo between two
+already populated image folders, then returns and refreshes. It checks every
+visible file's model path, image source, Ready status and visible preview in
+both grid and list. Pooled list cells and section headers are excluded from
+the visible-file assertion. The old QML failed with status=Ready and
+shownPreviewPath pointing at the other folder.

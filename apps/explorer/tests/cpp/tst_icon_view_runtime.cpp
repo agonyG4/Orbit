@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
@@ -254,6 +255,8 @@ private slots:
     void largeDateGroupHasBoundedLiveTilesDuringScroll();
     void thumbnailArrivalPreservesExistingTile();
     void returningToCachedFolderKeepsThumbnailsReady();
+    void sidebarReturnBetweenWarmFoldersKeepsEveryPreview_data();
+    void sidebarReturnBetweenWarmFoldersKeepsEveryPreview();
     void diskCachedThumbnailIsReadyWithoutThemeFrame_data();
     void diskCachedThumbnailIsReadyWithoutThemeFrame();
     void returningAfterResizeKeepsGridAtTop();
@@ -464,6 +467,100 @@ void IconViewRuntimeTest::diskCachedThumbnailIsReadyWithoutThemeFrame()
     preview = thumbnailImage(tile); QVERIFY(preview);
     QVERIFY(!preview->property("asynchronous").toBool());
     QCOMPARE(preview->property("status").toInt(), 1);
+}
+
+void IconViewRuntimeTest::sidebarReturnBetweenWarmFoldersKeepsEveryPreview_data()
+{
+    QTest::addColumn<QString>("viewFile");
+    QTest::newRow("icons") << QStringLiteral("FileIconView.qml");
+    QTest::newRow("list") << QStringLiteral("FileListView.qml");
+}
+
+void IconViewRuntimeTest::sidebarReturnBetweenWarmFoldersKeepsEveryPreview()
+{
+    QFETCH(QString, viewFile);
+    QTemporaryDir directory;
+    auto first = fixtureEntries(12);
+    auto second = fixtureEntries(12);
+    for (int i = 0; i < first.size(); ++i) {
+        auto a = writePng(directory, QStringLiteral("a-%1.png").arg(i), Qt::red);
+        auto b = writePng(directory, QStringLiteral("b-%1.png").arg(i), Qt::blue);
+        a.setQuery(QStringLiteral("cacheTier=large"));
+        b.setQuery(QStringLiteral("cacheTier=large"));
+        first[i].filePreviewUrl = a;
+        first[i].filePreviewTier = QStringLiteral("large");
+        second[i].filePath = QStringLiteral("/alternate/") + second[i].fileName;
+        second[i].fileUrl = QUrl::fromLocalFile(second[i].filePath);
+        second[i].filePreviewUrl = b;
+        second[i].filePreviewTier = QStringLiteral("large");
+    }
+    ViewFixture fixture;
+    auto *view = fixture.loadEntries(first, viewFile);
+    QVERIFY2(view, qPrintable(fixture.error));
+    QVERIFY(QTest::qWaitForWindowExposed(&fixture.window));
+    const auto visibleFiles = [&]() {
+        QList<QQuickItem *> result;
+        auto *surface = scrollSurface(view);
+        if (!surface) return result;
+        for (auto *tile : tiles(view)) {
+            const int index = tile->property("itemSourceIndex").toInt();
+            if (!tile->isVisible() || index < 0 || index >= fixture.model.count()) continue;
+            // ListView can retain removed delegates pending cleanup or reuse.
+            if (tile->property("itemPath").toString() != fixture.model.get(index).value(QStringLiteral("filePath")).toString()) continue;
+            const auto pos = tile->mapToItem(surface, 0, 0);
+            if (pos.y() + tile->height() > 0 && pos.y() < surface->height()) result.append(tile);
+        }
+        return result;
+    };
+    const auto allVisibleReady = [&]() {
+        const auto files = visibleFiles();
+        if (files.isEmpty()) return false;
+        for (auto *tile : files) {
+            const int i = tile->property("itemSourceIndex").toInt();
+            auto *image = tile ? thumbnailImage(tile) : nullptr;
+            if (!image || image->property("status").toInt() != 1
+                || !tile->property("previewShown").toBool() || !image->isVisible()) return false;
+            const auto expectedFile = fixture.model.get(i);
+            if (tile->property("itemPath").toString() != expectedFile.value(QStringLiteral("filePath")).toString()) return false;
+            const QUrl expectedSource(QStringLiteral("image://astrea-thumbnails/") + QString::fromLatin1(
+                QUrl::toPercentEncoding(expectedFile.value(QStringLiteral("filePreviewUrl")).toUrl().toString())));
+            if (image->property("source").toUrl() != expectedSource) return false;
+        }
+        return true;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(allVisibleReady(), 1500);
+    const auto sidebarNavigate = [&](const QString &path) {
+        // Sidebar.qml calls this same imported singleton method.
+        QQmlExpression navigate(qmlContext(view), view,
+            QStringLiteral("AppState.navigateTo('%1')").arg(path));
+        const QVariant result = navigate.evaluate();
+        if (navigate.hasError()) qWarning() << navigate.error();
+        return result.toULongLong();
+    };
+    const auto away = sidebarNavigate(QStringLiteral("/alternate"));
+    QVERIFY(away != 0);
+    fixture.client.completeList(away, second);
+    QCOMPARE(fixture.navigation.currentPath(), QStringLiteral("/alternate"));
+    QTRY_VERIFY(fixture.model.get(0).value(QStringLiteral("filePath")).toString().startsWith(QStringLiteral("/alternate/")));
+    QTRY_VERIFY_WITH_TIMEOUT(allVisibleReady(), 1500);
+    const auto back = sidebarNavigate(QStringLiteral("/fixture"));
+    QVERIFY(back != 0);
+    QTest::qWait(100);
+    QString details;
+    for (auto *tile : visibleFiles()) {
+        const int i = tile->property("itemSourceIndex").toInt();
+        auto *image = tile ? thumbnailImage(tile) : nullptr;
+        if (tile && (!image || !image->isVisible())) {
+            details += QStringLiteral("row%1 status=%2 path=%3 shown=%4 source=%5\n")
+                .arg(i).arg(image ? image->property("status").toInt() : -1)
+                .arg(tile->property("itemPath").toString(), tile->property("shownPreviewPath").toString(),
+                     image ? image->property("source").toString() : QString());
+        }
+    }
+    QVERIFY2(allVisibleReady(), qPrintable(details));
+    fixture.client.completeList(back, first);
+    QTest::qWait(100);
+    QVERIFY(allVisibleReady());
 }
 
 void IconViewRuntimeTest::returningAfterResizeKeepsGridAtTop()

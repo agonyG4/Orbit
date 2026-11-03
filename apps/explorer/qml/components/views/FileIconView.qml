@@ -730,13 +730,24 @@ Item {
                                 onStatusChanged: {
                                     if (status === Image.Ready) {
                                         AppState.nativeAppState.traceStartupMilestone("thumbnail.ready " + tile.itemName)
-                                        tile.shownPreviewPath = tile.itemPath
+                                        synchronizeReadyPreview()
                                     }
                                 }
 
                                 // Decoded thumbnails load synchronously so a return visit never shows
                                 // the fallback. Set imperatively: asynchronous must change before source
                                 // and sourceSize, or a reused delegate could decode a miss on the GUI thread.
+                                // A cache hit can replace Ready pixels without another status
+                                // transition. Resolve ownership after the delegate bindings settle.
+                                function synchronizeReadyPreview() {
+                                    const preview = tile.activePreviewUrl.toString()
+                                    const expected = preview !== ""
+                                        ? Qt.resolvedUrl("image://astrea-thumbnails/" + encodeURIComponent(preview)).toString()
+                                        : ""
+                                    if (tile.itemPath !== "" && status === Image.Ready
+                                            && source.toString() === expected)
+                                        tile.shownPreviewPath = tile.itemPath
+                                }
                                 function reload() {
                                     const preview = tile.activePreviewUrl.toString()
                                     const physicalSize = grid.previewReqPhysicalSize
@@ -746,11 +757,13 @@ Item {
                                         || !AppState.canLoadThumbnailSynchronously(tile.activePreviewUrl, physicalSize)
                                     sourceSize = Qt.size(physicalSize, physicalSize)
                                     source = preview !== "" ? "image://astrea-thumbnails/" + encodeURIComponent(preview) : ""
+                                    Qt.callLater(synchronizeReadyPreview)
                                 }
                                 Component.onCompleted: reload()
                                 Connections {
                                     target: tile
                                     function onActivePreviewUrlChanged() { previewImage.reload() }
+                                    function onItemPathChanged() { Qt.callLater(previewImage.synchronizeReadyPreview) }
                                 }
                                 Connections {
                                     target: grid

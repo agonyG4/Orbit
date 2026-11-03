@@ -656,12 +656,23 @@ Item {
                                 retainWhileLoading: true
                                 onStatusChanged: {
                                     if (status === Image.Ready)
-                                        row.shownPreviewPath = row.itemPath
+                                        synchronizeReadyPreview()
                                 }
                                 smooth: true
                                 mipmap: true
                                 fillMode: Image.PreserveAspectFit
                                 sourceSize: Qt.size(root.previewPhysicalSize, root.previewPhysicalSize)
+                                // A cache hit can replace Ready pixels without another status
+                                // transition. Resolve ownership after the delegate bindings settle.
+                                function synchronizeReadyPreview() {
+                                    const preview = row.activePreviewUrl.toString()
+                                    const expected = preview !== ""
+                                        ? Qt.resolvedUrl("image://astrea-thumbnails/" + encodeURIComponent(preview)).toString()
+                                        : ""
+                                    if (row.itemPath !== "" && status === Image.Ready
+                                            && source.toString() === expected)
+                                        row.shownPreviewPath = row.itemPath
+                                }
                                 function reload() {
                                     const preview = row.activePreviewUrl.toString()
                                     const physicalSize = root.previewPhysicalSize
@@ -669,11 +680,13 @@ Item {
                                         || !AppState.canLoadThumbnailSynchronously(row.activePreviewUrl, physicalSize)
                                     sourceSize = Qt.size(physicalSize, physicalSize)
                                     source = preview !== "" ? "image://astrea-thumbnails/" + encodeURIComponent(preview) : ""
+                                    Qt.callLater(synchronizeReadyPreview)
                                 }
                                 Component.onCompleted: reload()
                                 Connections {
                                     target: row
                                     function onActivePreviewUrlChanged() { previewImage.reload() }
+                                    function onItemPathChanged() { Qt.callLater(previewImage.synchronizeReadyPreview) }
                                 }
                                 Connections {
                                     target: root
