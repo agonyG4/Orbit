@@ -23,12 +23,7 @@ struct DesktopApplication
     bool hidden = false;
     bool noDisplay = false;
 
-    bool usable() const
-    {
-        return type == QStringLiteral("Application")
-            && !hidden
-            && !exec.trimmed().isEmpty();
-    }
+    bool usable() const;
 };
 
 class DesktopApplicationCatalog final : public QObject

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+#include "desktop_core.h"
 #include <QString>
 #include <QStringList>
 
@@ -24,22 +26,10 @@ public:
     QString filePath() const;
 
 private:
-    QStringList readLines(const QString &path) const;
-    QStringList valuesFor(
-        const QStringList &lines,
-        const QString &section,
-        const QString &mime) const;
-    QStringList effectiveAssociations(const QString &mime) const;
-    QStringList validDesktopIds(const QStringList &ids) const;
-    bool isValidDesktopId(const QString &desktopId) const;
     const DesktopApplicationCatalog::Snapshot &catalog() const;
-    static bool mimeMatches(const QStringList &mimeTypes, const QString &mime);
+    const ExplorerDesktopCatalog *coreCatalog() const;
     QStringList searchPaths() const;
-    bool updateValue(
-        QStringList *lines,
-        const QString &section,
-        const QString &mime,
-        const QStringList &values) const;
+    QStringList query(const QString &mime, bool defaults) const;
 
     QString m_filePath;
     int m_lockTimeoutMs = 5000;
@@ -48,6 +38,8 @@ private:
     const DesktopApplicationCatalog *m_catalogService = nullptr;
     mutable DesktopApplicationCatalog::Snapshot m_fallbackCatalog;
     mutable bool m_fallbackCatalogReady = false;
+    mutable const DesktopApplicationCatalog::Snapshot *m_coreSource = nullptr;
+    mutable std::shared_ptr<ExplorerDesktopCatalog> m_coreCatalog;
 };
 
 } // namespace Astrea::Explorer::Native::Services

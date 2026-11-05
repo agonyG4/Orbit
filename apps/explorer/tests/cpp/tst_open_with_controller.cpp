@@ -2,11 +2,14 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <QSettings>
+#include <QScopeGuard>
 #include <QtTest>
 
 #include "controllers/open_with_controller.h"
 
 using namespace Astrea::Explorer::Native::Backend;
+namespace Services = Astrea::Explorer::Native::Services;
 
 class OpenWithControllerTest final : public QObject
 {
@@ -17,7 +20,106 @@ private slots:
     void resolvesDesktopEntryForRecentHistory();
     void resolvesManyDesktopEntriesThroughOneIndexedCatalog();
     void derivesNestedIdsAndPreservesXdgPrecedence();
+    void matchesQtDesktopEntryValueSemantics_data();
+    void matchesQtDesktopEntryValueSemantics();
+    void excludesHiddenAndDirectorySymlinksButKeepsFileSymlinks();
+    void keepsSnapshotLookupKeysSeparateFromApplicationIds();
+    void keepsIdentityForUnreadableDesktopFiles();
 };
+
+void OpenWithControllerTest::keepsIdentityForUnreadableDesktopFiles()
+{
+    QTemporaryDir directory;
+    const QString path = directory.filePath(QStringLiteral("unreadable.desktop"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("[Desktop Entry]\nName=Unreadable\nType=Application\nExec=fixture\n");
+    file.close();
+    const auto restore = qScopeGuard([path] { QFile::setPermissions(path,QFileDevice::ReadOwner|QFileDevice::WriteOwner); });
+    QVERIFY(QFile::setPermissions(path,{}));
+    if (file.open(QIODevice::ReadOnly)) QSKIP("Process can read mode-000 files; cannot exercise unreadable input");
+    const auto app = Services::DesktopApplicationCatalog::readDesktopEntry(path,{directory.path()});
+    QCOMPARE(app.desktopFile,QFileInfo(path).absoluteFilePath());
+    QCOMPARE(app.id,QStringLiteral("unreadable.desktop"));
+    QCOMPARE(app.name,app.id);
+    QVERIFY(!app.usable());
+    const auto resolved = Services::DesktopApplicationCatalog::resolve(path,{});
+    QCOMPARE(resolved.desktopFile,app.desktopFile);
+}
+
+void OpenWithControllerTest::keepsSnapshotLookupKeysSeparateFromApplicationIds()
+{
+    Services::DesktopApplication application;
+    application.id = QStringLiteral("original.desktop");
+    application.name = QStringLiteral("Original");
+    application.desktopFile = QStringLiteral("/missing-fixture.desktop");
+    application.type = QStringLiteral("Application");
+    application.exec = QStringLiteral("fixture");
+    Services::DesktopApplicationCatalog::Snapshot snapshot;
+    snapshot.insert(QStringLiteral("alias.desktop"),application);
+    const auto resolved = Services::DesktopApplicationCatalog::resolve(QStringLiteral("alias"),snapshot);
+    QCOMPARE(resolved.id,application.id);
+    QCOMPARE(resolved.name,application.name);
+    QCOMPARE(resolved.desktopFile,application.desktopFile);
+}
+
+void OpenWithControllerTest::matchesQtDesktopEntryValueSemantics_data()
+{
+    QTest::addColumn<QByteArray>("value");
+    const QList<QByteArray> cases {"simple", "a,b", "\"a,b\"", "a\\sb", "a\\nb", "a\\tb",
+        "a\\\\b", "a\\qb", "a\\x41b", "a;b;", "a#b", "false", "FALSE", "0", "00", "yes",
+        "@ByteArray(hello)", "@Invalid()", "@@hello", "\"a\" \"b\"", "\"a\"b", "\\a\\b\\f\\r\\v",
+        "one\\\n  two", "", "Espa\xc3\xa7o", "a\\\"b", "\"  spaced  \""};
+    for (int index=0; index<cases.size(); ++index) QTest::newRow(qPrintable(QString::number(index))) << cases[index];
+}
+
+void OpenWithControllerTest::matchesQtDesktopEntryValueSemantics()
+{
+    QFETCH(QByteArray, value);
+    QTemporaryDir directory;
+    const QString path = directory.filePath(QStringLiteral("example.desktop"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QByteArray::fromHex("efbbbf") + "[Desktop Entry]\r\nType=Application\r\nName=" + value
+        + "\r\nExec=" + value + "\r\nIcon=" + value + "\r\nMimeType=" + value
+        + "\r\nHidden=" + value + "\r\nNoDisplay=" + value + "\r\n");
+    file.close();
+    QSettings oracle(path, QSettings::IniFormat);
+    oracle.beginGroup(QStringLiteral("Desktop Entry"));
+    const auto actual = Services::DesktopApplicationCatalog::readDesktopEntry(path, {directory.path()});
+    const QString name = oracle.value(QStringLiteral("Name")).toString();
+    QCOMPARE(actual.id, QStringLiteral("example.desktop"));
+    QCOMPARE(actual.name, name.isEmpty() ? actual.id : name);
+    QCOMPARE(actual.exec, oracle.value(QStringLiteral("Exec")).toString());
+    QCOMPARE(actual.icon, oracle.value(QStringLiteral("Icon")).toString());
+    QCOMPARE(actual.mimeTypes, oracle.value(QStringLiteral("MimeType")).toString().split(QLatin1Char(';'),Qt::SkipEmptyParts));
+    QCOMPARE(actual.hidden, oracle.value(QStringLiteral("Hidden"),false).toBool());
+    QCOMPARE(actual.noDisplay, oracle.value(QStringLiteral("NoDisplay"),false).toBool());
+    QCOMPARE(actual.usable(), !actual.hidden && !actual.exec.trimmed().isEmpty());
+}
+
+void OpenWithControllerTest::excludesHiddenAndDirectorySymlinksButKeepsFileSymlinks()
+{
+    QTemporaryDir directory;
+    const QString root = directory.filePath(QStringLiteral("apps"));
+    const QString external = directory.filePath(QStringLiteral("external"));
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/.hidden")));
+    QVERIFY(QDir().mkpath(external));
+    const auto write = [](const QString &path) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[Desktop Entry]\nType=Application\nName=Fixture\nExec=fixture\n");
+    };
+    write(root + QStringLiteral("/.hidden/ignored.desktop"));
+    write(root + QStringLiteral("/.ignored.desktop"));
+    const QString target = external + QStringLiteral("/target.desktop");
+    write(target);
+    QVERIFY(QFile::link(external,root + QStringLiteral("/directory-link")));
+    QVERIFY(QFile::link(target,root + QStringLiteral("/visible.desktop")));
+    const auto catalog = Services::DesktopApplicationCatalog::build({}, {root});
+    QCOMPARE(catalog.size(),1);
+    QVERIFY(catalog.contains(QStringLiteral("visible.desktop")));
+}
 
 void OpenWithControllerTest::exposesTypedApplicationCatalogAndSelection()
 {

@@ -1,6 +1,7 @@
 #include <QFile>
 #include <QDir>
 #include <QTemporaryDir>
+#include <QLockFile>
 #include <QtTest>
 
 #include "services/mime_apps_service.h"
@@ -54,7 +55,65 @@ private slots:
     void emptyFileRoundTripsThroughFreshService();
     void resolvesDesktopSpecificXdgFilesWithUserPrecedenceAndFallback();
     void resolvesAllCurrentDesktopComponentsAndBaseMimeTypes();
+    void respectsExistingWriterLockAndPreservesLockedContents();
+    void rejectsInvalidSelectionWithoutCreatingPreferences();
+    void preservesNativeQtXdgPathJoining();
 };
+
+void MimeAppsServiceTest::preservesNativeQtXdgPathJoining()
+{
+    const QStringList bases {QString(),QStringLiteral("."),QStringLiteral("./config/../settings"),
+        QStringLiteral("/cfg/a/../b//"),QStringLiteral("/a/../../b"),QStringLiteral("//host/path/")};
+    for (const auto &base:bases) {
+        XdgPaths paths;
+        paths.configHome=base;
+        QStringList expected;
+        if (!base.trimmed().isEmpty()) expected.append(QDir(base).filePath(QStringLiteral("mimeapps.list")));
+        expected.append(QDir(QDir(paths.dataHome).filePath(QStringLiteral("applications"))).filePath(QStringLiteral("mimeapps.list")));
+        QCOMPARE(paths.mimeAppsSearchPaths(),expected);
+        QCOMPARE(paths.applicationRoots(),QStringList({QStringLiteral("applications")}));
+    }
+    QProcessEnvironment environment;
+    environment.insert(QStringLiteral("HOME"),QStringLiteral("/home/test//"));
+    const auto paths=XdgPaths::fromEnvironment(environment);
+    QCOMPARE(paths.configHome,QDir(paths.home).filePath(QStringLiteral(".config")));
+}
+
+void MimeAppsServiceTest::respectsExistingWriterLockAndPreservesLockedContents()
+{
+    QTemporaryDir fixture;
+    const auto paths = testPaths(fixture);
+    writeDesktop(paths,QStringLiteral("editor.desktop"));
+    const QString path = fixture.filePath(QStringLiteral("mimeapps.list"));
+    QLockFile writer(path + QStringLiteral(".lock"));
+    QVERIFY(writer.tryLock(0));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray contents("# external writer\n[Unrelated]\nvalue=keep\n");
+    file.write(contents);
+    file.close();
+    MimeAppsService service(path,0,paths);
+    QVERIFY(!service.setDefault(QStringLiteral("text/plain"),QStringLiteral("editor.desktop")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(),contents);
+    file.close();
+    writer.unlock();
+    QVERIFY(service.setDefault(QStringLiteral("text/plain"),QStringLiteral("editor.desktop")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().startsWith(contents));
+    QCOMPARE(service.defaultsForMime(QStringLiteral("text/plain")),QStringList({QStringLiteral("editor.desktop")}));
+}
+
+void MimeAppsServiceTest::rejectsInvalidSelectionWithoutCreatingPreferences()
+{
+    QTemporaryDir fixture;
+    const auto paths = testPaths(fixture);
+    const QString path = fixture.filePath(QStringLiteral("nested/mimeapps.list"));
+    MimeAppsService service(path,0,paths);
+    QVERIFY(!service.setDefault(QStringLiteral("text/plain"),QStringLiteral("missing.desktop")));
+    QVERIFY(!QFile::exists(path));
+    QVERIFY(!QFile::exists(path + QStringLiteral(".lock")));
+}
 
 void MimeAppsServiceTest::readsLiteralMimeKeysAndLists()
 {

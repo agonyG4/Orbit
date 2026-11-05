@@ -1,9 +1,7 @@
 #include "services/desktop_application_catalog.h"
 
-#include <QDir>
-#include <QDirIterator>
-#include <QFileInfo>
-#include <QSettings>
+#include "services/desktop_core_bridge.h"
+#include <QScopeGuard>
 
 #include <utility>
 
@@ -11,32 +9,31 @@
 
 namespace Astrea::Explorer::Native::Services {
 
-DesktopApplicationCatalog::DesktopApplicationCatalog(XdgPaths paths, QObject *parent)
-    : QObject(parent)
-    , m_paths(std::move(paths))
-{
+bool DesktopApplication::usable() const {
+    const QByteArray kind = type.toUtf8(), command = exec.toUtf8();
+    bool result = false;
+    CoreBridge::require(explorer_desktop_usable(CoreBridge::string(kind),
+                                                CoreBridge::string(command), hidden, &result));
+    return result;
 }
 
-DesktopApplicationCatalog::~DesktopApplicationCatalog()
-{
+DesktopApplicationCatalog::DesktopApplicationCatalog(XdgPaths paths, QObject *parent)
+    : QObject(parent), m_paths(std::move(paths)) {}
+
+DesktopApplicationCatalog::~DesktopApplicationCatalog() {
     if (m_discoveryThread != nullptr && m_discoveryThread->isRunning()) {
         m_discoveryThread->requestInterruption();
         m_discoveryThread->wait();
     }
 }
 
-const DesktopApplicationCatalog::Snapshot &DesktopApplicationCatalog::snapshot() const
-{
+const DesktopApplicationCatalog::Snapshot &DesktopApplicationCatalog::snapshot() const {
     return m_snapshot;
 }
 
-bool DesktopApplicationCatalog::ready() const
-{
-    return m_ready;
-}
+bool DesktopApplicationCatalog::ready() const { return m_ready; }
 
-void DesktopApplicationCatalog::discover()
-{
+void DesktopApplicationCatalog::discover() {
     if (m_ready || (m_discoveryThread != nullptr && m_discoveryThread->isRunning())) {
         return;
     }
@@ -73,81 +70,45 @@ void DesktopApplicationCatalog::discover()
     thread->start();
 }
 
-DesktopApplicationCatalog::Snapshot DesktopApplicationCatalog::build(
-    XdgPaths paths,
-    const QStringList &roots)
-{
-    const QStringList applicationRoots = roots.isEmpty() ? paths.applicationRoots() : roots;
-    Snapshot catalog;
-    for (const QString &root : applicationRoots) {
-        if (root.trimmed().isEmpty()) {
-            continue;
-        }
-        QDirIterator iterator(
-            root,
-            {QStringLiteral("*.desktop")},
-            QDir::Files,
-            QDirIterator::Subdirectories);
-        while (iterator.hasNext()) {
-            const QString desktopFile = iterator.next();
-            const DesktopApplication application = readDesktopEntry(desktopFile, {root});
-            if (application.usable()
-                && !application.id.isEmpty()
-                && !catalog.contains(application.id)) {
-                catalog.insert(application.id, application);
-            }
-        }
+DesktopApplicationCatalog::Snapshot DesktopApplicationCatalog::build(XdgPaths paths,
+                                                                     const QStringList &roots) {
+    const CoreBridge::Strings input(roots.isEmpty() ? paths.applicationRoots() : roots);
+    ExplorerDesktopCatalog *result = nullptr;
+    CoreBridge::require(explorer_desktop_build(input.view(), &result));
+    const auto release = qScopeGuard([result] { explorer_desktop_catalog_free(result); });
+    const auto entries = explorer_desktop_catalog_view(result);
+    Snapshot snapshot;
+    for (size_t index = 0; index < entries.len; ++index) {
+        const auto entry = CoreBridge::application(entries.items[index]);
+        snapshot.insert(entry.id, entry);
     }
-    return catalog;
+    return snapshot;
 }
 
-DesktopApplication DesktopApplicationCatalog::readDesktopEntry(
-    const QString &desktopFile,
-    const QStringList &applicationRoots)
-{
-    const QFileInfo info(desktopFile);
-    if (!info.isFile()) {
-        return {};
-    }
-    QSettings settings(info.absoluteFilePath(), QSettings::IniFormat);
-    settings.beginGroup(QStringLiteral("Desktop Entry"));
-    DesktopApplication application;
-    application.type = settings.value(QStringLiteral("Type")).toString();
-    application.exec = settings.value(QStringLiteral("Exec")).toString();
-    application.hidden = settings.value(QStringLiteral("Hidden"), false).toBool();
-    application.noDisplay = settings.value(QStringLiteral("NoDisplay"), false).toBool();
-    application.name = settings.value(QStringLiteral("Name")).toString();
-    application.icon = settings.value(QStringLiteral("Icon")).toString();
-    application.mimeTypes = settings.value(QStringLiteral("MimeType"))
-                               .toString()
-                               .split(QLatin1Char(';'), Qt::SkipEmptyParts);
-    settings.endGroup();
-    application.desktopFile = info.absoluteFilePath();
-    application.id = DesktopFileId::fromPath(
-        application.desktopFile,
-        applicationRoots);
-    if (application.name.isEmpty()) {
-        application.name = application.id;
-    }
-    return application;
+DesktopApplication
+DesktopApplicationCatalog::readDesktopEntry(const QString &desktopFile,
+                                            const QStringList &applicationRoots) {
+    const QByteArray path = desktopFile.toUtf8();
+    const CoreBridge::Strings roots(applicationRoots.isEmpty() ? DesktopFileId::applicationRoots()
+                                                               : applicationRoots);
+    ExplorerDesktopCatalog *result = nullptr;
+    CoreBridge::require(explorer_desktop_read(CoreBridge::string(path), roots.view(), &result));
+    const auto release = qScopeGuard([result] { explorer_desktop_catalog_free(result); });
+    const auto entries = explorer_desktop_catalog_view(result);
+    return entries.len ? CoreBridge::application(entries.items[0]) : DesktopApplication{};
 }
 
-DesktopApplication DesktopApplicationCatalog::resolve(
-    const QString &desktopId,
-    const Snapshot &snapshot)
-{
-    const QFileInfo candidate(desktopId);
-    if (candidate.isFile()) {
-        const QString absolutePath = candidate.absoluteFilePath();
-        for (const DesktopApplication &entry : snapshot) {
-            if (entry.desktopFile == absolutePath) {
-                return entry;
-            }
-        }
-        return readDesktopEntry(absolutePath);
-    }
-    const QString normalized = DesktopFileId::normalize(desktopId);
-    return snapshot.value(normalized);
+DesktopApplication DesktopApplicationCatalog::resolve(const QString &desktopId,
+                                                      const Snapshot &snapshot) {
+    const QByteArray id = desktopId.toUtf8();
+    const auto catalog = CoreBridge::importCatalog(snapshot);
+    const CoreBridge::Strings roots(DesktopFileId::applicationRoots());
+    ExplorerDesktopCatalog *result = nullptr;
+    CoreBridge::require(
+        explorer_desktop_resolve(CoreBridge::string(id), catalog.get(), roots.view(), &result));
+    const auto release = qScopeGuard([result] { explorer_desktop_catalog_free(result); });
+    const auto entries = explorer_desktop_catalog_view(result);
+    return entries.len ? CoreBridge::application(entries.items[0]) : DesktopApplication{};
 }
 
 } // namespace Astrea::Explorer::Native::Services

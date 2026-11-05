@@ -217,7 +217,9 @@ add_library(astrea_explorer_native_operations STATIC
     src/services/filesystem_service.cpp
     src/services/desktop_file_id.h
     src/services/desktop_file_id.cpp
+    src/services/desktop_core_bridge.h
     src/services/xdg_paths.h
+    src/services/xdg_paths.cpp
     src/services/desktop_application_catalog.h
     src/services/desktop_application_catalog.cpp
     src/services/mime_apps_service.h
@@ -228,13 +230,18 @@ add_library(astrea_explorer_native_operations STATIC
 
 target_include_directories(astrea_explorer_native_operations PUBLIC
     src
+    "${ASTREA_EXPLORER_CORE_ROOT}/include"
 )
+
+add_dependencies(astrea_explorer_native_operations astrea_explorer_core)
 
 target_link_libraries(astrea_explorer_native_operations PUBLIC
     Qt6::Core
     astrea_explorer_native_backend
     astrea_explorer_native_launch
     astrea_explorer_native_clipboard
+    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
+    ${CMAKE_DL_LIBS}
 )
 
 target_include_directories(astrea_explorer_native_backend PUBLIC

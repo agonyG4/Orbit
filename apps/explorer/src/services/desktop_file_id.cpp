@@ -1,65 +1,26 @@
 #include "services/desktop_file_id.h"
-
-#include <QDir>
-#include <QFileInfo>
+#include "services/desktop_core_bridge.h"
 
 namespace Astrea::Explorer::Native::Services {
-
-QString DesktopFileId::fromPath(
-    const QString &desktopFile,
-    const QStringList &applicationRoots)
-{
-    const QFileInfo fileInfo(desktopFile);
-    if (!fileInfo.isFile() || !fileInfo.fileName().endsWith(QStringLiteral(".desktop"))) {
-        return {};
-    }
-
-    const QStringList roots = applicationRoots.isEmpty()
-        ? DesktopFileId::applicationRoots()
-        : applicationRoots;
-    const QString absoluteFile = QDir::cleanPath(fileInfo.absoluteFilePath());
-    for (const QString &root : roots) {
-        if (root.trimmed().isEmpty()) {
-            continue;
-        }
-        const QString absoluteRoot = QDir::cleanPath(QFileInfo(root).absoluteFilePath());
-        const QString relative = QDir(absoluteRoot).relativeFilePath(absoluteFile);
-        if (relative == QStringLiteral(".")
-            || relative.startsWith(QStringLiteral("../"))
-            || relative == QStringLiteral("..")) {
-            continue;
-        }
-        return normalize(relative);
-    }
-
-    return {};
+QString DesktopFileId::fromPath(const QString &desktopFile, const QStringList &applicationRoots) {
+    const QByteArray path = desktopFile.toUtf8();
+    const CoreBridge::Strings roots(applicationRoots.isEmpty() ? DesktopFileId::applicationRoots()
+                                                               : applicationRoots);
+    ExplorerCoreBytes result{};
+    CoreBridge::require(
+        explorer_desktop_id_from_path(CoreBridge::string(path), roots.view(), &result));
+    return CoreBridge::ownedString(result);
 }
-
-QString DesktopFileId::normalize(const QString &desktopId)
-{
-    QString normalized = QDir::cleanPath(desktopId.trimmed());
-    if (normalized.isEmpty() || normalized == QStringLiteral(".")) {
-        return {};
-    }
-    normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    while (normalized.startsWith(QStringLiteral("./"))) {
-        normalized.remove(0, 2);
-    }
-    if (!normalized.endsWith(QStringLiteral(".desktop"))) {
-        normalized += QStringLiteral(".desktop");
-    }
-    normalized.replace(QLatin1Char('/'), QLatin1Char('-'));
-    return normalized;
+QString DesktopFileId::normalize(const QString &desktopId) {
+    const QByteArray id = desktopId.toUtf8();
+    ExplorerCoreBytes result{};
+    CoreBridge::require(explorer_desktop_normalize_id(CoreBridge::string(id), &result));
+    return CoreBridge::ownedString(result);
 }
-
-QStringList DesktopFileId::applicationRoots()
-{
+QStringList DesktopFileId::applicationRoots() {
     return applicationRoots(XdgPaths::fromEnvironment());
 }
-
-QStringList DesktopFileId::applicationRoots(const XdgPaths &paths)
-{
+QStringList DesktopFileId::applicationRoots(const XdgPaths &paths) {
     return paths.applicationRoots();
 }
-
 } // namespace Astrea::Explorer::Native::Services

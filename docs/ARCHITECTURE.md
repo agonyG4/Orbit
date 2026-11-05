@@ -19,8 +19,9 @@ image.
   presentation state objects for file operations, preview, and devices.
 - `apps/explorer/backend` owns the Rust filesystem backend and its existing
   worker and JSON contracts.
-- `apps/explorer/core` owns selection rules, thumbnail preparation policy and
-  Recent source processing/state transitions in Rust. C++ adapters expose them
+- `apps/explorer/core` owns selection rules, thumbnail preparation policy,
+  Recent source processing/state transitions, desktop catalogs and MIME/XDG
+  policies in Rust. C++ adapters expose them
   to Qt through synchronous C ABIs.
   Policy copies clone Rust state so background scans use independent snapshots;
   Qt handles atomic policy file writes and permissions, while Rust owns JSON
@@ -29,6 +30,12 @@ image.
   Rust also selects merge indices, serializes persisted records and gates load
   generations/pending saves. Qt retains complete `DirectoryEntry` projections,
   worker dispatch/signals, atomic writes and native URL/date/catalog conversions.
+  Desktop discovery, INI value decoding, desktop IDs, XDG search order and MIME
+  association/default edits also live in Rust. The MIME Qt adapter preserves the
+  existing QLockFile protocol and rereads preferences under that lock before
+  preparing Rust edits and committing through QSaveFile. Imported catalogs are
+  cached until the Qt catalog source changes; QHash keys and application IDs are
+  retained separately at the native boundary.
 - `services/launch` owns `astrea-launch`.
 - `services/filechooser-portal` owns the D-Bus file chooser portal.
 
