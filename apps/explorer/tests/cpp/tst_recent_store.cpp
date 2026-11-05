@@ -1,4 +1,5 @@
 #include <functional>
+#include <sys/stat.h>
 
 #include <QDir>
 #include <QFile>
@@ -109,7 +110,139 @@ private slots:
     void coalescesPendingSavesToNewestSnapshot();
     void preservesMemoryWhenPersistenceFails();
     void productionLoadRunsOffOwnerThread();
+    void accessDuringLoadPreservesAllLiveEntryMetadata();
+    void cancelledLoadDoesNotPublish();
+    void reentrantAccessKeepsNewestPendingSave();
+    void preservesQtNumericAndFilesystemMetadata();
+    void preservesDirectoryIdentityAndDisplayNames();
 };
+
+void RecentStoreTest::preservesDirectoryIdentityAndDisplayNames()
+{
+    QTemporaryDir directory;
+    QVERIFY(QDir(directory.path()).mkdir(QStringLiteral("folder")));
+    const QString folder = directory.filePath(QStringLiteral("folder"));
+    const QStringList paths {folder + QLatin1Char('/'), folder + QStringLiteral("/."), folder + QStringLiteral("/..")};
+    QJsonArray input;
+    for (int index = 0; index < paths.size(); ++index) {
+        input.append(QJsonObject {{QStringLiteral("filePath"), paths[index]},
+                                  {QStringLiteral("lastAccessed"), 100 + index}});
+    }
+    const QString finder = writeFinderSource(directory.path(), input);
+    ManualDispatch dispatch;
+    RecentStore store(sourcePaths(finder, {}), nullptr, std::ref(dispatch));
+    store.load();
+    dispatch.run(0);
+    const auto records = store.records();
+    QCOMPARE(records.size(), paths.size());
+    for (int index = 0; index < paths.size(); ++index) {
+        const QFileInfo oracle(paths[paths.size() - index - 1]);
+        const QString name = oracle.fileName().isEmpty() ? oracle.absoluteFilePath() : oracle.fileName();
+        QCOMPARE(records[index].entry.filePath, oracle.absoluteFilePath());
+        QCOMPARE(records[index].entry.fileName, name);
+        QCOMPARE(records[index].entry.fileIsDir, true);
+    }
+}
+
+void RecentStoreTest::accessDuringLoadPreservesAllLiveEntryMetadata()
+{
+    QTemporaryDir directory;
+    const QString path = directory.filePath(QStringLiteral("missing.txt"));
+    const QString finder = writeFinderSource(directory.path(), {
+        QJsonObject {{QStringLiteral("filePath"), path}, {QStringLiteral("lastAccessed"), 100}}
+    });
+    ManualDispatch dispatch;
+    RecentStore store(sourcePaths(finder, {}), nullptr, std::ref(dispatch));
+    QSignalSpy ready(&store, &RecentStore::loadReady);
+    store.load();
+    RecentRecord live = finderRecord(path, 300);
+    live.entry.fileIconNames = {QStringLiteral("custom-live-icon")};
+    live.entry.fileRemote = true;
+    live.entry.trashItemId = QStringLiteral("live-trash-id");
+    store.recordAccess(live);
+    dispatch.run(0);
+    QCOMPARE(ready.count(), 1);
+    QCOMPARE(store.records().size(), 1);
+    const auto record = store.records().first();
+    QCOMPARE(record.lastAccessed, 300);
+    QCOMPARE(record.entry.fileIconNames, live.entry.fileIconNames);
+    QCOMPARE(record.entry.fileRemote, true);
+    QCOMPARE(record.entry.trashItemId, live.entry.trashItemId);
+}
+
+void RecentStoreTest::cancelledLoadDoesNotPublish()
+{
+    QTemporaryDir directory;
+    ManualDispatch dispatch;
+    RecentStore store(sourcePaths(directory.filePath(QStringLiteral("missing.json")), {}), nullptr, std::ref(dispatch));
+    QSignalSpy ready(&store, &RecentStore::loadReady);
+    const auto request = store.load();
+    store.cancelLoad(request);
+    dispatch.run(0);
+    QCOMPARE(ready.count(), 0);
+    QVERIFY(store.records().isEmpty());
+}
+
+void RecentStoreTest::reentrantAccessKeepsNewestPendingSave()
+{
+    QTemporaryDir directory;
+    const QString finder = directory.filePath(QStringLiteral("finder.json"));
+    const QString path = directory.filePath(QStringLiteral("item.txt"));
+    ManualDispatch dispatch;
+    RecentStore store(sourcePaths(finder, {}), nullptr, std::ref(dispatch));
+    store.recordAccess(finderRecord(path, 100));
+    store.recordAccess(finderRecord(path, 200));
+    connect(&store, &RecentStore::saveFinished, &store, [&](quint64 generation, bool success) {
+        QVERIFY(success);
+        if (generation == 1) store.recordAccess(finderRecord(path, 300));
+    });
+    dispatch.run(0);
+    QCOMPARE(dispatch.size(), 2);
+    dispatch.run(1);
+    QCOMPARE(dispatch.size(), 3);
+    dispatch.run(2);
+    QCOMPARE(store.persistenceGeneration(), 3);
+    QFile file(finder);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto records = QJsonDocument::fromJson(file.readAll()).array();
+    QCOMPARE(records.size(), 1);
+    QCOMPARE(records.first().toObject().value(QStringLiteral("lastAccessed")).toInteger(), 300);
+}
+
+void RecentStoreTest::preservesQtNumericAndFilesystemMetadata()
+{
+    QTemporaryDir directory;
+    const QString path = directory.filePath(QStringLiteral(".bashrc"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("fixture");
+    QVERIFY(file.flush());
+    // QFile::setFileTime rejects pre-epoch dates; create the filesystem fixture
+    // directly, then use QFileInfo as the Qt compatibility oracle.
+    const timespec times[2] {{0, UTIME_OMIT}, {-2, 766000000}};
+    QCOMPARE(::futimens(file.handle(), times), 0);
+    file.close();
+    const qint64 modified = QFileInfo(path).lastModified().toMSecsSinceEpoch();
+    QVERIFY(modified < 0);
+    const QString stale = directory.filePath(QStringLiteral("stale.txt"));
+    const QString finder = writeFinderSource(directory.path(), {
+        QJsonObject {{QStringLiteral("filePath"), stale}, {QStringLiteral("lastAccessed"), QStringLiteral(" 123 ")},
+                     {QStringLiteral("fileSize"), 7.0}},
+        QJsonObject {{QStringLiteral("filePath"), path}, {QStringLiteral("lastAccessed"), 0},
+                     {QStringLiteral("fileSize"), 1.5}}
+    });
+    ManualDispatch dispatch;
+    RecentStore store(sourcePaths(finder, {}), nullptr, std::ref(dispatch));
+    store.load();
+    dispatch.run(0);
+    const auto records = store.records();
+    QCOMPARE(records.size(), 2);
+    QCOMPARE(records[0].lastAccessed, 123);
+    QCOMPARE(records[0].entry.fileSize, 7);
+    QCOMPARE(records[1].lastAccessed, modified);
+    QCOMPARE(records[1].entry.fileSize, 0);
+    QCOMPARE(records[1].entry.fileKind, QStringLiteral("BASHRC"));
+}
 
 void RecentStoreTest::startsEmpty()
 {

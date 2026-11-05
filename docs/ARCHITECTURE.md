@@ -19,11 +19,16 @@ image.
   presentation state objects for file operations, preview, and devices.
 - `apps/explorer/backend` owns the Rust filesystem backend and its existing
   worker and JSON contracts.
-- `apps/explorer/core` owns selection rules and thumbnail preparation policy
-  state in Rust. C++ adapters expose them to Qt through a synchronous C ABI.
+- `apps/explorer/core` owns selection rules, thumbnail preparation policy and
+  Recent source processing/state transitions in Rust. C++ adapters expose them
+  to Qt through synchronous C ABIs.
   Policy copies clone Rust state so background scans use independent snapshots;
   Qt handles atomic policy file writes and permissions, while Rust owns JSON
   validation, path rules, visit history, ranking, and promotion decisions.
+  Recent reads bounded Finder JSON, reverse launch JSONL, and XBEL in Rust;
+  Rust also selects merge indices, serializes persisted records and gates load
+  generations/pending saves. Qt retains complete `DirectoryEntry` projections,
+  worker dispatch/signals, atomic writes and native URL/date/catalog conversions.
 - `services/launch` owns `astrea-launch`.
 - `services/filechooser-portal` owns the D-Bus file chooser portal.
 

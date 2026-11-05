@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <optional>
+#include <memory>
 
 #include <QDateTime>
 #include <QHash>
@@ -12,6 +13,7 @@
 
 #include "backend/backend_types.h"
 #include "services/desktop_application_catalog.h"
+#include "recent_core.h"
 
 namespace Astrea::Explorer::Native::Backend {
 
@@ -102,10 +104,7 @@ private:
     Services::DesktopApplicationCatalog *m_catalog = nullptr;
     QVector<RecentRecord> m_records;
     QHash<QString, RecentRecord> m_localRecords;
-    quint64 m_nextLoadRequest = 0;
-    quint64 m_activeLoadRequest = 0;
-    quint64 m_persistenceGeneration = 0;
-    bool m_saveRunning = false;
+    std::unique_ptr<ExplorerRecentState, decltype(&explorer_recent_state_free)> m_core;
     std::optional<PendingSave> m_pendingSave;
 };
 
