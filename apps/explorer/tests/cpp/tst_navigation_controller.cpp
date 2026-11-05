@@ -17,11 +17,13 @@
 
 using namespace Astrea::Explorer::Native::Backend;
 
+DirectoryEntry navigationEntry(const QString &name, const QString &path);
+
 class NavigationControllerTest final : public QObject
 {
     Q_OBJECT
 
-private slots:
+  private slots:
     void rejectsLateNavigationResult();
     void returningToDirectoryRestoresHydratedEntriesImmediately();
     void refreshRetainsBetterCachedThumbnail();
@@ -56,7 +58,175 @@ private slots:
     void navigationNeedsCoverOnlyForUncachedExistingFolders();
     void refreshKeepsRowsUntilTheNewListingArrives();
     void evictedFolderIsCoveredAndCachedFoldersAreNot();
+    void branchingHistoryStaysIndependentAfterReorderingTabs();
+    void inactiveClosesAndMovesKeepPendingListing();
+    void signalsObserveCoherentNavigationStateInCompatibleOrder();
+    void reentrantHistoryNavigationSupersedesOuterDispatch();
+    void reentrantLoadingNavigationSupersedesOuterDispatch();
+    void reorderDuringLoadingKeepsContentDispatch();
 };
+
+void NavigationControllerTest::branchingHistoryStaysIndependentAfterReorderingTabs()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    navigation.navigateTo(QStringLiteral("/A"));
+    navigation.navigateTo(QStringLiteral("/B"));
+    navigation.navigateTo(QStringLiteral("/C"));
+    navigation.goBack();
+    navigation.navigateTo(QStringLiteral("/D"));
+    QCOMPARE(navigation.history(),
+             QStringList({QStringLiteral("/A"), QStringLiteral("/B"), QStringLiteral("/D")}));
+    const int firstId = navigation.tabs().first().toMap().value(QStringLiteral("id")).toInt();
+    navigation.createTab(QStringLiteral("recent://"));
+    const int secondId = navigation.tabs().last().toMap().value(QStringLiteral("id")).toInt();
+    navigation.navigateTo(QStringLiteral("smb://server/share"));
+    navigation.moveTab(1, 0);
+    navigation.switchTabById(firstId);
+    QCOMPARE(navigation.currentPath(), QStringLiteral("/D"));
+    navigation.goBack();
+    QCOMPARE(navigation.currentPath(), QStringLiteral("/B"));
+    navigation.switchTabById(secondId);
+    QCOMPARE(navigation.history(),
+             QStringList({QStringLiteral("recent://"), QStringLiteral("smb://server/share")}));
+    navigation.closeTabById(firstId);
+    QCOMPARE(navigation.tabCount(), 1);
+    QCOMPARE(navigation.tabIndexById(secondId), 0);
+    QCOMPARE(navigation.tabIndexById(firstId), -1);
+    const int requests = client.listRequests().size();
+    navigation.closeTab(0);
+    navigation.switchTab(-1);
+    navigation.moveTab(0, 9);
+    QCOMPARE(navigation.tabCount(), 1);
+    QCOMPARE(client.listRequests().size(), requests);
+}
+
+void NavigationControllerTest::inactiveClosesAndMovesKeepPendingListing()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    navigation.navigateTo(QStringLiteral("/first"));
+    navigation.createTab(QStringLiteral("/second"));
+    navigation.createTab(QStringLiteral("/third"));
+    const auto last = client.listRequests().size();
+    const auto cancelled = client.cancelledRequests();
+    const auto activeId = navigation.tabs().last().toMap().value(QStringLiteral("id")).toInt();
+    navigation.closeTab(0);
+    QCOMPARE(navigation.activeTabIndex(), 1);
+    navigation.moveTab(1, 0);
+    QCOMPARE(navigation.activeTabIndex(), 0);
+    QCOMPARE(navigation.tabs().first().toMap().value(QStringLiteral("id")).toInt(), activeId);
+    QCOMPARE(client.listRequests().size(), last);
+    QCOMPARE(client.cancelledRequests(), cancelled);
+    client.completeList(
+        3, {navigationEntry(QStringLiteral("third.txt"), QStringLiteral("/third/third.txt"))});
+    QTRY_COMPARE(model.count(), 1);
+    QCOMPARE(navigation.currentPath(), QStringLiteral("/third"));
+    QVERIFY(!navigation.loading());
+}
+
+void NavigationControllerTest::signalsObserveCoherentNavigationStateInCompatibleOrder()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    QStringList order;
+    const auto observe = [&](const QString &signal) {
+        order.append(signal);
+        const auto tabs = navigation.tabs();
+        QVERIFY(!tabs.isEmpty());
+        const auto active = tabs[navigation.activeTabIndex()].toMap();
+        QCOMPARE(active.value(QStringLiteral("path")).toString(), navigation.currentPath());
+        QCOMPARE(active.value(QStringLiteral("history")).toStringList(), navigation.history());
+        QCOMPARE(active.value(QStringLiteral("historyIdx")).toInt(), navigation.historyIndex());
+    };
+    connect(&navigation, &NavigationController::tabsChanged, &navigation,
+            [&] { observe(QStringLiteral("tabs")); });
+    connect(&navigation, &NavigationController::activeTabIndexChanged, &navigation,
+            [&] { observe(QStringLiteral("active")); });
+    connect(&navigation, &NavigationController::historyChanged, &navigation,
+            [&] { observe(QStringLiteral("history")); });
+    connect(&navigation, &NavigationController::currentPathChanged, &navigation,
+            [&] { observe(QStringLiteral("path")); });
+    navigation.navigateTo(QStringLiteral("/first"));
+    QCOMPARE(order, QStringList({QStringLiteral("tabs"), QStringLiteral("active"),
+                                 QStringLiteral("history"), QStringLiteral("path")}));
+    order.clear();
+    const int count = client.listRequests().size();
+    navigation.navigateTo(QStringLiteral("/first"));
+    QVERIFY(order.isEmpty());
+    QCOMPARE(client.listRequests().size(), count);
+    navigation.createTab(QStringLiteral("/other"));
+    QCOMPARE(order, QStringList({QStringLiteral("tabs"), QStringLiteral("active"),
+                                 QStringLiteral("path"), QStringLiteral("history")}));
+}
+
+void NavigationControllerTest::reentrantHistoryNavigationSupersedesOuterDispatch()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    connect(&navigation, &NavigationController::historyChanged, &navigation, [&] {
+        if (navigation.currentPath() == QStringLiteral("/first"))
+            navigation.navigateTo(QStringLiteral("/second"));
+    });
+    QCOMPARE(navigation.navigateTo(QStringLiteral("/first")), BackendRequestId(0));
+    QCOMPARE(client.listRequests().size(), 1);
+    QCOMPARE(client.listRequests().first().path, QStringLiteral("/second"));
+    QCOMPARE(navigation.currentPath(), QStringLiteral("/second"));
+    client.completeList(1, {});
+    QTRY_VERIFY(!navigation.loading());
+}
+
+void NavigationControllerTest::reentrantLoadingNavigationSupersedesOuterDispatch()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    connect(&navigation, &NavigationController::loadingChanged, &navigation, [&] {
+        if (navigation.loading() && navigation.currentPath() == QStringLiteral("/first"))
+            navigation.navigateTo(QStringLiteral("/second"));
+    });
+    QCOMPARE(navigation.navigateTo(QStringLiteral("/first")), BackendRequestId(0));
+    QCOMPARE(client.listRequests().size(), 1);
+    QCOMPARE(client.listRequests().first().path, QStringLiteral("/second"));
+    client.completeList(
+        1, {navigationEntry(QStringLiteral("second.txt"), QStringLiteral("/second/second.txt"))});
+    QTRY_COMPARE(model.count(), 1);
+    QCOMPARE(navigation.currentPath(), QStringLiteral("/second"));
+    QVERIFY(!navigation.loading());
+}
+
+void NavigationControllerTest::reorderDuringLoadingKeepsContentDispatch()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    const auto first = navigation.navigateTo(QStringLiteral("/first"));
+    client.completeList(first, {});
+    QTRY_VERIFY(!navigation.loading());
+    bool moved = false;
+    connect(&navigation, &NavigationController::loadingChanged, &navigation, [&] {
+        if (navigation.loading() && !moved && navigation.tabCount() == 2) {
+            moved = true;
+            navigation.moveTab(1, 0);
+        }
+    });
+    navigation.createTab(QStringLiteral("/second"));
+    QVERIFY(moved);
+    QCOMPARE(navigation.activeTabIndex(), 0);
+    QCOMPARE(client.listRequests().last().path, QStringLiteral("/second"));
+    client.completeList(2, {});
+    QTRY_VERIFY(!navigation.loading());
+}
 
 DirectoryEntry navigationEntry(const QString &name, const QString &path)
 {

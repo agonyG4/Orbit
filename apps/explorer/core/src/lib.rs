@@ -4,6 +4,8 @@ mod desktop;
 mod desktop_ffi;
 mod ffi;
 mod mime_apps;
+mod navigation;
+mod navigation_ffi;
 mod recent;
 mod recent_ffi;
 mod selection;
@@ -14,4 +16,5 @@ pub use thumbnail_policy_ffi::*;
 
 pub use desktop_ffi::*;
 pub use ffi::*;
+pub use navigation_ffi::*;
 pub use recent_ffi::*;

@@ -5,6 +5,8 @@
 #include <QTimer>
 #include <QVariantList>
 #include <QStringList>
+#include <memory>
+#include "navigation_core.h"
 
 #include "backend/rust_backend_client.h"
 #include "controllers/recent_controller.h"
@@ -156,28 +158,18 @@ private:
         QStringList paths;
     };
 
-    struct Tab
-    {
-        int id = 0;
-        QString path;
-        QStringList history;
-        int historyIndex = -1;
-    };
-
     // refreshing: the folder on screen is re-listed in place, so its rows stay until the new listing arrives.
-    BackendRequestId startList(const QString &path, bool refreshing = false);
-    BackendRequestId startSearch(const QString &root, const QString &query);
+    BackendRequestId startList(QString path, bool refreshing = false);
+    BackendRequestId startSearch(QString root, QString query);
     void cancelActiveRequest();
     void cancelVisualMetadata();
     void dispatchVisualMetadata();
     void clearSearchState();
-    void syncActiveTab();
-    void restoreTab(const Tab &tab);
+    BackendRequestId applyNavigation(int operation, const QString &path = {}, int first = 0, int second = 0);
     void updateWatcher();
     void updateRemoteState(const QVector<DirectoryEntry> &entries);
     void syncPreviewGeneration();
     static bool isRemotePath(const QString &path);
-    void setCurrentPath(const QString &path);
     void setLoading(bool loading);
     void setLoadError(const QString &error);
     QString directoryCacheKey(const QString &path) const;
@@ -200,12 +192,14 @@ private:
     QHash<QString, QVector<DirectoryEntry>> m_directoryCache;
     QStringList m_directoryCacheOrder;
     QString m_displayedDirectoryKey;
+    // Read-only Qt projections of Rust navigation state, updated by applyNavigation.
     QString m_currentPath;
     QStringList m_history;
     int m_historyIndex = -1;
-    QVector<Tab> m_tabs;
+    QVariantList m_tabs;
     int m_activeTabIndex = 0;
-    int m_nextTabId = 1;
+    std::unique_ptr<ExplorerNavigation, decltype(&explorer_navigation_free)> m_navigation;
+    quint64 m_navigationEpoch = 0;
     bool m_loading = false;
     QString m_loadError;
     bool m_searchActive = false;

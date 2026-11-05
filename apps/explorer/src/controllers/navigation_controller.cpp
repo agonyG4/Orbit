@@ -4,16 +4,47 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QVariantMap>
+#include <QPointer>
+#include <QScopeGuard>
+#include <QStringDecoder>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QVariantMap>
 
 #include "controllers/preview_controller.h"
 #include "runtime/startup_trace.h"
 
-namespace Astrea::Explorer::Native::Backend {
+namespace Astrea::Explorer::Native::Backend
+{
 
-namespace {
+namespace
+{
+
+ExplorerCoreString coreString(const QByteArray &bytes)
+{
+    return {reinterpret_cast<const uint8_t *>(bytes.constData()), size_t(bytes.size())};
+}
+QString qtString(ExplorerCoreString value)
+{
+    if (value.len == 0)
+        return {};
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::ConvertInitialBom);
+    return decoder(
+        QByteArrayView(reinterpret_cast<const char *>(value.data), qsizetype(value.len)));
+}
+QStringList qtStrings(ExplorerCoreStringList values)
+{
+    QStringList result;
+    result.reserve(qsizetype(values.len));
+    for (size_t index = 0; index < values.len; ++index)
+        result.append(qtString(values.items[index]));
+    return result;
+}
+void requireNavigation(int32_t status)
+{
+    if (status != EXPLORER_CORE_OK)
+        qFatal("Explorer navigation core failed with status %d", status);
+}
 
 int previewTierRank(const QString &tier)
 {
@@ -37,9 +68,9 @@ QString previewTier(const QUrl &url, const QString &fallback)
     const QUrlQuery query(url);
     if (query.hasQueryItem(QStringLiteral("cacheTier"))) {
         const QString tier = query.queryItemValue(QStringLiteral("cacheTier"));
-        if (tier == QStringLiteral("normal") || tier == QStringLiteral("large")
-            || tier == QStringLiteral("x-large") || tier == QStringLiteral("xx-large")
-            || tier == QStringLiteral("direct")) {
+        if (tier == QStringLiteral("normal") || tier == QStringLiteral("large") ||
+            tier == QStringLiteral("x-large") || tier == QStringLiteral("xx-large") ||
+            tier == QStringLiteral("direct")) {
             return tier;
         }
     }
@@ -58,16 +89,13 @@ bool hasLocalCachedPreview(const QUrl &url)
 
 } // namespace
 
-NavigationController::NavigationController(
-    IRustBackendClient *client,
-    DirectoryModel *model,
-    DirectoryWatchService *watcher,
-    QObject *parent)
-    : QObject(parent)
-    , m_client(client)
-    , m_model(model)
-    , m_watcher(watcher)
+NavigationController::NavigationController(IRustBackendClient *client, DirectoryModel *model,
+                                           DirectoryWatchService *watcher, QObject *parent)
+    : QObject(parent), m_client(client), m_model(model), m_watcher(watcher),
+      m_navigation(explorer_navigation_new(), &explorer_navigation_free)
 {
+    if (!m_navigation)
+        qFatal("Could not initialize Explorer navigation core");
     Q_ASSERT(m_client != nullptr);
     Q_ASSERT(m_model != nullptr);
     Q_ASSERT(m_watcher != nullptr);
@@ -79,72 +107,88 @@ NavigationController::NavigationController(
 
     m_visualMetadataTimer.setSingleShot(true);
     m_visualMetadataTimer.setInterval(50);
-    connect(
-        &m_visualMetadataTimer,
-        &QTimer::timeout,
-        this,
-        &NavigationController::dispatchVisualMetadata);
+    connect(&m_visualMetadataTimer, &QTimer::timeout, this,
+            &NavigationController::dispatchVisualMetadata);
 
-    connect(
-        m_client,
-        &IRustBackendClient::listReady,
-        this,
-        &NavigationController::handleListReady,
-        Qt::QueuedConnection);
-    connect(
-        m_client,
-        &IRustBackendClient::searchReady,
-        this,
-        &NavigationController::handleSearchReady,
-        Qt::QueuedConnection);
-    connect(
-        m_client,
-        &IRustBackendClient::failed,
-        this,
-        &NavigationController::handleBackendFailure,
-        Qt::QueuedConnection);
-    connect(
-        m_client,
-        &IRustBackendClient::utilityReady,
-        this,
-        &NavigationController::handleUtilityReady,
-        Qt::QueuedConnection);
-    connect(
-        m_watcher,
-        &DirectoryWatchService::directoryChanged,
-        this,
-        &NavigationController::handleDirectoryChanged);
+    connect(m_client, &IRustBackendClient::listReady, this, &NavigationController::handleListReady,
+            Qt::QueuedConnection);
+    connect(m_client, &IRustBackendClient::searchReady, this,
+            &NavigationController::handleSearchReady, Qt::QueuedConnection);
+    connect(m_client, &IRustBackendClient::failed, this,
+            &NavigationController::handleBackendFailure, Qt::QueuedConnection);
+    connect(m_client, &IRustBackendClient::utilityReady, this,
+            &NavigationController::handleUtilityReady, Qt::QueuedConnection);
+    connect(m_watcher, &DirectoryWatchService::directoryChanged, this,
+            &NavigationController::handleDirectoryChanged);
 }
 
-QString NavigationController::currentPath() const
+BackendRequestId NavigationController::applyNavigation(int operation, const QString &path,
+                                                       int first, int second)
 {
-    return m_currentPath;
-}
-
-QStringList NavigationController::history() const
-{
-    return m_history;
-}
-
-int NavigationController::historyIndex() const
-{
-    return m_historyIndex;
-}
-
-QVariantList NavigationController::tabs() const
-{
-    QVariantList result;
-    result.reserve(m_tabs.size());
-    for (const Tab &tab : m_tabs) {
-        QVariantMap value;
-        value.insert(QStringLiteral("id"), tab.id);
-        value.insert(QStringLiteral("path"), tab.path);
-        value.insert(QStringLiteral("history"), tab.history);
-        value.insert(QStringLiteral("historyIdx"), tab.historyIndex);
-        result.append(value);
+    const QByteArray encoded = path.toUtf8();
+    ExplorerNavigationSnapshot *snapshot = nullptr;
+    requireNavigation(explorer_navigation_apply(m_navigation.get(), operation, first, second,
+                                                coreString(encoded), &snapshot));
+    const auto release = qScopeGuard([snapshot] { explorer_navigation_snapshot_free(snapshot); });
+    const auto state = explorer_navigation_view(snapshot);
+    QVariantList tabs;
+    tabs.reserve(qsizetype(state.tab_count));
+    for (size_t index = 0; index < state.tab_count; ++index) {
+        const auto &tab = state.tabs[index];
+        tabs.append(QVariantMap{{QStringLiteral("id"), tab.id},
+                                {QStringLiteral("path"), qtString(tab.path)},
+                                {QStringLiteral("history"), qtStrings(tab.history)},
+                                {QStringLiteral("historyIdx"), tab.history_index}});
     }
-    return result;
+    // Rust is authoritative. Commit every Qt projection before notifying observers,
+    // so even a reentrant slot sees a coherent active tab/history/path snapshot.
+    m_currentPath = qtString(state.path);
+    m_history = qtStrings(state.history);
+    m_historyIndex = state.history_index;
+    m_tabs = std::move(tabs);
+    m_activeTabIndex = state.active_index;
+    m_navigationEpoch = state.epoch;
+    const QPointer<NavigationController> self(this);
+    BackendRequestId request = 0;
+    for (size_t index = 0; index < state.effect_count; ++index) {
+        if (!self || m_navigationEpoch != state.epoch)
+            return 0;
+        switch (state.effects[index]) {
+        case EXPLORER_NAV_CANCEL_REQUEST:
+            cancelActiveRequest();
+            break;
+        case EXPLORER_NAV_CLEAR_SEARCH:
+            clearSearchState();
+            break;
+        case EXPLORER_NAV_TABS_CHANGED:
+            emit tabsChanged();
+            break;
+        case EXPLORER_NAV_ACTIVE_CHANGED:
+            emit activeTabIndexChanged();
+            break;
+        case EXPLORER_NAV_HISTORY_CHANGED:
+            emit historyChanged();
+            break;
+        case EXPLORER_NAV_PATH_CHANGED:
+            emit currentPathChanged();
+            break;
+        case EXPLORER_NAV_LIST:
+            request = startList(m_currentPath);
+            break;
+        default:
+            qFatal("Invalid Explorer navigation effect");
+        }
+    }
+    return self && m_navigationEpoch == state.epoch ? request : 0;
 }
+
+QString NavigationController::currentPath() const { return m_currentPath; }
+
+QStringList NavigationController::history() const { return m_history; }
+
+int NavigationController::historyIndex() const { return m_historyIndex; }
+
+QVariantList NavigationController::tabs() const { return m_tabs; }
 
 QVariantList NavigationController::breadcrumbParts() const
 {
@@ -339,11 +383,8 @@ void NavigationController::setRecentController(
         &RecentController::recentFailed,
         this,
         &NavigationController::handleRecentFailed);
-    connect(
-        m_recentController,
-        &RecentController::projectionChanged,
-        this,
-        &NavigationController::handleRecentProjectionChanged);
+    connect(m_recentController, &RecentController::projectionChanged, this,
+            &NavigationController::handleRecentProjectionChanged);
 }
 
 void NavigationController::setPreviewController(PreviewController *controller)
@@ -357,49 +398,25 @@ void NavigationController::setPreviewController(PreviewController *controller)
 
 BackendRequestId NavigationController::navigateTo(const QString &path)
 {
-    if (path.isEmpty()) {
-        return 0;
-    }
-    if (path == m_currentPath && m_historyIndex >= 0) {
-        return 0;
-    }
-
-    cancelActiveRequest();
-    clearSearchState();
-
-    if (m_tabs.isEmpty()) {
-        m_tabs.append({m_nextTabId++, path, {path}, 0});
-        emit tabsChanged();
-        m_activeTabIndex = 0;
-        emit activeTabIndexChanged();
-        m_history = {path};
-        m_historyIndex = 0;
-        emit historyChanged();
-    } else {
-        m_history = m_history.mid(0, m_historyIndex + 1);
-        m_history.append(path);
-        m_historyIndex = m_history.size() - 1;
-        emit historyChanged();
-    }
-
-    setCurrentPath(path);
-    if (!m_tabs.isEmpty()) {
-        syncActiveTab();
-    }
-    return startList(path);
+    return applyNavigation(EXPLORER_NAV_NAVIGATE, path);
 }
 
-BackendRequestId NavigationController::submitSearch(
-    const QString &root,
-    const QString &query)
+BackendRequestId NavigationController::submitSearch(const QString &root, const QString &query)
 {
     const QString searchRoot = query.isEmpty() ? m_currentPath : root;
     const QString queryText = query.isEmpty() ? root : query;
     const QString trimmedQuery = queryText.trimmed();
     if (trimmedQuery.isEmpty()) {
+        applyNavigation(EXPLORER_NAV_INVALIDATE_DISPATCH);
+        const auto epoch = m_navigationEpoch;
+        const QPointer<NavigationController> self(this);
         clearSearchState();
+        if (!self || epoch != m_navigationEpoch)
+            return 0;
         m_searchVisible = false;
         emit searchStateChanged();
+        if (!self || epoch != m_navigationEpoch)
+            return 0;
         return startList(m_currentPath);
     }
 
@@ -408,12 +425,19 @@ BackendRequestId NavigationController::submitSearch(
         return 0;
     }
 
+    applyNavigation(EXPLORER_NAV_INVALIDATE_DISPATCH);
+    const auto epoch = m_navigationEpoch;
+    const QPointer<NavigationController> self(this);
     cancelActiveRequest();
+    if (!self || epoch != m_navigationEpoch)
+        return 0;
     m_searchVisible = true;
     m_searchActive = true;
     m_searchQuery = trimmedQuery;
     m_searchRoot = effectiveRoot;
     emit searchStateChanged();
+    if (!self || epoch != m_navigationEpoch)
+        return 0;
     return startSearch(effectiveRoot, trimmedQuery);
 }
 
@@ -436,135 +460,39 @@ void NavigationController::hideSearch()
     emit searchStateChanged();
 }
 
-void NavigationController::clearSearch()
+void NavigationController::clearSearch() { hideSearch(); }
+
+void NavigationController::goBack() { applyNavigation(EXPLORER_NAV_BACK); }
+void NavigationController::goForward() { applyNavigation(EXPLORER_NAV_FORWARD); }
+void NavigationController::createTab(const QString &path)
 {
-    hideSearch();
+    applyNavigation(EXPLORER_NAV_CREATE_TAB, path);
 }
-
-void NavigationController::goBack()
-{
-    if (m_historyIndex <= 0) {
-        return;
-    }
-
-    cancelActiveRequest();
-    clearSearchState();
-    --m_historyIndex;
-    emit historyChanged();
-    setCurrentPath(m_history.at(m_historyIndex));
-    syncActiveTab();
-    startList(m_currentPath);
-}
-
-void NavigationController::goForward()
-{
-    if (m_historyIndex < 0 || m_historyIndex >= m_history.size() - 1) {
-        return;
-    }
-
-    cancelActiveRequest();
-    clearSearchState();
-    ++m_historyIndex;
-    emit historyChanged();
-    setCurrentPath(m_history.at(m_historyIndex));
-    syncActiveTab();
-    startList(m_currentPath);
-}
-
-void NavigationController::createTab(const QString &initialPath)
-{
-    const QString path = initialPath.isEmpty() ? m_currentPath : initialPath;
-    if (path.isEmpty()) {
-        return;
-    }
-
-    cancelActiveRequest();
-    clearSearchState();
-    if (!m_tabs.isEmpty()) {
-        syncActiveTab();
-    }
-
-    m_tabs.append({m_nextTabId++, path, {path}, 0});
-    emit tabsChanged();
-    m_activeTabIndex = m_tabs.size() - 1;
-    emit activeTabIndexChanged();
-    restoreTab(m_tabs.constLast());
-    startList(path);
-}
-
 void NavigationController::closeTab(int index)
 {
-    if (index < 0 || index >= m_tabs.size() || m_tabs.size() <= 1) {
-        return;
-    }
-
-    const bool wasActive = index == m_activeTabIndex;
-    m_tabs.removeAt(index);
-    emit tabsChanged();
-    if (!wasActive) {
-        if (index < m_activeTabIndex) {
-            --m_activeTabIndex;
-            emit activeTabIndexChanged();
-        }
-        return;
-    }
-
-    cancelActiveRequest();
-    clearSearchState();
-    m_activeTabIndex = qMin(index, m_tabs.size() - 1);
-    emit activeTabIndexChanged();
-    restoreTab(m_tabs.at(m_activeTabIndex));
-    startList(m_currentPath);
+    applyNavigation(EXPLORER_NAV_CLOSE_TAB, {}, index);
 }
-
-void NavigationController::closeTabById(int tabId)
-{
-    closeTab(tabIndexById(tabId));
-}
-
-void NavigationController::switchTabById(int tabId)
-{
-    switchTab(tabIndexById(tabId));
-}
-
-int NavigationController::tabIndexById(int tabId) const
-{
-    for (int index = 0; index < m_tabs.size(); ++index) {
-        if (m_tabs.at(index).id == tabId) {
-            return index;
-        }
-    }
-    return -1;
-}
-
-void NavigationController::moveTab(int fromIndex, int toIndex)
-{
-    if (fromIndex < 0 || fromIndex >= m_tabs.size()
-        || toIndex < 0 || toIndex >= m_tabs.size()
-        || fromIndex == toIndex) {
-        return;
-    }
-
-    const int activeTabId = m_tabs.at(m_activeTabIndex).id;
-    m_tabs.move(fromIndex, toIndex);
-    m_activeTabIndex = tabIndexById(activeTabId);
-    emit tabsChanged();
-    emit activeTabIndexChanged();
-}
-
 void NavigationController::switchTab(int index)
 {
-    if (index < 0 || index >= m_tabs.size() || index == m_activeTabIndex) {
-        return;
-    }
-
-    cancelActiveRequest();
-    clearSearchState();
-    syncActiveTab();
-    m_activeTabIndex = index;
-    emit activeTabIndexChanged();
-    restoreTab(m_tabs.at(index));
-    startList(m_currentPath);
+    applyNavigation(EXPLORER_NAV_SWITCH_TAB, {}, index);
+}
+void NavigationController::closeTabById(int id)
+{
+    applyNavigation(EXPLORER_NAV_CLOSE_BY_ID, {}, id);
+}
+void NavigationController::switchTabById(int id)
+{
+    applyNavigation(EXPLORER_NAV_SWITCH_BY_ID, {}, id);
+}
+void NavigationController::moveTab(int from, int to)
+{
+    applyNavigation(EXPLORER_NAV_MOVE_TAB, {}, from, to);
+}
+int NavigationController::tabIndexById(int id) const
+{
+    int32_t result = -1;
+    requireNavigation(explorer_navigation_tab_index(m_navigation.get(), id, &result));
+    return result;
 }
 
 BackendRequestId NavigationController::refreshCurrentFolder()
@@ -572,7 +500,12 @@ BackendRequestId NavigationController::refreshCurrentFolder()
     if (m_currentPath.isEmpty()) {
         return 0;
     }
+    applyNavigation(EXPLORER_NAV_INVALIDATE_DISPATCH);
+    const auto epoch = m_navigationEpoch;
+    const QPointer<NavigationController> self(this);
     cancelActiveRequest();
+    if (!self || epoch != m_navigationEpoch)
+        return 0;
     if (m_searchActive) {
         return startSearch(m_searchRoot, m_searchQuery);
     }
@@ -581,9 +514,7 @@ BackendRequestId NavigationController::refreshCurrentFolder()
 
 bool NavigationController::replaceFileModel(const QVariantList &items)
 {
-    return m_model->applyEntries(
-        DirectoryModel::entriesFromVariantList(items),
-        m_generation);
+    return m_model->applyEntries(DirectoryModel::entriesFromVariantList(items), m_generation);
 }
 
 int NavigationController::updateFileModelMetadata(const QVariantList &items)
@@ -689,44 +620,77 @@ void NavigationController::rememberDisplayedDirectory()
     }
 }
 
-BackendRequestId NavigationController::startList(const QString &path, bool refreshing)
+BackendRequestId NavigationController::startList(QString path, bool refreshing)
 {
-    // Refreshing the folder on screen keeps its rows until the new listing arrives; it never blanks the view.
+    const auto epoch = m_navigationEpoch;
+    const QPointer<NavigationController> self(this);
+    const auto superseded = [&] { return !self || epoch != m_navigationEpoch; };
+    // Refreshing the folder on screen keeps its rows until the new listing arrives; it never blanks
+    // the view.
     refreshing = refreshing && m_model->count() > 0 && !m_searchActive;
     rememberDisplayedDirectory();
     m_displayedDirectoryKey.clear();
     cancelVisualMetadata();
+    if (superseded())
+        return 0;
     const quint64 generation = ++m_generation;
     const QString cacheKey = directoryCacheKey(path);
     const bool cached = !cacheKey.isEmpty() && m_directoryCache.contains(cacheKey);
-    // Readiness is per navigation: a cold folder must earn its first screen again, a cached or refreshed one
-    // already has its rows on screen.
-    setInitialContentReady(
-        cached || refreshing,
-        cached ? QStringLiteral("cached") : refreshing ? QStringLiteral("refresh") : QStringLiteral("cold"));
+    // Readiness is per navigation: a cold folder must earn its first screen again, a cached or
+    // refreshed one already has its rows on screen.
+    setInitialContentReady(cached || refreshing, cached       ? QStringLiteral("cached")
+                                                 : refreshing ? QStringLiteral("refresh")
+                                                              : QStringLiteral("cold"));
+    if (superseded())
+        return 0;
     if (!cached) {
         setLoading(true);
+        if (superseded())
+            return 0;
     }
     setLoadError(QString());
+    if (superseded())
+        return 0;
     m_remoteDirectoryActive = isRemotePath(path);
     emit remoteStateChanged();
+    if (superseded())
+        return 0;
     syncPreviewGeneration();
+    if (superseded())
+        return 0;
     updateWatcher();
+    if (superseded())
+        return 0;
 
     if (path == QStringLiteral("recent://")) {
         if (m_recentController == nullptr) {
             m_model->applyEntries({}, generation);
+            if (superseded())
+                return 0;
             setLoading(false);
+            if (superseded())
+                return 0;
             setLoadError(QStringLiteral("Recent controller unavailable"));
             return 0;
         }
 
         const QVector<DirectoryEntry> entries = m_recentController->currentEntries();
         updateRemoteState(entries);
+        if (superseded())
+            return 0;
         m_model->applyEntries(entries, generation);
+        if (superseded())
+            return 0;
         const BackendRequestId requestId = m_recentController->loadAsync();
+        if (superseded()) {
+            if (self)
+                m_recentController->cancelLoad(requestId);
+            return 0;
+        }
         if (requestId == 0) {
             setLoading(false);
+            if (superseded())
+                return 0;
             setLoadError(QStringLiteral("Recent controller unavailable"));
             return 0;
         }
@@ -743,15 +707,22 @@ BackendRequestId NavigationController::startList(const QString &path, bool refre
         m_directoryCacheOrder.append(cacheKey);
         m_displayedDirectoryKey = cacheKey;
         m_model->applyEntries(m_directoryCache.value(cacheKey), generation);
+        if (superseded())
+            return 0;
         setLoading(false);
+        if (superseded())
+            return 0;
         Astrea::Explorer::Native::Runtime::StartupTrace::mark(
             QStringLiteral("nav.cached_entries_applied"),
             QStringLiteral("gen=%1 entries=%2").arg(generation).arg(m_model->count()));
     } else if (refreshing) {
         Astrea::Explorer::Native::Runtime::StartupTrace::mark(
-            QStringLiteral("nav.refresh_keeps_rows"), QStringLiteral("gen=%1 rows=%2").arg(generation).arg(m_model->count()));
+            QStringLiteral("nav.refresh_keeps_rows"),
+            QStringLiteral("gen=%1 rows=%2").arg(generation).arg(m_model->count()));
     } else {
         m_model->applyEntries({}, generation);
+        if (superseded())
+            return 0;
         Astrea::Explorer::Native::Runtime::StartupTrace::mark(
             QStringLiteral("nav.model_cleared"), QStringLiteral("gen=%1").arg(generation));
     }
@@ -764,26 +735,46 @@ BackendRequestId NavigationController::startList(const QString &path, bool refre
     request.foldersFirst = m_foldersFirst;
     request.previews = m_previews;
     const BackendRequestId requestId = m_client->list(request);
+    if (superseded()) {
+        if (self)
+            m_client->cancel(requestId);
+        return 0;
+    }
     m_pendingRequests.insert(requestId, {generation, path, RequestKind::List});
     m_activeRequest = requestId;
     return requestId;
 }
 
-BackendRequestId NavigationController::startSearch(
-    const QString &root,
-    const QString &query)
+BackendRequestId NavigationController::startSearch(QString root, QString query)
 {
+    const auto epoch = m_navigationEpoch;
+    const QPointer<NavigationController> self(this);
+    const auto superseded = [&] { return !self || epoch != m_navigationEpoch; };
     rememberDisplayedDirectory();
     m_displayedDirectoryKey.clear();
     cancelVisualMetadata();
+    if (superseded())
+        return 0;
     const quint64 generation = ++m_generation;
     setLoading(true);
+    if (superseded())
+        return 0;
     setLoadError(QString());
+    if (superseded())
+        return 0;
     m_remoteDirectoryActive = isRemotePath(root);
     emit remoteStateChanged();
+    if (superseded())
+        return 0;
     syncPreviewGeneration();
+    if (superseded())
+        return 0;
     updateWatcher();
+    if (superseded())
+        return 0;
     m_model->applyEntries({}, generation);
+    if (superseded())
+        return 0;
 
     SearchRequest request;
     request.rootPath = root;
@@ -794,6 +785,11 @@ BackendRequestId NavigationController::startSearch(
     request.foldersFirst = m_foldersFirst;
     request.previews = m_previews;
     const BackendRequestId requestId = m_client->search(request);
+    if (superseded()) {
+        if (self)
+            m_client->cancel(requestId);
+        return 0;
+    }
     m_pendingRequests.insert(requestId, {generation, root, RequestKind::Search});
     m_activeRequest = requestId;
     return requestId;
@@ -808,9 +804,8 @@ void NavigationController::cancelActiveRequest()
     const BackendRequestId requestId = m_activeRequest;
     const auto pendingIt = m_pendingRequests.constFind(requestId);
     bool cancelBackendRequest = true;
-    if (pendingIt != m_pendingRequests.constEnd()
-        && pendingIt->kind == RequestKind::Recent
-        && m_recentController != nullptr) {
+    if (pendingIt != m_pendingRequests.constEnd() && pendingIt->kind == RequestKind::Recent &&
+        m_recentController != nullptr) {
         m_recentController->cancelLoad(requestId);
         cancelBackendRequest = false;
     }
@@ -886,25 +881,6 @@ void NavigationController::clearSearchState()
     m_searchQuery.clear();
     m_searchRoot.clear();
     emit searchStateChanged();
-}
-
-void NavigationController::syncActiveTab()
-{
-    if (m_activeTabIndex < 0 || m_activeTabIndex >= m_tabs.size()) {
-        return;
-    }
-    Tab &tab = m_tabs[m_activeTabIndex];
-    tab.path = m_currentPath;
-    tab.history = m_history;
-    tab.historyIndex = m_historyIndex;
-}
-
-void NavigationController::restoreTab(const Tab &tab)
-{
-    m_history = tab.history;
-    m_historyIndex = tab.historyIndex;
-    setCurrentPath(tab.path);
-    emit historyChanged();
 }
 
 void NavigationController::syncPreviewGeneration()
@@ -1011,15 +987,6 @@ bool NavigationController::isRemotePath(const QString &path)
         }
     }
     return false;
-}
-
-void NavigationController::setCurrentPath(const QString &path)
-{
-    if (m_currentPath == path) {
-        return;
-    }
-    m_currentPath = path;
-    emit currentPathChanged();
 }
 
 void NavigationController::setLoading(bool loading)
