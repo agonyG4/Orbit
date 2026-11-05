@@ -9,7 +9,7 @@ image.
 - QML owns presentation, layout, delegates, animation, and transient visual
   state.
 - C++/Qt owns application lifecycle, the QML engine, native services, state,
-  navigation, selection, settings, controllers, filesystem orchestration,
+  navigation, selection adapters, settings, controllers, filesystem orchestration,
   recent state, and portal integration. `AppStateFacade` is a stable QML
   projection; `ExplorerSettingsController`, `SidebarFavoritesController`,
   `ArchiveController`, and the other controllers own their domains.
@@ -19,6 +19,11 @@ image.
   presentation state objects for file operations, preview, and devices.
 - `apps/explorer/backend` owns the Rust filesystem backend and its existing
   worker and JSON contracts.
+- `apps/explorer/core` owns selection rules and thumbnail preparation policy
+  state in Rust. C++ adapters expose them to Qt through a synchronous C ABI.
+  Policy copies clone Rust state so background scans use independent snapshots;
+  Qt handles atomic policy file writes and permissions, while Rust owns JSON
+  validation, path rules, visit history, ranking, and promotion decisions.
 - `services/launch` owns `astrea-launch`.
 - `services/filechooser-portal` owns the D-Bus file chooser portal.
 
@@ -37,8 +42,8 @@ categorized implementations sit below them.
 
 Explorer QML depends on the shared QML modules and the native `Astrea.Explorer`
 projection. C++ owns the engine and native services, and invokes the Rust
-components through their existing executable protocols. Rust services do not
-depend on QML or C++ implementation details.
+components through executable protocols and the `explorer_core` C ABI. Rust
+services do not depend on QML or C++ implementation details.
 
 There are no production source-tree compatibility symlinks. All shared QML is
 copied into the development runtime staging area and installed as real files.

@@ -16,6 +16,9 @@ class ThumbnailPreparationPolicyTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void copiesKeepIndependentPolicyState();
+    void preservesQtPathAndDateSemantics();
+    void loadsUtf8BomAndKeepsUnicodeRootOrdering();
     void futureLoadedDatesDoNotBlockNewVisits();
     void defaultsAreNormalizedAndAlwaysPrepared();
     void explicitModesInheritByDirectoryBoundary();
@@ -49,6 +52,69 @@ void writeJson(const QString &path, const QJsonObject &object)
 }
 
 } // namespace
+
+void ThumbnailPreparationPolicyTest::copiesKeepIndependentPolicyState()
+{
+    QTemporaryDir temp;
+    ThumbnailPreparationPolicy original(temp.filePath(QStringLiteral("state.json")), {QStringLiteral("/docs")});
+    QVERIFY(original.setMode(QStringLiteral("/private"), ThumbnailPreparationPolicy::Mode::OnOpen));
+    visit(original, QStringLiteral("/learned"), 0);
+    visit(original, QStringLiteral("/learned"), 1);
+    ThumbnailPreparationPolicy copy(original);
+    QVERIFY(copy.setMode(QStringLiteral("/private"), ThumbnailPreparationPolicy::Mode::Always));
+    visit(copy, QStringLiteral("/learned"), 2);
+    QVERIFY(copy.shouldPrepare(QStringLiteral("/learned/child"), kToday));
+    QVERIFY(!original.shouldPrepare(QStringLiteral("/learned/child"), kToday));
+    QCOMPARE(original.mode(QStringLiteral("/private")), ThumbnailPreparationPolicy::Mode::OnOpen);
+    ThumbnailPreparationPolicy assigned(temp.filePath(QStringLiteral("other.json")));
+    assigned = copy;
+    assigned = assigned;
+    QVERIFY(copy.setMode(QStringLiteral("/private"), ThumbnailPreparationPolicy::Mode::OnOpen));
+    QCOMPARE(assigned.mode(QStringLiteral("/private")), ThumbnailPreparationPolicy::Mode::Always);
+    QVERIFY(assigned.save());
+    ThumbnailPreparationPolicy restored(temp.filePath(QStringLiteral("state.json")));
+    QVERIFY(restored.load());
+    QCOMPARE(restored.mode(QStringLiteral("/private")), ThumbnailPreparationPolicy::Mode::Always);
+}
+
+void ThumbnailPreparationPolicyTest::preservesQtPathAndDateSemantics()
+{
+    QTemporaryDir temp;
+    ThumbnailPreparationPolicy policy(temp.filePath(QStringLiteral("state.json")));
+    QVERIFY(policy.setMode(QStringLiteral("/a/../../b"), ThumbnailPreparationPolicy::Mode::Always));
+    QCOMPARE(policy.mode(QStringLiteral("/../b/child")), ThumbnailPreparationPolicy::Mode::Always);
+    QCOMPARE(policy.mode(QStringLiteral("/b")), ThumbnailPreparationPolicy::Mode::Automatic);
+    QVERIFY(policy.setMode(QStringLiteral("//docs//a/../"), ThumbnailPreparationPolicy::Mode::Always));
+    QVERIFY(policy.shouldPrepare(QStringLiteral("/docs/child"), QDate()));
+    QVERIFY(!policy.recordVisit(QStringLiteral("/invalid"), QDate()));
+    for (int year : {-1, 1, 9999, 10000}) {
+        const QDate day(year, 3, 3);
+        const QString path = QStringLiteral("/year/%1").arg(year);
+        QVERIFY(policy.recordVisit(path, day.addDays(-2)));
+        QVERIFY(policy.recordVisit(path, day.addDays(-1)));
+        QVERIFY(policy.recordVisit(path, day));
+        QVERIFY(policy.shouldPrepare(path, day));
+    }
+}
+
+void ThumbnailPreparationPolicyTest::loadsUtf8BomAndKeepsUnicodeRootOrdering()
+{
+    QTemporaryDir temp;
+    const QString state = temp.filePath(QStringLiteral("state.json"));
+    QFile file(state);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray json = QByteArray::fromHex("efbbbf")
+        + QByteArrayLiteral("{\"version\":1.0,\"modes\":[{\"path\":\"/docs\",\"mode\":\"always\"}],\"history\":[]}");
+    QCOMPARE(file.write(json), qint64(json.size()));
+    file.close();
+    ThumbnailPreparationPolicy policy(state);
+    QVERIFY(policy.load());
+    const QString supplementary = QString::fromUtf8("/\xf0\x90\x80\x80");
+    const QString bmp = QString::fromUtf8("/\xee\x80\x80");
+    QVERIFY(policy.setMode(bmp, ThumbnailPreparationPolicy::Mode::Always));
+    QVERIFY(policy.setMode(supplementary, ThumbnailPreparationPolicy::Mode::Always));
+    QCOMPARE(policy.preparedRoots(kToday), QStringList({QStringLiteral("/docs"), supplementary, bmp}));
+}
 
 void ThumbnailPreparationPolicyTest::defaultsAreNormalizedAndAlwaysPrepared()
 {

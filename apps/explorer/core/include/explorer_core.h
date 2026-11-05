@@ -57,6 +57,42 @@ ExplorerCoreString explorer_core_selected_name(const ExplorerCoreState *state, s
 ExplorerCoreString explorer_core_selected_file(const ExplorerCoreState *state);
 intptr_t explorer_core_last_selected_index(const ExplorerCoreState *state);
 
+/* Thumbnail policy handles own independent state, including after clone. Calls
+ * on each handle must be serialized; separate clones may run on separate threads.
+ * Inputs use the readable UTF-8 string contract above. Outputs must be writable
+ * and must not overlap the handle or its input ranges. Functions return
+ * ExplorerCoreStatus; INVALID_INPUT also denotes an ordinary rejected policy
+ * operation or malformed JSON. PANIC is fatal: discard the affected state.
+ * Output allocations are transferred only on success. Days use QDate Julian
+ * days; INT64_MIN denotes an invalid date. */
+typedef struct ExplorerThumbnailPolicy ExplorerThumbnailPolicy;
+typedef struct ExplorerThumbnailRoots ExplorerThumbnailRoots;
+typedef struct ExplorerCoreBytes { uint8_t *data; size_t len; } ExplorerCoreBytes;
+typedef struct ExplorerCoreStringList { const ExplorerCoreString *items; size_t len; } ExplorerCoreStringList;
+
+int32_t explorer_thumbnail_policy_new(const ExplorerCoreString *defaults, size_t count,
+                                     ExplorerCoreString home, ExplorerThumbnailPolicy **out);
+int32_t explorer_thumbnail_policy_clone(const ExplorerThumbnailPolicy *state, ExplorerThumbnailPolicy **out);
+void explorer_thumbnail_policy_free(ExplorerThumbnailPolicy *state);
+/* load replaces state only when the entire envelope is valid. JSON is capped
+ * at 1 MiB. Filesystem I/O, atomic replacement and permissions belong to Qt. */
+int32_t explorer_thumbnail_policy_load(ExplorerThumbnailPolicy *state, ExplorerCoreString json);
+int32_t explorer_thumbnail_policy_save(const ExplorerThumbnailPolicy *state, ExplorerCoreBytes *out);
+/* Free a successful save's unchanged buffer exactly once. */
+void explorer_core_bytes_free(ExplorerCoreBytes bytes);
+int32_t explorer_thumbnail_policy_record_visit(ExplorerThumbnailPolicy *state, ExplorerCoreString path,
+                                              int64_t day);
+int32_t explorer_thumbnail_policy_set_mode(ExplorerThumbnailPolicy *state, ExplorerCoreString path, int32_t mode);
+int32_t explorer_thumbnail_policy_mode(const ExplorerThumbnailPolicy *state, ExplorerCoreString path, int32_t *out);
+int32_t explorer_thumbnail_policy_should_prepare(ExplorerThumbnailPolicy *state, ExplorerCoreString path,
+                                                int64_t today, bool *out);
+/* Returns an owned batch snapshot, independent of subsequent policy mutations.
+ * All descriptors/bytes returned by view remain valid until roots_free. */
+int32_t explorer_thumbnail_policy_roots(ExplorerThumbnailPolicy *state, int64_t today,
+                                       ExplorerThumbnailRoots **out);
+ExplorerCoreStringList explorer_thumbnail_roots_view(const ExplorerThumbnailRoots *roots);
+void explorer_thumbnail_roots_free(ExplorerThumbnailRoots *roots);
+
 #ifdef __cplusplus
 }
 #endif
