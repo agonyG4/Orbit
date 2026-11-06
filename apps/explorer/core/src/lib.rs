@@ -4,6 +4,8 @@ mod archive;
 mod archive_ffi;
 mod desktop;
 mod desktop_ffi;
+mod device;
+mod device_ffi;
 mod favorites;
 mod favorites_ffi;
 mod ffi;
@@ -29,3 +31,5 @@ pub use recent_ffi::*;
 pub use preview_ffi::*;
 
 pub use archive_ffi::*;
+
+pub use device_ffi::*;

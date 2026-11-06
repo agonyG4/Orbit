@@ -60,6 +60,12 @@ image.
   ordered effects to the archive service. Jobs are reserved before dispatch;
   lifecycle epochs reject obsolete bindings, and terminal cleanup commits before
   signals so reentrant starts retain their own request and continuation state.
+  Device refresh/mount/unmount/remount state, request identity, mount history,
+  errors and auto-mount IDs belong to the Rust device core. Settings and runtime
+  use one JSON policy with Qt UTF-16 ordering. Qt retains complete DeviceEntry
+  rows, updating accepted rows before notifications. Reservations prevent starts
+  from overlapping during callbacks; refused/zero IDs release busy state, and
+  detached completions remain deliverable when a callback starts another job.
 - `services/launch` owns `astrea-launch`.
 - `services/filechooser-portal` owns the D-Bus file chooser portal.
 

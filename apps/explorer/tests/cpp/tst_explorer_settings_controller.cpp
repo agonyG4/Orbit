@@ -1,4 +1,6 @@
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QSignalSpy>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -31,6 +33,7 @@ private slots:
     void compatibilityJsonUpdatesRuntimeAndCanonicalizesInvalidInput();
     void compatibilityJsonCanonicalizesWithoutDeviceController();
     void reloadingSettingsRestoresCanonicalAutoMountState();
+    void unicodeAutoMountPolicyMatchesWithAndWithoutDeviceBinding();
 };
 
 struct SettingsFixture
@@ -265,6 +268,32 @@ void ExplorerSettingsControllerTest::reloadingSettingsRestoresCanonicalAutoMount
 
     QVERIFY(secondFixture.devices.isAutoMount(QStringLiteral("usb-2")));
     QCOMPARE(secondFixture.devices.autoMountDeviceIdsJson(), QStringLiteral("[\"usb-2\"]"));
+}
+
+void ExplorerSettingsControllerTest::unicodeAutoMountPolicyMatchesWithAndWithoutDeviceBinding()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController controller(&settings);
+    QStringList ids {QStringLiteral("\uE000"), QStringLiteral("𐀀"), QStringLiteral(" usb ")};
+    QJsonArray input;
+    for (const auto &id : ids) input.append(id);
+    input.append(ids.first()); input.append(false); input.append(QString());
+    ids.sort(Qt::CaseSensitive);
+    QJsonArray sorted;
+    for (const auto &id : ids) sorted.append(id);
+    const auto expected = QString::fromUtf8(QJsonDocument(sorted).toJson(QJsonDocument::Compact));
+    controller.setAutoMountDeviceIdsJson(QString::fromUtf8(QJsonDocument(input).toJson()));
+    QCOMPARE(controller.autoMountDeviceIdsJson(), expected);
+    FakeRustBackendClient client;
+    DeviceController devices(&client);
+    controller.bindDeviceController(&devices);
+    QCOMPARE(devices.autoMountDeviceIdsJson(), expected);
+    QCOMPARE(settings.load().autoMountDeviceIdsJson, expected);
+    QSignalSpy changed(&controller, &ExplorerSettingsController::autoMountDeviceIdsJsonChanged);
+    controller.setAutoMountDeviceIdsJson(QString::fromUtf8(QJsonDocument(input).toJson()));
+    QCOMPARE(changed.count(), 0);
 }
 
 QTEST_GUILESS_MAIN(ExplorerSettingsControllerTest)

@@ -1,11 +1,8 @@
 #include "controllers/explorer_settings_controller.h"
 
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonValue>
 #include <QtGlobal>
 
-#include <algorithm>
+#include "device_core.h"
 
 #include "controllers/device_controller.h"
 #include "controllers/navigation_controller.h"
@@ -16,27 +13,14 @@ namespace {
 
 QString canonicalAutoMountDeviceIdsJson(const QString &json)
 {
-    const QJsonDocument document = QJsonDocument::fromJson(json.toUtf8());
-    if (!document.isArray()) {
-        return QStringLiteral("[]");
-    }
-
-    QStringList ids;
-    for (const QJsonValue &value : document.array()) {
-        if (value.isString() && !value.toString().isEmpty()) {
-            ids.append(value.toString());
-        }
-    }
-    std::sort(ids.begin(), ids.end(), [](const QString &left, const QString &right) {
-        return left < right;
-    });
-    ids.removeDuplicates();
-
-    QJsonArray values;
-    for (const QString &id : ids) {
-        values.append(id);
-    }
-    return QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Compact));
+    const auto bytes = json.toUtf8();
+    ExplorerCoreBytes result {};
+    const auto status = explorer_device_canonical_ids(
+        {reinterpret_cast<const uint8_t *>(bytes.constData()), size_t(bytes.size())}, &result);
+    if (status != EXPLORER_CORE_OK) qFatal("Explorer auto-mount policy failed: %d", status);
+    const auto canonical = QString::fromUtf8(reinterpret_cast<const char *>(result.data), qsizetype(result.len));
+    explorer_core_bytes_free(result);
+    return canonical;
 }
 
 } // namespace
