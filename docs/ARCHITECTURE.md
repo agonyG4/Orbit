@@ -72,6 +72,12 @@ image.
   effects reserve/bind starts and preserve detached results; clipboard revisions
   protect newer user intent, and partial moves remove only confirmed job sources.
   Conflict continuation preserves move mode and captures rename before UI reset.
+  DirectoryModel path identity, first-row lookup, generations and batch row
+  plans belong to a Rust index keyed by exact native UTF-16 code units. Qt keeps
+  entries/conversions and role/model notifications. Prepared replacements commit
+  inside guarded resets; descending removals maintain live row ranks between
+  notifications and compact once per batch. Lifecycle epochs stop stale metadata
+  plans after reentrant structural changes, including same-generation resets.
 - `services/launch` owns `astrea-launch`.
 - `services/filechooser-portal` owns the D-Bus file chooser portal.
 

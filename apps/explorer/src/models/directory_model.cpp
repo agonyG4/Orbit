@@ -2,13 +2,34 @@
 #include <QUrlQuery>
 
 #include <QDateTime>
-#include <QSet>
+#include <QScopedValueRollback>
+#include <memory>
+#include <vector>
 
 #include <utility>
 
 namespace Astrea::Explorer::Native::Backend {
 
 namespace {
+
+ExplorerDirectoryKey directoryKey(const QString &path)
+{
+    return {reinterpret_cast<const uint16_t *>(path.utf16()), size_t(path.size())};
+}
+void requireIndex(int32_t status)
+{
+    if (status != EXPLORER_CORE_OK) qFatal("Explorer directory index failed: %d", status);
+}
+using Rows = std::unique_ptr<ExplorerDirectoryRows, decltype(&explorer_directory_rows_free)>;
+Rows rowPlan(const ExplorerDirectoryIndex *state, int kind, quint64 generation, const QVector<QString> &paths)
+{
+    std::vector<ExplorerDirectoryKey> keys;
+    keys.reserve(size_t(paths.size()));
+    for (const auto &path : paths) keys.push_back(directoryKey(path));
+    ExplorerDirectoryRows *plan = nullptr;
+    requireIndex(explorer_directory_plan(state, kind, generation, keys.data(), keys.size(), &plan));
+    return Rows(plan, &explorer_directory_rows_free);
+}
 
 QUrl variantUrl(const QVariant &value)
 {
@@ -259,8 +280,17 @@ void assignMetadata(
 } // namespace
 
 DirectoryModel::DirectoryModel(QObject *parent)
-    : QAbstractListModel(parent)
+    : QAbstractListModel(parent), m_index(explorer_directory_index_new())
 {
+    if (!m_index) qFatal("Cannot create Explorer directory index");
+}
+DirectoryModel::~DirectoryModel() { explorer_directory_index_free(m_index); }
+int DirectoryModel::indexedRow(const QString &path, quint64 generation, bool checkGeneration) const
+{
+    intptr_t row = -1;
+    requireIndex(explorer_directory_find(m_index, directoryKey(path), generation, checkGeneration, &row));
+    if (row >= m_entries.size()) qFatal("Explorer directory index/projection mismatch");
+    return int(row);
 }
 
 int DirectoryModel::count() const
@@ -412,14 +442,10 @@ bool DirectoryModel::entryForPath(const QString &filePath, DirectoryEntry *entry
         return false;
     }
 
-    for (const DirectoryEntry &candidate : m_entries) {
-        if (candidate.filePath != filePath) {
-            continue;
-        }
-        *entry = candidate;
-        return true;
-    }
-    return false;
+    const int row = indexedRow(filePath, 0, false);
+    if (row < 0) return false;
+    *entry = m_entries.at(row);
+    return true;
 }
 
 QVector<DirectoryEntry> DirectoryModel::entries() const
@@ -436,105 +462,104 @@ bool DirectoryModel::applyEntries(
     QVector<DirectoryEntry> entries,
     quint64 generation)
 {
-    if (generation < m_generation) {
-        return false;
+    if (m_structuralChange || !explorer_directory_accepts_replace(m_index, generation)) return false;
+    std::vector<ExplorerDirectoryKey> keys;
+    keys.reserve(size_t(entries.size()));
+    for (const auto &entry : entries) keys.push_back(directoryKey(entry.filePath));
+    ExplorerDirectoryReplacement *raw = nullptr;
+    requireIndex(explorer_directory_prepare_replace(m_index, generation, keys.data(), keys.size(), &raw));
+    const std::unique_ptr<ExplorerDirectoryReplacement, decltype(&explorer_directory_replacement_free)> plan(
+        raw, &explorer_directory_replacement_free);
+    if (!plan) return false;
+    {
+        // Qt structural transactions permit reads in notifications, but no nested
+        // mutations. Keep native rows and the Rust index in lockstep at each signal.
+        QScopedValueRollback<bool> guard(m_structuralChange, true);
+        beginResetModel();
+        bool accepted = false;
+        requireIndex(explorer_directory_commit_replace(m_index, plan.get(), &accepted));
+        if (!accepted) qFatal("Directory replacement superseded inside a guarded Qt reset");
+        m_entries = std::move(entries);
+        endResetModel();
     }
-
-    beginResetModel();
-    m_entries = std::move(entries);
-    m_generation = generation;
-    endResetModel();
     emit countChanged();
     return true;
 }
 
-bool DirectoryModel::updatePreview(
-    const QString &filePath,
-    const QUrl &previewUrl,
-    quint64 generation)
+bool DirectoryModel::updatePreview(const QString &filePath, const QUrl &previewUrl, quint64 generation)
 {
-    if (generation != m_generation) {
-        return false;
-    }
-
-    for (int row = 0; row < m_entries.size(); ++row) {
+    if (m_structuralChange) return false;
+    const int row = indexedRow(filePath, generation, true);
+    if (row < 0) return false;
+    const auto epoch = explorer_directory_epoch(m_index);
+    {
         DirectoryEntry &entry = m_entries[row];
-        if (entry.filePath != filePath) {
-            continue;
-        }
-
         entry.filePreviewUrl = previewUrl;
-        // Carry the actual result tier across navigation generations. Keeping the
-        // listing's old tier (or losing it) would schedule an unnecessary upgrade.
         const QString tier = QUrlQuery(previewUrl).queryItemValue(QStringLiteral("cacheTier"));
         entry.filePreviewTier = (tier == QStringLiteral("normal") || tier == QStringLiteral("large")
             || tier == QStringLiteral("x-large") || tier == QStringLiteral("xx-large")
             || tier == QStringLiteral("direct")) ? tier : QString();
-        const QModelIndex modelIndex = index(row, 0);
-        emit dataChanged(modelIndex, modelIndex, {FilePreviewUrlRole});
-        emit contentChanged();
-        return true;
     }
-
-    return false;
+    const QModelIndex changed = index(row, 0);
+    emit dataChanged(changed, changed, {FilePreviewUrlRole});
+    if (epoch == explorer_directory_epoch(m_index)) emit contentChanged();
+    return true;
 }
 
 int DirectoryModel::updateMetadata(const QVariantList &items, quint64 generation)
 {
-    if (generation != m_generation) {
-        return 0;
+    if (m_structuralChange || !explorer_directory_accepts_update(m_index, generation)) return 0;
+    QVector<QVariantMap> updates;
+    QVector<QString> paths;
+    updates.reserve(items.size()); paths.reserve(items.size());
+    for (const auto &value : items) {
+        updates.append(value.toMap());
+        paths.append(updates.last().value(QStringLiteral("filePath")).toString());
     }
-
+    const auto plan = rowPlan(m_index, 0, generation, paths);
+    if (!plan) return 0;
+    const auto view = explorer_directory_rows_view(plan.get());
     int changedEntries = 0;
-    for (const QVariant &value : items) {
-        const QVariantMap item = value.toMap();
-        const QString filePath = item.value(QStringLiteral("filePath")).toString();
-        if (filePath.isEmpty()) {
-            continue;
-        }
-
-        for (int row = 0; row < m_entries.size(); ++row) {
-            DirectoryEntry &entry = m_entries[row];
-            if (entry.filePath != filePath) {
-                continue;
-            }
-            QVector<int> roles;
-            assignMetadata(&entry, item, &roles);
-            if (!roles.isEmpty()) {
-                emit dataChanged(index(row, 0), index(row, 0), roles);
-                ++changedEntries;
-            }
-            break;
+    for (size_t item = 0; item < view.len; ++item) {
+        if (explorer_directory_epoch(m_index) != view.epoch) break;
+        const auto row = view.rows[item];
+        if (row < 0) continue;
+        QVector<int> roles;
+        assignMetadata(&m_entries[int(row)], updates.at(qsizetype(item)), &roles);
+        if (!roles.isEmpty()) {
+            ++changedEntries;
+            emit dataChanged(index(int(row), 0), index(int(row), 0), roles);
         }
     }
-    if (changedEntries > 0) {
-        emit contentChanged();
-    }
+    if (changedEntries > 0 && explorer_directory_epoch(m_index) == view.epoch) emit contentChanged();
     return changedEntries;
 }
 
 int DirectoryModel::removePaths(const QStringList &paths, quint64 generation)
 {
-    if (generation != m_generation || paths.isEmpty()) {
-        return 0;
-    }
-
-    const QSet<QString> removeSet(paths.cbegin(), paths.cend());
+    if (m_structuralChange || paths.isEmpty() || !explorer_directory_accepts_update(m_index, generation)) return 0;
+    const auto plan = rowPlan(m_index, 1, generation, paths);
+    if (!plan) return 0;
+    const auto view = explorer_directory_rows_view(plan.get());
+    if (view.len == 0) return 0;
     int removed = 0;
-    for (int row = m_entries.size() - 1; row >= 0; --row) {
-        if (!removeSet.contains(m_entries.at(row).filePath)) {
-            continue;
+    {
+        QScopedValueRollback<bool> guard(m_structuralChange, true);
+        for (size_t item = 0; item < view.len; ++item) {
+            const int row = int(view.rows[item]);
+            beginRemoveRows(QModelIndex(), row, row);
+            bool accepted = false;
+            requireIndex(explorer_directory_remove_step(m_index, plan.get(), &accepted));
+            if (!accepted) qFatal("Directory removal superseded inside a guarded Qt transaction");
+            m_entries.removeAt(row);
+            endRemoveRows();
+            ++removed;
         }
-        beginRemoveRows(QModelIndex(), row, row);
-        m_entries.removeAt(row);
-        endRemoveRows();
-        ++removed;
     }
-    if (removed > 0) {
-        emit countChanged();
-    }
+    emit countChanged();
     return removed;
 }
+
 
 QVector<DirectoryEntry> DirectoryModel::entriesFromVariantList(const QVariantList &items)
 {
@@ -561,7 +586,7 @@ QVector<QString> DirectoryModel::paths() const
 
 quint64 DirectoryModel::generation() const
 {
-    return m_generation;
+    return explorer_directory_generation(m_index);
 }
 
 } // namespace Astrea::Explorer::Native::Backend

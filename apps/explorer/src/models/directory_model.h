@@ -7,6 +7,7 @@
 #include <QVector>
 
 #include "backend/backend_types.h"
+#include "directory_index_core.h"
 
 namespace Astrea::Explorer::Native::Backend {
 
@@ -15,7 +16,7 @@ class DirectoryModel final : public QAbstractListModel
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
 
-public:
+  public:
     enum Role
     {
         FileNameRole = Qt::UserRole + 1,
@@ -53,6 +54,7 @@ public:
     Q_ENUM(Role)
 
     explicit DirectoryModel(QObject *parent = nullptr);
+    ~DirectoryModel() override;
 
     int count() const;
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -64,10 +66,7 @@ public:
 
     void setEntries(QVector<DirectoryEntry> entries, quint64 generation);
     bool applyEntries(QVector<DirectoryEntry> entries, quint64 generation);
-    bool updatePreview(
-        const QString &filePath,
-        const QUrl &previewUrl,
-        quint64 generation);
+    bool updatePreview(const QString &filePath, const QUrl &previewUrl, quint64 generation);
     int updateMetadata(const QVariantList &items, quint64 generation);
     int removePaths(const QStringList &paths, quint64 generation);
     static QVector<DirectoryEntry> entriesFromVariantList(const QVariantList &items);
@@ -76,13 +75,15 @@ public:
 
     quint64 generation() const;
 
-signals:
+  signals:
     void countChanged();
     void contentChanged();
 
-private:
+  private:
     QVector<DirectoryEntry> m_entries;
-    quint64 m_generation = 0;
+    int indexedRow(const QString &path, quint64 generation, bool checkGeneration) const;
+    ExplorerDirectoryIndex *m_index = nullptr;
+    bool m_structuralChange = false;
 };
 
 } // namespace Astrea::Explorer::Native::Backend

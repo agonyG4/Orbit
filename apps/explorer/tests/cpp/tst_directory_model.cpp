@@ -25,6 +25,12 @@ private slots:
     void exposesRecentOnlyRoles();
     void looksUpEntryByPath();
     void sameIconMetadataDoesNotChangeIconRoles();
+    void exactKeysAndDuplicatesKeepFirstUpdateAndRemoveAll();
+    void preservesNativeUtf16PathIdentity();
+    void resetNotificationsExposeConsistentRowsAndRejectNestedWrites();
+    void removalNotificationsExposeCurrentIndexedRows();
+    void metadataBatchStopsAfterSameGenerationReset();
+    void previewDoesNotPublishContentForAReentrantReplacement();
 };
 
 DirectoryEntry makeEntry(
@@ -441,3 +447,135 @@ void DirectoryModelTest::sameIconMetadataDoesNotChangeIconRoles()
              (QStringList {QStringLiteral("image-png"), QStringLiteral("image-x-generic")}));
 }
 
+
+void DirectoryModelTest::exactKeysAndDuplicatesKeepFirstUpdateAndRemoveAll()
+{
+    DirectoryModel model;
+    const QString path = QStringLiteral("/fixture/a");
+    model.applyEntries({makeEntry(QStringLiteral("first"), path), makeEntry(QStringLiteral("duplicate"), path),
+        makeEntry(QStringLiteral("empty"), {}), makeEntry(QStringLiteral("literal"), path + QStringLiteral("/."))}, 3);
+    DirectoryEntry found;
+    QVERIFY(model.entryForPath(path, &found)); QCOMPARE(found.fileName, QStringLiteral("first"));
+    QVERIFY(!model.entryForPath({}, &found));
+    const QUrl url(QStringLiteral("file:///cache/preview"));
+    QVERIFY(model.updatePreview(path, url, 3));
+    QCOMPARE(model.data(model.index(0, 0), DirectoryModel::FilePreviewUrlRole).toUrl(), url);
+    QVERIFY(model.data(model.index(1, 0), DirectoryModel::FilePreviewUrlRole).toUrl() != url);
+    QVERIFY(model.updatePreview({}, url, 3));
+    QCOMPARE(model.updateMetadata({QVariantMap {{QStringLiteral("filePath"), path},
+        {QStringLiteral("fileName"), QStringLiteral("changed")}}}, 3), 1);
+    QCOMPARE(model.data(model.index(0, 0), DirectoryModel::FileNameRole).toString(), QStringLiteral("changed"));
+    QCOMPARE(model.data(model.index(1, 0), DirectoryModel::FileNameRole).toString(), QStringLiteral("duplicate"));
+    QCOMPARE(model.removePaths({path, path, QString()}, 3), 3);
+    QCOMPARE(model.paths(), QVector<QString>({path + QStringLiteral("/.")}));
+    QVERIFY(!model.entryForPath(path, &found));
+    QVERIFY(model.entryForPath(path + QStringLiteral("/."), &found));
+    QCOMPARE(found.fileName, QStringLiteral("literal"));
+}
+
+void DirectoryModelTest::preservesNativeUtf16PathIdentity()
+{
+    DirectoryModel model;
+    const QString high = QStringLiteral("/fixture/") + QChar(ushort(0xd800));
+    const QString low = QStringLiteral("/fixture/") + QChar(ushort(0xdc00));
+    const QString nul = QStringLiteral("/fixture/\0tail");
+    const QString bom = QStringLiteral("/fixture/\uFEFF写真");
+    model.applyEntries({makeEntry(QStringLiteral("high"), high), makeEntry(QStringLiteral("low"), low),
+        makeEntry(QStringLiteral("nul"), nul), makeEntry(QStringLiteral("bom"), bom)}, 1);
+    DirectoryEntry found;
+    QVERIFY(model.entryForPath(high, &found)); QCOMPARE(found.fileName, QStringLiteral("high"));
+    QVERIFY(model.entryForPath(low, &found)); QCOMPARE(found.fileName, QStringLiteral("low"));
+    QVERIFY(model.entryForPath(nul, &found)); QCOMPARE(found.fileName, QStringLiteral("nul"));
+    QVERIFY(model.entryForPath(bom, &found)); QCOMPARE(found.fileName, QStringLiteral("bom"));
+    QCOMPARE(model.removePaths({high}, 1), 1);
+    QVERIFY(model.entryForPath(low, &found)); QCOMPARE(found.fileName, QStringLiteral("low"));
+}
+
+void DirectoryModelTest::resetNotificationsExposeConsistentRowsAndRejectNestedWrites()
+{
+    DirectoryModel model;
+    model.applyEntries({makeEntry(QStringLiteral("old"), QStringLiteral("/old"))}, 1);
+    int before = 0, after = 0;
+    connect(&model, &QAbstractItemModel::modelAboutToBeReset, &model, [&] {
+        ++before;
+        DirectoryEntry found;
+        QVERIFY(model.entryForPath(QStringLiteral("/old"), &found));
+        QCOMPARE(model.generation(), quint64(1));
+        QVERIFY(!model.applyEntries({makeEntry(QStringLiteral("nested"), QStringLiteral("/nested"))}, 10));
+        QCOMPARE(model.removePaths({QStringLiteral("/old")}, 1), 0);
+        QVERIFY(!model.updatePreview(QStringLiteral("/old"), QUrl(QStringLiteral("file:///nested")), 1));
+    });
+    connect(&model, &QAbstractItemModel::modelReset, &model, [&] {
+        ++after;
+        DirectoryEntry found;
+        QVERIFY(model.entryForPath(QStringLiteral("/new"), &found));
+        QCOMPARE(found.fileName, QStringLiteral("new")); QCOMPARE(model.generation(), quint64(2));
+        QVERIFY(!model.applyEntries({}, 20));
+    });
+    QVERIFY(model.applyEntries({makeEntry(QStringLiteral("new"), QStringLiteral("/new"))}, 2));
+    QCOMPARE(before, 1); QCOMPARE(after, 1);
+    QCOMPARE(model.removePaths({QStringLiteral("/new")}, 2), 1);
+}
+
+void DirectoryModelTest::removalNotificationsExposeCurrentIndexedRows()
+{
+    DirectoryModel model;
+    model.applyEntries({makeEntry(QStringLiteral("first-a"), QStringLiteral("a")),
+        makeEntry(QStringLiteral("b"), QStringLiteral("b")), makeEntry(QStringLiteral("second-a"), QStringLiteral("a")),
+        makeEntry(QStringLiteral("c"), QStringLiteral("c")), makeEntry(QStringLiteral("d"), QStringLiteral("d"))}, 4);
+    int removedSignals = 0;
+    connect(&model, &QAbstractItemModel::rowsAboutToBeRemoved, &model, [&](const QModelIndex &, int first, int last) {
+        QCOMPARE(first, last);
+        DirectoryEntry found;
+        QVERIFY(model.entryForPath(QStringLiteral("a"), &found)); QCOMPARE(found.fileName, QStringLiteral("first-a"));
+        QVERIFY(model.entryForPath(QStringLiteral("c"), &found)); QCOMPARE(found.fileName, QStringLiteral("c"));
+        QCOMPARE(model.removePaths({QStringLiteral("d")}, 4), 0);
+        QVERIFY(!model.applyEntries({}, 5));
+    });
+    connect(&model, &QAbstractItemModel::rowsRemoved, &model, [&](const QModelIndex &, int first, int last) {
+        ++removedSignals; QCOMPARE(first, last);
+        DirectoryEntry found;
+        QVERIFY(model.entryForPath(QStringLiteral("c"), &found)); QCOMPARE(found.fileName, QStringLiteral("c"));
+        QVERIFY(model.entryForPath(QStringLiteral("d"), &found)); QCOMPARE(found.fileName, QStringLiteral("d"));
+        QCOMPARE(model.entryForPath(QStringLiteral("a"), &found), removedSignals == 1);
+        QCOMPARE(model.count(), 5 - removedSignals);
+    });
+    QSignalSpy count(&model, &DirectoryModel::countChanged);
+    QCOMPARE(model.removePaths({QStringLiteral("a")}, 4), 2);
+    QCOMPARE(removedSignals, 2); QCOMPARE(count.count(), 1);
+    QCOMPARE(model.paths(), QVector<QString>({QStringLiteral("b"), QStringLiteral("c"), QStringLiteral("d")}));
+}
+
+void DirectoryModelTest::metadataBatchStopsAfterSameGenerationReset()
+{
+    DirectoryModel model;
+    auto first = makeEntry(QStringLiteral("a"), QStringLiteral("a"));
+    auto second = makeEntry(QStringLiteral("b"), QStringLiteral("b"));
+    model.applyEntries({first, second}, 7);
+    first.fileKind = QStringLiteral("FRESH"); second.fileKind = QStringLiteral("FRESH");
+    bool reset = false;
+    connect(&model, &QAbstractItemModel::dataChanged, &model, [&] {
+        if (reset) return;
+        reset = true; QVERIFY(model.applyEntries({first, second}, 7));
+    });
+    QSignalSpy content(&model, &DirectoryModel::contentChanged);
+    const QVariantList updates {
+        QVariantMap {{QStringLiteral("filePath"), QStringLiteral("a")}, {QStringLiteral("fileKind"), QStringLiteral("OLD-A")}},
+        QVariantMap {{QStringLiteral("filePath"), QStringLiteral("b")}, {QStringLiteral("fileKind"), QStringLiteral("OLD-B")}}};
+    QCOMPARE(model.updateMetadata(updates, 7), 1);
+    QVERIFY(reset); QCOMPARE(content.count(), 0);
+    QCOMPARE(model.get(0).value(QStringLiteral("fileKind")).toString(), QStringLiteral("FRESH"));
+    QCOMPARE(model.get(1).value(QStringLiteral("fileKind")).toString(), QStringLiteral("FRESH"));
+}
+
+void DirectoryModelTest::previewDoesNotPublishContentForAReentrantReplacement()
+{
+    DirectoryModel model;
+    auto entry = makeEntry(QStringLiteral("a"), QStringLiteral("a"));
+    model.applyEntries({entry}, 1);
+    connect(&model, &QAbstractItemModel::dataChanged, &model, [&] { QVERIFY(model.applyEntries({entry}, 1)); });
+    QSignalSpy content(&model, &DirectoryModel::contentChanged);
+    QVERIFY(model.updatePreview(QStringLiteral("a"), QUrl(QStringLiteral("file:///cache/new")), 1));
+    QCOMPARE(content.count(), 0);
+    QCOMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), entry.filePreviewUrl);
+}

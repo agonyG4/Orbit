@@ -6,6 +6,8 @@ mod desktop;
 mod desktop_ffi;
 mod device;
 mod device_ffi;
+mod directory_index;
+mod directory_index_ffi;
 mod favorites;
 mod favorites_ffi;
 mod ffi;
@@ -37,3 +39,5 @@ pub use archive_ffi::*;
 pub use device_ffi::*;
 
 pub use file_operations_ffi::*;
+
+pub use directory_index_ffi::*;
