@@ -32,6 +32,11 @@ private slots:
     void successfulMoveReconcilesCutClipboard();
     void partialMoveRetainsFailedCutClipboardItems();
     void cancelDelegatesToBackendAndClearsBusyState();
+    void cutConflictRenameRetainsMoveAndDoesNotLeakIntoNextTransfer();
+    void newCutAndUnrelatedTransfersPreserveClipboardIntent();
+    void cancelledRepliesCannotOverwriteTheNextOperation();
+    void reservationsAndTerminalCallbacksKeepRequestsIndependent();
+    void importsSystemFilesAndPreservesNativeImagePaste();
 };
 
 void FileOperationsControllerTest::copyAndCutExposeClipboardState()
@@ -455,6 +460,143 @@ void FileOperationsControllerTest::cancelDelegatesToBackendAndClearsBusyState()
     QCOMPARE(controller.running(), false);
     QCOMPARE(controller.operationState(), QStringLiteral("cancelled"));
     QCOMPARE(controller.operationStatus(), QStringLiteral("Cancelled"));
+}
+
+void FileOperationsControllerTest::cutConflictRenameRetainsMoveAndDoesNotLeakIntoNextTransfer()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto source = directory.filePath(QStringLiteral("source.txt"));
+    const auto destination = directory.filePath(QStringLiteral("destination"));
+    QVERIFY(QDir().mkpath(destination));
+    QVERIFY(QFile(source).open(QIODevice::WriteOnly));
+    QVERIFY(QFile(destination + QStringLiteral("/source.txt")).open(QIODevice::WriteOnly));
+    FakeRustBackendClient client;
+    FileOperationService service(&client);
+    FileOperationsController controller(&service);
+    controller.setSelection({source}); controller.cutSelection();
+    QCOMPARE(controller.pasteFiles(destination), BackendRequestId(0));
+    QVERIFY(controller.pasteConflictVisible());
+    controller.renamePasteConflict(QStringLiteral("chosen.txt"));
+    QCOMPARE(client.fileOperationRequests().size(), 1);
+    const auto request = client.fileOperationRequests().last();
+    QCOMPARE(request.mode, QStringLiteral("move"));
+    QCOMPARE(request.conflictPolicy, QStringLiteral("rename"));
+    QCOMPARE(request.rename, QStringLiteral("chosen.txt"));
+    QVERIFY(controller.pendingPasteRename().isEmpty());
+    FileOperationResult result; result.ok = true;
+    client.completeFileOperation(controller.operationRequestId(), result);
+    QCOMPARE(controller.transferFiles({source}, destination), BackendRequestId(0));
+    controller.resolvePasteConflict(QStringLiteral("overwrite"));
+    QCOMPARE(client.fileOperationRequests().size(), 2);
+    QVERIFY(client.fileOperationRequests().last().rename.isEmpty());
+    QCOMPARE(client.fileOperationRequests().last().mode, QStringLiteral("copy"));
+}
+
+void FileOperationsControllerTest::newCutAndUnrelatedTransfersPreserveClipboardIntent()
+{
+    FakeRustBackendClient client;
+    FileOperationService service(&client);
+    FileOperationsController controller(&service);
+    controller.setSelection({QStringLiteral("/tmp/old.txt")}); controller.cutSelection();
+    const auto first = controller.pasteFiles(QStringLiteral("/tmp/destination"));
+    controller.setSelection({QStringLiteral("/tmp/new.txt")}); controller.cutSelection();
+    FileOperationResult success; success.ok = true;
+    client.completeFileOperation(first, success);
+    QCOMPARE(controller.clipboardFiles(), QStringList({QStringLiteral("/tmp/new.txt")}));
+    const auto unrelated = controller.transferFiles({QStringLiteral("/tmp/unrelated.txt")},
+        QStringLiteral("/tmp/destination"), QStringLiteral("move"));
+    client.completeFileOperation(unrelated, success);
+    QCOMPARE(controller.clipboardFiles(), QStringList({QStringLiteral("/tmp/new.txt")}));
+    QCOMPARE(controller.clipboardMode(), QStringLiteral("cut"));
+}
+
+void FileOperationsControllerTest::cancelledRepliesCannotOverwriteTheNextOperation()
+{
+    FakeRustBackendClient client;
+    FileOperationService service(&client);
+    FileOperationsController controller(&service);
+    const auto first = controller.transferFiles({QStringLiteral("/tmp/first.txt")}, QStringLiteral("/tmp/destination"));
+    controller.cancelOperation();
+    const auto second = controller.transferFiles({QStringLiteral("/tmp/second.txt")}, QStringLiteral("/tmp/destination"));
+    QVERIFY(first != 0 && second != 0 && first != second);
+    QSignalSpy states(&controller, &FileOperationsController::operationStateChanged);
+    QSignalSpy finished(&controller, &FileOperationsController::operationFinished);
+    FileOperationProgress stale; stale.percent = 100; stale.fileName = QStringLiteral("stale");
+    client.completeFileOperationProgress(first, stale);
+    FileOperationResult old; old.ok = true;
+    client.completeFileOperation(first, old);
+    QCOMPARE(states.count(), 0); QCOMPARE(finished.count(), 0);
+    QVERIFY(controller.running());
+    QCOMPARE(controller.operationRequestId(), second);
+    QCOMPARE(controller.operationPercent(), 0);
+    FileOperationResult result; result.requestId = second; result.ok = false;
+    result.state = QStringLiteral("partial-success"); result.percent = 50;
+    result.items = {{QStringLiteral("/tmp/second.txt"), QStringLiteral("/tmp/写真"),
+        QStringLiteral("failed"), QStringLiteral("denied"), QStringLiteral("fixture denial")}};
+    client.completeFileOperation(second, result);
+    QCOMPARE(states.count(), 1); QCOMPARE(finished.count(), 1);
+    const auto delivered = finished.first().first().value<FileOperationResult>();
+    QCOMPARE(delivered.state, result.state); QCOMPARE(delivered.percent, result.percent);
+    QCOMPARE(delivered.items.first().target, result.items.first().target);
+    client.completeFileOperation(second, old);
+    QCOMPARE(finished.count(), 1);
+}
+
+void FileOperationsControllerTest::reservationsAndTerminalCallbacksKeepRequestsIndependent()
+{
+    FakeRustBackendClient client;
+    FileOperationService service(&client);
+    FileOperationsController controller(&service);
+    bool tried = false;
+    connect(&controller, &FileOperationsController::pasteConflictChanged, &controller, [&] {
+        if (tried || controller.pasteConflictVisible()) return;
+        tried = true;
+        QCOMPARE(controller.transferFiles({QStringLiteral("/tmp/blocked")}, QStringLiteral("/tmp/destination")), BackendRequestId(0));
+    });
+    const auto first = controller.transferFiles({QStringLiteral("/tmp/first.txt")}, QStringLiteral("/tmp/destination"));
+    QVERIFY(tried); QCOMPARE(client.fileOperationRequests().size(), 1);
+    BackendRequestId next = 0;
+    connect(&controller, &FileOperationsController::operationStateChanged, &controller, [&] {
+        if (next != 0 || controller.running() || controller.operationState() != QStringLiteral("success")) return;
+        next = controller.transferFiles({QStringLiteral("/tmp/next.txt")}, QStringLiteral("/tmp/next-destination"));
+    });
+    QSignalSpy finished(&controller, &FileOperationsController::operationFinished);
+    FileOperationResult result; result.requestId = first; result.ok = true;
+    client.completeFileOperation(first, result);
+    QVERIFY(next != 0 && next != first);
+    QVERIFY(controller.running());
+    QCOMPARE(controller.operationRequestId(), next);
+    QCOMPARE(controller.operationDestination(), QStringLiteral("/tmp/next-destination"));
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.first().first().value<FileOperationResult>().requestId, first);
+    controller.cancelOperation();
+}
+
+void FileOperationsControllerTest::importsSystemFilesAndPreservesNativeImagePaste()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ClipboardService clipboard(QGuiApplication::clipboard());
+    const QStringList paths {directory.filePath(QStringLiteral("system.txt"))};
+    QVERIFY(clipboard.publishFilePaths(paths));
+    FakeRustBackendClient client;
+    FileOperationService service(&client);
+    FileOperationsController files(&service, &clipboard);
+    QVERIFY(files.pasteFiles(directory.path()) != 0);
+    QCOMPARE(files.clipboardFiles(), paths);
+    QCOMPARE(files.clipboardMode(), QStringLiteral("copy"));
+    QCOMPARE(client.fileOperationRequests().first().sources, paths);
+    QImage image(2, 2, QImage::Format_ARGB32); image.fill(Qt::red);
+    QVERIFY(clipboard.publishImage(image));
+    FakeRustBackendClient imageClient;
+    FileOperationService imageService(&imageClient);
+    FileOperationsController images(&imageService, &clipboard);
+    QSignalSpy pasted(&images, &FileOperationsController::imagePasted);
+    QCOMPARE(images.pasteFiles(directory.path()), BackendRequestId(0));
+    QCOMPARE(pasted.count(), 1);
+    QVERIFY(QFileInfo::exists(pasted.first().first().toString()));
+    QVERIFY(!images.running()); QVERIFY(imageClient.fileOperationRequests().isEmpty());
 }
 
 QTEST_MAIN(FileOperationsControllerTest)

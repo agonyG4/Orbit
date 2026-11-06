@@ -1,535 +1,420 @@
 #include "controllers/file_operations_controller.h"
 
-#include <algorithm>
 #include <QDir>
 #include <QFileInfo>
+#include <QStringDecoder>
+#include <deque>
+#include <vector>
 
 #include "services/clipboard_service.h"
 #include "services/file_operation_service.h"
 
 namespace Astrea::Explorer::Native::Backend {
-
-FileOperationsController::FileOperationsController(
-    Services::FileOperationService *service,
-    Services::ClipboardService *clipboardService,
-    QObject *parent)
-    : QObject(parent)
-    , m_service(service)
-    , m_clipboardService(clipboardService)
+namespace {
+ExplorerCoreString string(const QByteArray &bytes)
 {
-    Q_ASSERT(m_service != nullptr);
-    connect(
-        m_service,
-        &Services::FileOperationService::progress,
-        this,
-        &FileOperationsController::handleProgress);
-    connect(
-        m_service,
-        &Services::FileOperationService::finished,
-        this,
-        &FileOperationsController::handleFinished);
-    connect(
-        m_service,
-        &Services::FileOperationService::failed,
-        this,
-        &FileOperationsController::handleFailure);
+    return {reinterpret_cast<const uint8_t *>(bytes.constData()), size_t(bytes.size())};
 }
-
+QString string(ExplorerCoreString value)
+{
+    if (value.len == 0)
+        return {};
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::ConvertInitialBom);
+    return decoder(
+        QByteArrayView(reinterpret_cast<const char *>(value.data), qsizetype(value.len)));
+}
+void require(int32_t status)
+{
+    if (status != EXPLORER_CORE_OK)
+        qFatal("Explorer file operations core failed: %d", status);
+}
+QStringList strings(ExplorerCoreStringList input)
+{
+    QStringList result;
+    for (size_t i = 0; i < input.len; ++i)
+        result.append(string(input.items[i]));
+    return result;
+}
+struct Input
+{
+    std::deque<QByteArray> bytes;
+    std::deque<std::vector<ExplorerCoreString>> lists;
+    std::vector<ExplorerFileProbe> probes;
+    std::vector<ExplorerFileItem> items;
+    ExplorerCoreString add(const QString &value)
+    {
+        bytes.push_back(value.toUtf8());
+        return string(bytes.back());
+    }
+    ExplorerCoreStringList add(const QStringList &values)
+    {
+        lists.emplace_back();
+        auto &list = lists.back();
+        list.reserve(size_t(values.size()));
+        for (const auto &value : values)
+            list.push_back(add(value));
+        return {list.data(), list.size()};
+    }
+    ExplorerFileResult result(const FileOperationResult &r)
+    {
+        items.reserve(size_t(r.items.size()));
+        for (const auto &i : r.items)
+            items.push_back({add(i.source), add(i.target), add(i.status), add(i.errorCode),
+                             add(i.errorMessage)});
+        return {r.requestId,         r.ok,         add(r.mode),  add(r.destination),
+                r.doneCount,         r.totalCount, r.percent,    add(r.errorCode),
+                add(r.errorMessage), add(r.state), items.data(), items.size()};
+    }
+};
+FileOperationRequest backendRequest(const ExplorerFileRequest &r)
+{
+    FileOperationRequest result;
+    result.sources = strings(r.sources);
+    result.destination = string(r.destination);
+    result.mode = string(r.mode);
+    result.conflictPolicy = string(r.policy);
+    result.rename = string(r.rename);
+    result.progressMode = string(r.progress_mode);
+    return result;
+}
+FileOperationResult completedResult(const ExplorerFileResult &r)
+{
+    FileOperationResult result;
+    result.requestId = r.id;
+    result.ok = r.ok;
+    result.mode = string(r.mode);
+    result.destination = string(r.destination);
+    result.doneCount = r.done;
+    result.totalCount = r.total;
+    result.percent = r.percent;
+    result.errorCode = string(r.code);
+    result.errorMessage = string(r.error);
+    result.state = string(r.state);
+    for (size_t index = 0; index < r.item_count; ++index) {
+        const auto &i = r.items[index];
+        result.items.append({string(i.source), string(i.target), string(i.status), string(i.code),
+                             string(i.error)});
+    }
+    return result;
+}
+QVariantList itemMaps(const ExplorerFileItem *items, size_t count)
+{
+    QVariantList result;
+    for (size_t index = 0; index < count; ++index) {
+        const auto &i = items[index];
+        result.append(QVariantMap{{QStringLiteral("source"), string(i.source)},
+                                  {QStringLiteral("target"), string(i.target)},
+                                  {QStringLiteral("status"), string(i.status)},
+                                  {QStringLiteral("errorCode"), string(i.code)},
+                                  {QStringLiteral("errorMessage"), string(i.error)}});
+    }
+    return result;
+}
+} // namespace
+FileOperationsController::FileOperationsController(Services::FileOperationService *service,
+                                                   Services::ClipboardService *clipboardService,
+                                                   QObject *parent)
+    : QObject(parent), m_service(service), m_clipboardService(clipboardService),
+      m_core(explorer_file_ops_new(clipboardService != nullptr))
+{
+    Q_ASSERT(m_service);
+    if (!m_core)
+        qFatal("Cannot create Explorer file operations core");
+    apply(EXPLORER_FILES_READ);
+    connect(m_service, &Services::FileOperationService::progress, this,
+            &FileOperationsController::handleProgress);
+    connect(m_service, &Services::FileOperationService::finished, this,
+            &FileOperationsController::handleFinished);
+    connect(m_service, &Services::FileOperationService::failed, this,
+            &FileOperationsController::handleFailure);
+}
+FileOperationsController::~FileOperationsController()
+{
+    explorer_file_ops_free(m_core);
+}
+QString FileOperationsController::text(int field) const
+{
+    return m_text[size_t(field)];
+}
+BackendRequestId FileOperationsController::apply(int operation, ExplorerFileOpsInput input)
+{
+    ExplorerFileOpsSnapshot *raw = nullptr;
+    require(explorer_file_ops_apply(m_core, operation, &input, &raw));
+    const Snapshot snapshot(raw, &explorer_file_ops_snapshot_free);
+    const auto view = explorer_file_ops_view(snapshot.get());
+    const bool clipboardRowsChanged = view.clipboard.items != m_view.clipboard.items ||
+                                  view.clipboard.len != m_view.clipboard.len;
+    const bool conflictsChanged = view.conflicts.items != m_view.conflicts.items ||
+                                  view.conflicts.len != m_view.conflicts.len;
+    const bool itemsChanged = view.items != m_view.items || view.item_count != m_view.item_count;
+    m_snapshot = snapshot;
+    m_view = view;
+    for (size_t field = 0; field < m_text.size(); ++field)
+        m_text[field] = string(view.text[field]);
+    if (clipboardRowsChanged)
+        m_clipboardFiles = strings(view.clipboard);
+    if (itemsChanged)
+        m_operationItems = itemMaps(view.items, view.item_count);
+    if (conflictsChanged) {
+        m_pasteConflictItems.clear();
+        for (const auto &path : strings(view.conflicts))
+            m_pasteConflictItems.append(path);
+    }
+    BackendRequestId started = 0;
+    for (size_t index = 0; index < view.effect_count; ++index) {
+        const auto effect = view.effects[index];
+        if (effect == EXPLORER_FILES_COMPLETE) {
+            emit operationFinished(completedResult(view.completed));
+            continue;
+        }
+        if (effect == EXPLORER_FILES_SYNC_CLIPBOARD || effect == EXPLORER_FILES_CLIPBOARD_CHANGED) {
+            if (m_view.clipboard_revision != view.clipboard_revision)
+                continue;
+            if (effect == EXPLORER_FILES_CLIPBOARD_CHANGED)
+                emit clipboardChanged();
+            else if (m_clipboardService) {
+                const auto paths = strings(view.clipboard);
+                if (paths.isEmpty())
+                    m_clipboardService->clear();
+                else
+                    m_clipboardService->publishFilePaths(paths);
+            }
+            continue;
+        }
+        if (m_view.epoch != view.epoch)
+            continue;
+        switch (effect) {
+        case EXPLORER_FILES_STATE_CHANGED:
+            emit operationStateChanged();
+            break;
+        case EXPLORER_FILES_CONFLICT_CHANGED:
+            emit pasteConflictChanged();
+            break;
+        case EXPLORER_FILES_READ_CLIPBOARD: {
+            Input owned;
+            ExplorerFileOpsInput reply{};
+            reply.epoch = view.epoch;
+            reply.paths = owned.add(m_clipboardService->filePaths());
+            started = apply(EXPLORER_FILES_CLIPBOARD_READ, reply);
+            break;
+        }
+        case EXPLORER_FILES_PASTE_IMAGE: {
+            QString error;
+            const auto path =
+                m_clipboardService->pasteImage(string(view.image_destination), &error);
+            if (!path.isEmpty())
+                emit imagePasted(path);
+            break;
+        }
+        case EXPLORER_FILES_PROBE: {
+            Input owned;
+            ExplorerFileOpsInput reply{};
+            reply.epoch = view.epoch;
+            const QDir directory(string(view.request.destination));
+            const bool exists = directory.exists();
+            for (const auto &source : strings(view.request.sources)) {
+                const auto name = QFileInfo(source).fileName();
+                owned.probes.push_back(
+                    {owned.add(name), exists && QFileInfo::exists(directory.filePath(name))});
+            }
+            reply.probes = owned.probes.data();
+            reply.probe_count = owned.probes.size();
+            started = apply(EXPLORER_FILES_PROBED, reply);
+            break;
+        }
+        case EXPLORER_FILES_START: {
+            started = m_service->start(backendRequest(view.request));
+            ExplorerFileOpsInput bound{};
+            bound.epoch = view.epoch;
+            bound.id = started;
+            apply(EXPLORER_FILES_BOUND, bound);
+            break;
+        }
+        case EXPLORER_FILES_CANCEL_BACKEND:
+            m_service->cancel(view.cancel_id);
+            break;
+        default:
+            break;
+        }
+    }
+    return started;
+}
 QStringList FileOperationsController::clipboardFiles() const
 {
     return m_clipboardFiles;
 }
-
 QString FileOperationsController::clipboardMode() const
 {
-    return m_clipboardMode;
+    return text(EXPLORER_FILES_CLIPBOARD_MODE);
 }
-
 bool FileOperationsController::running() const
 {
-    return m_running;
+    return m_view.running;
 }
-
 double FileOperationsController::operationProgress() const
 {
-    return m_operationProgress;
+    return m_view.progress;
 }
-
 int FileOperationsController::operationPercent() const
 {
-    return m_operationPercent;
+    return m_view.percent;
 }
-
 QString FileOperationsController::operationFileName() const
 {
-    return m_operationFileName;
+    return text(EXPLORER_FILES_FILENAME);
 }
-
 QString FileOperationsController::operationStatus() const
 {
-    return m_operationStatus;
+    return text(EXPLORER_FILES_STATUS);
 }
-
 QString FileOperationsController::operationError() const
 {
-    return m_operationError;
+    return text(EXPLORER_FILES_ERROR);
 }
-
 QString FileOperationsController::operationDestination() const
 {
-    return m_operationDestination;
+    return text(EXPLORER_FILES_DESTINATION);
 }
-
 int FileOperationsController::operationDoneCount() const
 {
-    return m_operationDoneCount;
+    return m_view.done;
 }
-
 int FileOperationsController::operationTotalCount() const
 {
-    return m_operationTotalCount;
+    return m_view.total;
 }
-
 QString FileOperationsController::operationMode() const
 {
-    return m_operationMode;
+    return text(EXPLORER_FILES_MODE);
 }
-
 QString FileOperationsController::operationState() const
 {
-    return m_operationState;
+    return text(EXPLORER_FILES_STATE);
 }
-
 QVariantList FileOperationsController::operationItems() const
 {
     return m_operationItems;
 }
-
 bool FileOperationsController::pasteConflictVisible() const
 {
-    return m_pasteConflictVisible;
+    return m_view.conflict_visible;
 }
-
 QVariantList FileOperationsController::pasteConflictItems() const
 {
     return m_pasteConflictItems;
 }
-
 QString FileOperationsController::pendingPasteRename() const
 {
-    return m_pendingPasteRename;
+    return text(EXPLORER_FILES_PENDING_RENAME);
 }
-
 BackendRequestId FileOperationsController::operationRequestId() const
 {
-    return m_operationRequestId;
+    return m_view.request_id;
 }
-
 void FileOperationsController::setSelection(const QStringList &paths)
 {
-    m_selection = paths;
+    Input owned;
+    ExplorerFileOpsInput input{};
+    input.paths = owned.add(paths);
+    apply(EXPLORER_FILES_SELECTION, input);
 }
-
 void FileOperationsController::copySelection()
 {
-    if (m_selection.isEmpty()) {
-        return;
-    }
-    m_clipboardFiles = m_selection;
-    m_clipboardMode = QStringLiteral("copy");
-    if (m_clipboardService != nullptr) {
-        m_clipboardService->publishFilePaths(m_clipboardFiles);
-    }
-    emit clipboardChanged();
+    apply(EXPLORER_FILES_COPY);
 }
-
 void FileOperationsController::cutSelection()
 {
-    if (m_selection.isEmpty()) {
-        return;
-    }
-
-    QStringList sortedSelection = m_selection;
-    QStringList sortedClipboard = m_clipboardFiles;
-    std::sort(sortedSelection.begin(), sortedSelection.end());
-    std::sort(sortedClipboard.begin(), sortedClipboard.end());
-    if (m_clipboardMode == QStringLiteral("cut") && sortedSelection == sortedClipboard) {
-        m_clipboardFiles.clear();
-        m_clipboardMode.clear();
-        if (m_clipboardService != nullptr) {
-            m_clipboardService->clear();
-        }
-        emit clipboardChanged();
-        return;
-    }
-
-    m_clipboardFiles = m_selection;
-    m_clipboardMode = QStringLiteral("cut");
-    if (m_clipboardService != nullptr) {
-        m_clipboardService->publishFilePaths(m_clipboardFiles);
-    }
-    emit clipboardChanged();
+    apply(EXPLORER_FILES_CUT);
 }
-
-BackendRequestId FileOperationsController::pasteFiles(
-    const QString &destination,
-    const QString &conflictPolicy)
+BackendRequestId FileOperationsController::pasteFiles(const QString &destination,
+                                                      const QString &policy)
 {
-    if (m_clipboardFiles.isEmpty() && m_clipboardService != nullptr) {
-        const QStringList systemFiles = m_clipboardService->filePaths();
-        if (!systemFiles.isEmpty()) {
-            m_clipboardFiles = systemFiles;
-            m_clipboardMode = QStringLiteral("copy");
-            emit clipboardChanged();
-        } else {
-            QString error;
-            const QString imagePath = m_clipboardService->pasteImage(destination, &error);
-            if (!imagePath.isEmpty()) {
-                emit imagePasted(imagePath);
-            }
-            return 0;
-        }
-    }
-    if (m_clipboardFiles.isEmpty() || m_running) {
-        return 0;
-    }
-
-    if (!m_conflictResolutionInProgress
-        && showConflictPrompt(m_clipboardFiles, destination, m_clipboardMode)) {
-        return 0;
-    }
-    m_conflictResolutionInProgress = false;
-    m_pendingTransferSources.clear();
-
-    m_operationDestination = destination;
-    m_operationMode = m_clipboardMode == QStringLiteral("cut")
-        ? QStringLiteral("move")
-        : QStringLiteral("copy");
-    m_operationError.clear();
-    m_operationStatus = m_operationMode == QStringLiteral("move")
-        ? QStringLiteral("Moving")
-        : QStringLiteral("Copying");
-    m_operationDoneCount = 0;
-    m_operationTotalCount = m_clipboardFiles.size();
-    m_operationPercent = 0;
-    m_operationProgress = 0.0;
-    m_operationState = QStringLiteral("running");
-    m_operationItems.clear();
-    const BackendRequestId requestId = m_service->start(
-        makePasteRequest(destination, conflictPolicy));
-    m_operationRequestId = requestId;
-    setRunning(true);
-    return requestId;
+    Input owned;
+    ExplorerFileOpsInput input{};
+    input.destination = owned.add(destination);
+    input.policy = owned.add(policy);
+    return apply(EXPLORER_FILES_PASTE, input);
 }
-
-BackendRequestId FileOperationsController::transferFiles(
-    const QStringList &sources,
-    const QString &destination,
-    const QString &mode,
-    const QString &conflictPolicy)
+BackendRequestId FileOperationsController::transferFiles(const QStringList &sources,
+                                                         const QString &destination,
+                                                         const QString &mode, const QString &policy)
 {
-    if (sources.isEmpty() || destination.isEmpty() || m_running) {
-        return 0;
-    }
-
-    if (!m_conflictResolutionInProgress
-        && showConflictPrompt(sources, destination, mode)) {
-        return 0;
-    }
-    m_conflictResolutionInProgress = false;
-    m_pendingTransferSources.clear();
-    m_pasteConflictVisible = false;
-    m_pasteConflictItems.clear();
-    m_pendingPasteDestination.clear();
-    m_pendingPasteRename.clear();
-    emit pasteConflictChanged();
-
-    m_operationDestination = destination;
-    m_operationMode = mode == QStringLiteral("move")
-        ? QStringLiteral("move")
-        : QStringLiteral("copy");
-    m_operationError.clear();
-    m_operationStatus = m_operationMode == QStringLiteral("move")
-        ? QStringLiteral("Moving")
-        : QStringLiteral("Copying");
-    m_operationDoneCount = 0;
-    m_operationTotalCount = sources.size();
-    m_operationPercent = 0;
-    m_operationProgress = 0.0;
-    m_operationFileName.clear();
-    m_operationState = QStringLiteral("running");
-    m_operationItems.clear();
-    const BackendRequestId requestId = m_service->start(
-        makeTransferRequest(sources, destination, m_operationMode, conflictPolicy));
-    m_operationRequestId = requestId;
-    setRunning(true);
-    return requestId;
+    Input owned;
+    ExplorerFileOpsInput input{};
+    input.paths = owned.add(sources);
+    input.destination = owned.add(destination);
+    input.mode = owned.add(mode);
+    input.policy = owned.add(policy);
+    return apply(EXPLORER_FILES_TRANSFER, input);
 }
-
 void FileOperationsController::cancelOperation()
 {
-    if (!m_running || m_operationRequestId == 0) {
-        return;
-    }
-    m_service->cancel(m_operationRequestId);
-    resetOperationState();
+    apply(EXPLORER_FILES_CANCEL);
 }
-
 bool FileOperationsController::isCutPending(const QString &name) const
 {
-    if (m_clipboardMode != QStringLiteral("cut")) {
-        return false;
-    }
-    return std::any_of(
-        m_clipboardFiles.cbegin(),
-        m_clipboardFiles.cend(),
-        [&name](const QString &path) { return QFileInfo(path).fileName() == name; });
+    const auto bytes = name.toUtf8();
+    bool result = false;
+    require(explorer_file_ops_cut_query(m_core, string(bytes), true, &result));
+    return result;
 }
-
 bool FileOperationsController::isCutPathPending(const QString &path) const
 {
-    if (m_clipboardMode != QStringLiteral("cut")) {
-        return false;
-    }
-    const QString normalizedPath = QDir::cleanPath(path);
-    return std::any_of(
-        m_clipboardFiles.cbegin(),
-        m_clipboardFiles.cend(),
-        [&normalizedPath](const QString &candidate) {
-            return QDir::cleanPath(candidate) == normalizedPath;
-        });
+    const auto bytes = path.toUtf8();
+    bool result = false;
+    require(explorer_file_ops_cut_query(m_core, string(bytes), false, &result));
+    return result;
 }
-
-void FileOperationsController::resolvePasteConflict(const QString &conflictPolicy)
+void FileOperationsController::setPendingPasteRename(const QString &name)
 {
-    if (!m_pasteConflictVisible) {
-        return;
-    }
-    const QStringList pendingSources = m_pendingTransferSources;
-    const QString pendingDestination = m_pendingPasteDestination;
-    const QString pendingMode = m_pendingTransferMode;
-    m_pasteConflictVisible = false;
-    m_pasteConflictItems.clear();
-    emit pasteConflictChanged();
-    m_conflictResolutionInProgress = true;
-    if (!pendingSources.isEmpty()) {
-        transferFiles(pendingSources, pendingDestination, pendingMode, conflictPolicy);
-    } else {
-        pasteFiles(pendingDestination, conflictPolicy);
-    }
+    Input owned;
+    ExplorerFileOpsInput input{};
+    input.text = owned.add(name);
+    apply(EXPLORER_FILES_RENAME, input);
 }
-
+void FileOperationsController::resolvePasteConflict(const QString &policy)
+{
+    Input owned;
+    ExplorerFileOpsInput input{};
+    input.text = owned.add(policy);
+    apply(EXPLORER_FILES_RESOLVE, input);
+}
 void FileOperationsController::renamePasteConflict(const QString &name)
 {
     setPendingPasteRename(name);
     resolvePasteConflict(QStringLiteral("rename"));
 }
-
 void FileOperationsController::cancelPasteConflict()
 {
-    if (!m_pasteConflictVisible) {
-        return;
-    }
-    m_pasteConflictVisible = false;
-    m_pasteConflictItems.clear();
-    m_pendingTransferSources.clear();
-    m_pendingTransferMode.clear();
-    m_pendingPasteDestination.clear();
-    emit pasteConflictChanged();
+    apply(EXPLORER_FILES_CANCEL_CONFLICT);
 }
-
-void FileOperationsController::setPendingPasteRename(const QString &name)
+void FileOperationsController::handleProgress(BackendRequestId id,
+                                              const FileOperationProgress &progress)
 {
-    if (m_pendingPasteRename == name) {
-        return;
-    }
-    m_pendingPasteRename = name;
-    emit pasteConflictChanged();
+    Input owned;
+    ExplorerFileOpsInput input{};
+    input.id = id;
+    input.done = progress.doneCount;
+    input.total = progress.totalCount;
+    input.percent = progress.percent;
+    input.text = owned.add(progress.fileName);
+    apply(EXPLORER_FILES_PROGRESS, input);
 }
-
-void FileOperationsController::handleProgress(
-    BackendRequestId requestId,
-    const FileOperationProgress &progress)
+void FileOperationsController::handleFinished(BackendRequestId id,
+                                              const FileOperationResult &result)
 {
-    if (requestId != m_operationRequestId) {
-        return;
-    }
-    m_operationDoneCount = progress.doneCount;
-    m_operationTotalCount = progress.totalCount;
-    m_operationPercent = progress.percent;
-    m_operationProgress = progress.percent / 100.0;
-    m_operationFileName = progress.fileName;
-    emit operationStateChanged();
+    Input owned;
+    ExplorerFileOpsInput input{};
+    input.id = id;
+    input.result = owned.result(result);
+    apply(EXPLORER_FILES_FINISHED, input);
 }
-
-void FileOperationsController::handleFinished(
-    BackendRequestId requestId,
-    const FileOperationResult &result)
-{
-    if (requestId != m_operationRequestId) {
-        return;
-    }
-    m_operationDoneCount = result.doneCount;
-    m_operationTotalCount = result.totalCount;
-    m_operationPercent = result.percent;
-    m_operationProgress = result.percent / 100.0;
-    m_operationError = result.errorMessage;
-    m_operationState = result.state.isEmpty()
-        ? (result.ok ? QStringLiteral("success") : QStringLiteral("failed"))
-        : result.state;
-    m_operationItems.clear();
-    for (const FileOperationItemResult &item : result.items) {
-        QVariantMap itemMap;
-        itemMap.insert(QStringLiteral("source"), item.source);
-        itemMap.insert(QStringLiteral("target"), item.target);
-        itemMap.insert(QStringLiteral("status"), item.status);
-        itemMap.insert(QStringLiteral("errorCode"), item.errorCode);
-        itemMap.insert(QStringLiteral("errorMessage"), item.errorMessage);
-        m_operationItems.append(itemMap);
-    }
-    if (m_operationMode == QStringLiteral("move")
-        && m_clipboardMode == QStringLiteral("cut")) {
-        const QStringList clipboardBefore = m_clipboardFiles;
-        if (result.items.isEmpty()) {
-            if (result.ok) {
-                m_clipboardFiles.clear();
-            }
-        } else {
-            for (const FileOperationItemResult &item : result.items) {
-                if (item.status != QStringLiteral("moved")) {
-                    continue;
-                }
-                const QString normalizedSource = QDir::cleanPath(item.source);
-                m_clipboardFiles.removeIf([&normalizedSource](const QString &path) {
-                    return QDir::cleanPath(path) == normalizedSource;
-                });
-            }
-        }
-        if (m_clipboardFiles != clipboardBefore) {
-            if (m_clipboardFiles.isEmpty()) {
-                m_clipboardMode.clear();
-                if (m_clipboardService != nullptr) {
-                    m_clipboardService->clear();
-                }
-            } else if (m_clipboardService != nullptr) {
-                m_clipboardService->publishFilePaths(m_clipboardFiles);
-            }
-            emit clipboardChanged();
-        }
-    }
-    publishTerminalState();
-    emit operationFinished(result);
-}
-
 void FileOperationsController::handleFailure(const BackendError &error)
 {
-    if (error.requestId != m_operationRequestId) {
-        return;
-    }
-    m_operationError = error.message;
-    m_operationStatus.clear();
-    m_operationState = QStringLiteral("failed");
-    m_operationItems.clear();
-    publishTerminalState();
+    Input owned;
+    ExplorerFileOpsInput input{};
+    input.id = error.requestId;
+    input.text = owned.add(error.message);
+    apply(EXPLORER_FILES_FAILED, input);
 }
-
-void FileOperationsController::setRunning(bool runningValue)
-{
-    if (m_running == runningValue) {
-        return;
-    }
-    m_running = runningValue;
-    emit operationStateChanged();
-}
-
-void FileOperationsController::publishTerminalState()
-{
-    m_running = false;
-    emit operationStateChanged();
-}
-
-void FileOperationsController::resetOperationState()
-{
-    m_operationRequestId = 0;
-    m_operationStatus = QStringLiteral("Cancelled");
-    m_operationError.clear();
-    m_operationState = QStringLiteral("cancelled");
-    publishTerminalState();
-}
-
-FileOperationRequest FileOperationsController::makePasteRequest(
-    const QString &destination,
-    const QString &conflictPolicy) const
-{
-    FileOperationRequest request;
-    request.mode = m_clipboardMode == QStringLiteral("cut")
-        ? QStringLiteral("move")
-        : QStringLiteral("copy");
-    request.destination = destination;
-    request.conflictPolicy = conflictPolicy;
-    request.progressMode = QStringLiteral("items");
-    request.sources = m_clipboardFiles;
-    if (!m_pendingPasteRename.isEmpty()) {
-        request.rename = m_pendingPasteRename;
-    }
-    return request;
-}
-
-FileOperationRequest FileOperationsController::makeTransferRequest(
-    const QStringList &sources,
-    const QString &destination,
-    const QString &mode,
-    const QString &conflictPolicy) const
-{
-    FileOperationRequest request;
-    request.mode = mode == QStringLiteral("move") ? QStringLiteral("move") : QStringLiteral("copy");
-    request.destination = destination;
-    request.conflictPolicy = conflictPolicy;
-    request.progressMode = QStringLiteral("items");
-    request.sources = sources;
-    return request;
-}
-
-QVariantList FileOperationsController::findConflicts(
-    const QStringList &sources,
-    const QString &destination) const
-{
-    QVariantList conflicts;
-    const QDir targetDirectory(destination);
-    if (!targetDirectory.exists()) {
-        return conflicts;
-    }
-    for (const QString &source : sources) {
-        const QString name = QFileInfo(source).fileName();
-        if (name.isEmpty()) {
-            continue;
-        }
-        if (QFileInfo::exists(targetDirectory.filePath(name))) {
-            conflicts.append(source);
-        }
-    }
-    return conflicts;
-}
-
-bool FileOperationsController::showConflictPrompt(
-    const QStringList &sources,
-    const QString &destination,
-    const QString &mode)
-{
-    const QVariantList conflicts = findConflicts(sources, destination);
-    if (conflicts.isEmpty()) {
-        return false;
-    }
-    m_pasteConflictVisible = true;
-    m_pasteConflictItems = conflicts;
-    m_pendingPasteDestination = destination;
-    m_pendingTransferSources = sources;
-    m_pendingTransferMode = mode == QStringLiteral("move")
-        ? QStringLiteral("move")
-        : QStringLiteral("copy");
-    m_pendingPasteRename.clear();
-    emit pasteConflictChanged();
-    return true;
-}
-
 } // namespace Astrea::Explorer::Native::Backend

@@ -9,6 +9,8 @@ mod device_ffi;
 mod favorites;
 mod favorites_ffi;
 mod ffi;
+mod file_operations;
+mod file_operations_ffi;
 mod mime_apps;
 mod navigation;
 mod navigation_ffi;
@@ -33,3 +35,5 @@ pub use preview_ffi::*;
 pub use archive_ffi::*;
 
 pub use device_ffi::*;
+
+pub use file_operations_ffi::*;

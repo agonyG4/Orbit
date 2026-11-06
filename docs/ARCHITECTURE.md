@@ -66,6 +66,12 @@ image.
   rows, updating accepted rows before notifications. Reservations prevent starts
   from overlapping during callbacks; refused/zero IDs release busy state, and
   detached completions remain deliverable when a callback starts another job.
+  File-operation clipboard intent, cut toggles/reconciliation, conflicts,
+  request construction, progress and terminal state live in Rust. Qt performs
+  clipboard/image I/O and supplies native filesystem probe observations. Owned
+  effects reserve/bind starts and preserve detached results; clipboard revisions
+  protect newer user intent, and partial moves remove only confirmed job sources.
+  Conflict continuation preserves move mode and captures rename before UI reset.
 - `services/launch` owns `astrea-launch`.
 - `services/filechooser-portal` owns the D-Bus file chooser portal.
 

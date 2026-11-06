@@ -30,7 +30,9 @@ Backend::BackendRequestId FileOperationService::start(
     const Backend::FileOperationRequest &request)
 {
     const Backend::BackendRequestId requestId = m_client->fileOperation(request);
-    m_activeRequests.insert(requestId);
+    if (requestId != 0) {
+        m_activeRequests.insert(requestId);
+    }
     return requestId;
 }
 

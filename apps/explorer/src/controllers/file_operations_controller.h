@@ -1,13 +1,16 @@
 #pragma once
 
 #include <QVariantList>
+#include <array>
+#include <memory>
+#include "file_operations_core.h"
 
 #include "backend/backend_types.h"
 
 namespace Astrea::Explorer::Native::Services {
 class FileOperationService;
 class ClipboardService;
-}
+} // namespace Astrea::Explorer::Native::Services
 
 namespace Astrea::Explorer::Native::Backend {
 
@@ -30,13 +33,15 @@ class FileOperationsController final : public QObject
     Q_PROPERTY(QVariantList operationItems READ operationItems NOTIFY operationStateChanged)
     Q_PROPERTY(bool pasteConflictVisible READ pasteConflictVisible NOTIFY pasteConflictChanged)
     Q_PROPERTY(QVariantList pasteConflictItems READ pasteConflictItems NOTIFY pasteConflictChanged)
-    Q_PROPERTY(QString pendingPasteRename READ pendingPasteRename WRITE setPendingPasteRename NOTIFY pasteConflictChanged)
+    Q_PROPERTY(QString pendingPasteRename READ pendingPasteRename WRITE setPendingPasteRename NOTIFY
+                   pasteConflictChanged)
 
-public:
-    explicit FileOperationsController(
-        Services::FileOperationService *service,
-        Services::ClipboardService *clipboardService = nullptr,
-        QObject *parent = nullptr);
+  public:
+    explicit FileOperationsController(Services::FileOperationService *service,
+                                      Services::ClipboardService *clipboardService = nullptr,
+                                      QObject *parent = nullptr);
+
+    ~FileOperationsController() override;
 
     QStringList clipboardFiles() const;
     QString clipboardMode() const;
@@ -61,13 +66,11 @@ public:
     Q_INVOKABLE void copySelection();
     Q_INVOKABLE void cutSelection();
     Q_INVOKABLE BackendRequestId pasteFiles(
-        const QString &destination,
-        const QString &conflictPolicy = QStringLiteral("keep-both"));
-    Q_INVOKABLE BackendRequestId transferFiles(
-        const QStringList &sources,
-        const QString &destination,
-        const QString &mode = QStringLiteral("copy"),
-        const QString &conflictPolicy = QStringLiteral("keep-both"));
+        const QString &destination, const QString &conflictPolicy = QStringLiteral("keep-both"));
+    Q_INVOKABLE BackendRequestId
+    transferFiles(const QStringList &sources, const QString &destination,
+                  const QString &mode = QStringLiteral("copy"),
+                  const QString &conflictPolicy = QStringLiteral("keep-both"));
     Q_INVOKABLE void cancelOperation();
     Q_INVOKABLE bool isCutPending(const QString &name) const;
     Q_INVOKABLE bool isCutPathPending(const QString &path) const;
@@ -77,68 +80,31 @@ public:
 
     void setPendingPasteRename(const QString &name);
 
-signals:
+  signals:
     void clipboardChanged();
     void imagePasted(const QString &path);
     void operationStateChanged();
     void pasteConflictChanged();
-    void operationFinished(
-        const Astrea::Explorer::Native::Backend::FileOperationResult &result);
+    void operationFinished(const Astrea::Explorer::Native::Backend::FileOperationResult &result);
 
-private slots:
-    void handleProgress(
-        BackendRequestId requestId,
-        const FileOperationProgress &progress);
-    void handleFinished(
-        BackendRequestId requestId,
-        const FileOperationResult &result);
+  private slots:
+    void handleProgress(BackendRequestId requestId, const FileOperationProgress &progress);
+    void handleFinished(BackendRequestId requestId, const FileOperationResult &result);
     void handleFailure(const BackendError &error);
 
-private:
-    void setRunning(bool running);
-    void publishTerminalState();
-    void resetOperationState();
-    Backend::FileOperationRequest makePasteRequest(
-        const QString &destination,
-        const QString &conflictPolicy) const;
-    Backend::FileOperationRequest makeTransferRequest(
-        const QStringList &sources,
-        const QString &destination,
-        const QString &mode,
-        const QString &conflictPolicy) const;
-    QVariantList findConflicts(
-        const QStringList &sources,
-        const QString &destination) const;
-    bool showConflictPrompt(
-        const QStringList &sources,
-        const QString &destination,
-        const QString &mode);
-
+  private:
+    using Snapshot = std::shared_ptr<ExplorerFileOpsSnapshot>;
+    BackendRequestId apply(int operation, ExplorerFileOpsInput input = {});
+    QString text(int field) const;
     Services::FileOperationService *m_service = nullptr;
     Services::ClipboardService *m_clipboardService = nullptr;
-    QStringList m_selection;
+    ExplorerFileOps *m_core = nullptr;
+    Snapshot m_snapshot;
+    ExplorerFileOpsView m_view{};
+    std::array<QString, EXPLORER_FILES_TEXT_COUNT> m_text;
     QStringList m_clipboardFiles;
-    QString m_clipboardMode {QStringLiteral("copy")};
-    bool m_running = false;
-    double m_operationProgress = 0.0;
-    int m_operationPercent = 0;
-    QString m_operationFileName;
-    QString m_operationStatus;
-    QString m_operationError;
-    QString m_operationDestination;
-    int m_operationDoneCount = 0;
-    int m_operationTotalCount = 0;
-    QString m_operationMode;
-    QString m_operationState;
     QVariantList m_operationItems;
-    BackendRequestId m_operationRequestId = 0;
-    bool m_pasteConflictVisible = false;
     QVariantList m_pasteConflictItems;
-    QString m_pendingPasteRename;
-    QString m_pendingPasteDestination;
-    QStringList m_pendingTransferSources;
-    QString m_pendingTransferMode;
-    bool m_conflictResolutionInProgress = false;
 };
 
 } // namespace Astrea::Explorer::Native::Backend
