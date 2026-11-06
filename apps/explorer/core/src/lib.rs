@@ -6,6 +6,8 @@ mod ffi;
 mod mime_apps;
 mod navigation;
 mod navigation_ffi;
+mod preview;
+mod preview_ffi;
 mod recent;
 mod recent_ffi;
 mod selection;
@@ -18,3 +20,5 @@ pub use desktop_ffi::*;
 pub use ffi::*;
 pub use navigation_ffi::*;
 pub use recent_ffi::*;
+
+pub use preview_ffi::*;

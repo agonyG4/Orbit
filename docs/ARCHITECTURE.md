@@ -21,7 +21,7 @@ image.
   worker and JSON contracts.
 - `apps/explorer/core` owns selection rules, thumbnail preparation policy,
   Recent source processing/state transitions, desktop catalogs and MIME/XDG
-  policies and navigation/tab history in Rust. C++ adapters expose them
+  policies, navigation/tab history and preview scheduling in Rust. C++ adapters expose them
   to Qt through synchronous C ABIs.
   Policy copies clone Rust state so background scans use independent snapshots;
   Qt handles atomic policy file writes and permissions, while Rust owns JSON
@@ -42,6 +42,12 @@ image.
   superseded continuations during reentrant Qt callbacks, while tab moves and
   inactive closes preserve pending listings. Backend/cache/search coordination
   and presentation readiness remain in the Qt navigation adapter.
+  Preview queues, selected-file priority, batch limits, in-flight generations,
+  source-version suppression and retry deadlines belong to the Rust preview
+  core. Qt supplies current rows and time, runs timers/backend requests and
+  applies accepted URLs to the model. Batches are reserved before backend calls;
+  independent response snapshots and lifecycle epochs reject stale continuations
+  after reentrant model updates, even when a reset reuses a public generation.
 - `services/launch` owns `astrea-launch`.
 - `services/filechooser-portal` owns the D-Bus file chooser portal.
 

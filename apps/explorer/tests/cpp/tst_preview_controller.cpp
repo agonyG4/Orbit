@@ -47,6 +47,9 @@ private slots:
     void doesNotPollUnavailableItem();
     void retriesDeferredSelectedItemOutsideVisibleRange();
     void listedCachedTierIsNotRequestedAtSameOrLowerTarget();
+    void preservesNonemptyInvalidBackendUrl();
+    void continuesNextBatchAfterBackendFailure();
+    void resetDuringHydrationRejectsRemainingItemsAndAcknowledgment();
 };
 
 DirectoryEntry previewEntry(const QString &path)
@@ -1096,6 +1099,83 @@ void PreviewControllerTest::listedCachedTierIsNotRequestedAtSameOrLowerTarget()
     controller.requestVisibleRange(0, 0, 512);
     QTRY_COMPARE(client.utilityRequests().size(), 1);
     QCOMPARE(client.utilityRequests().constFirst().arguments.at(0), QStringLiteral("512"));
+}
+
+void PreviewControllerTest::preservesNonemptyInvalidBackendUrl()
+{
+    DirectoryModel model;
+    FakeRustBackendClient client;
+    PreviewController controller(&client, &model);
+    auto entry = previewEntry(QStringLiteral("/fixture/photo.png"));
+    entry.filePreviewUrl = QUrl(QStringLiteral("http://[invalid"));
+    QVERIFY(!entry.filePreviewUrl.isEmpty());
+    QVERIFY(!entry.filePreviewUrl.isValid());
+    QCOMPARE(controller.previewUrl(entry, false), entry.filePreviewUrl);
+}
+
+void PreviewControllerTest::continuesNextBatchAfterBackendFailure()
+{
+    DirectoryModel model;
+    FakeRustBackendClient client;
+    QVector<DirectoryEntry> entries;
+    for (int i = 0; i < 33; ++i)
+        entries.append(previewEntry(QStringLiteral("/fixture/写真%1.png").arg(i)));
+    model.applyEntries(entries, 1);
+    PreviewController controller(&client, &model);
+    controller.beginGeneration(1, false);
+    controller.requestVisibleRange(0, 32, 256);
+    QTRY_COMPARE(client.utilityRequests().size(), 1);
+    QCOMPARE(client.utilityRequests().first().arguments.size(), 33);
+    client.failRequest(1, QStringLiteral("failed"), QStringLiteral("fixture failure"));
+    QTRY_COMPARE(client.utilityRequests().size(), 2);
+    QCOMPARE(client.utilityRequests().last().arguments,
+        QStringList({QStringLiteral("256"), entries.last().filePath}));
+    UtilityResult result;
+    result.operation = QStringLiteral("thumbnail-batch");
+    client.completeUtility(2, result);
+    QTRY_VERIFY(!controller.hasPendingWork());
+}
+
+void PreviewControllerTest::resetDuringHydrationRejectsRemainingItemsAndAcknowledgment()
+{
+    DirectoryModel model;
+    FakeRustBackendClient client;
+    const QVector<DirectoryEntry> entries {
+        previewEntry(QStringLiteral("/fixture/a.mp4")),
+        previewEntry(QStringLiteral("/fixture/b.mp4"))};
+    model.applyEntries(entries, 1);
+    PreviewController controller(&client, &model);
+    controller.beginGeneration(1, false);
+    controller.requestVisibleRange(0, 1, 128);
+    QTRY_COMPARE(client.utilityRequests().size(), 1);
+    bool reset = false;
+    connect(&model, &DirectoryModel::dataChanged, &controller, [&] {
+        if (reset) return;
+        reset = true;
+        // A reset may reuse the public generation. Its internal lifecycle is new.
+        controller.beginGeneration(1, false);
+        controller.requestVisibleRange(0, 1, 128);
+    });
+    UtilityResult result;
+    result.operation = QStringLiteral("thumbnail-batch");
+    QJsonArray items;
+    for (const auto &entry : entries) {
+        items.append(QJsonObject {
+            {QStringLiteral("filePath"), entry.filePath},
+            {QStringLiteral("sourceVersion"), QStringLiteral("0:0")},
+            {QStringLiteral("status"), QStringLiteral("ready")},
+            {QStringLiteral("previewUrl"), QStringLiteral("file:///cache/preview.png")},
+            {QStringLiteral("cacheTier"), QStringLiteral("normal")}});
+    }
+    result.data.insert(QStringLiteral("items"), items);
+    client.completeUtility(1, result);
+    QTRY_COMPARE(client.utilityRequests().size(), 2);
+    QVERIFY(reset);
+    QCOMPARE(client.utilityRequests().last().arguments.mid(1),
+        QStringList({entries[0].filePath, entries[1].filePath}));
+    DirectoryEntry second;
+    QVERIFY(model.entryForPath(entries[1].filePath, &second));
+    QVERIFY(second.filePreviewUrl.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(PreviewControllerTest)

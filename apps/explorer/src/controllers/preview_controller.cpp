@@ -1,708 +1,314 @@
 #include "controllers/preview_controller.h"
-
+#include <QDateTime>
 #include <QJsonArray>
-#include <QJsonObject>
-#include <QJsonValue>
-#include <QTimer>
-#include <QtGlobal>
+#include <QStringDecoder>
+#include <vector>
 
-#include <limits>
-
-namespace Astrea::Explorer::Native::Backend {
-
+namespace Astrea::Explorer::Native::Backend
+{
+namespace
+{
+    ExplorerCoreString string(const QByteArray& value)
+    {
+        return { reinterpret_cast<const uint8_t*>(value.constData()), size_t(value.size()) };
+    }
+    QString string(ExplorerCoreString value)
+    {
+        QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::ConvertInitialBom);
+        return decoder(
+            QByteArrayView(reinterpret_cast<const char*>(value.data), qsizetype(value.len)));
+    }
+    struct EntryInput
+    {
+        QByteArray path, url, tier;
+        ExplorerPreviewEntry value { };
+        explicit EntryInput(const DirectoryEntry& entry)
+            : path(entry.filePath.toUtf8())
+            , url(entry.filePreviewUrl.toEncoded())
+            , tier(entry.filePreviewTier.toUtf8())
+        {
+            value.modified
+                = entry.fileModified.isValid() ? entry.fileModified.toSecsSinceEpoch() : 0;
+            value.size = entry.fileSize;
+            value.has_url = !entry.filePreviewUrl.isEmpty();
+            value.remote = entry.fileRemote;
+            value.directory = entry.fileIsDir;
+            value.broken = entry.fileSymlinkBroken;
+            value.limited = entry.fileMetadataLimited;
+        }
+        ExplorerPreviewEntry view() const
+        {
+            auto result = value;
+            result.path = string(path);
+            result.url = string(url);
+            result.tier = string(tier);
+            return result;
+        }
+    };
+    struct EntriesInput
+    {
+        std::vector<EntryInput> owned;
+        std::vector<ExplorerPreviewEntry> views;
+        explicit EntriesInput(const QVector<DirectoryEntry>& entries)
+        {
+            owned.reserve(size_t(entries.size()));
+            for (const auto& entry : entries)
+                owned.emplace_back(entry);
+            views.reserve(owned.size());
+            for (const auto& entry : owned)
+                views.push_back(entry.view());
+        }
+        void set(ExplorerPreviewInput& input) const
+        {
+            input.entries = views.data();
+            input.entry_count = views.size();
+        }
+    };
+    void timer(QTimer& timer, int delay)
+    {
+        if (delay == -1)
+            timer.stop();
+        else if (delay >= 0)
+            timer.start(delay);
+    }
+}
 PreviewController::PreviewController(
-    IRustBackendClient *client,
-    DirectoryModel *model,
-    QObject *parent)
+    IRustBackendClient* client, DirectoryModel* model, QObject* parent)
     : QObject(parent)
     , m_client(client)
     , m_model(model)
+    , m_core(explorer_preview_new())
 {
-    Q_ASSERT(m_client != nullptr);
-    Q_ASSERT(m_model != nullptr);
-
+    Q_ASSERT(m_client);
+    Q_ASSERT(m_model);
+    if (!m_core)
+        qFatal("Cannot create Explorer preview core");
     m_dispatchTimer.setSingleShot(true);
-    connect(
-        &m_dispatchTimer,
-        &QTimer::timeout,
-        this,
-        &PreviewController::dispatchQueued);
     m_deferredRetryTimer.setSingleShot(true);
-    connect(
-        &m_deferredRetryTimer,
-        &QTimer::timeout,
-        this,
-        &PreviewController::handleDeferredRetry);
-    connect(
-        m_client,
-        &IRustBackendClient::utilityReady,
-        this,
-        &PreviewController::handleUtilityReady,
-        Qt::QueuedConnection);
-    connect(
-        m_client,
-        &IRustBackendClient::failed,
-        this,
-        &PreviewController::handleBackendFailure,
+    connect(&m_dispatchTimer, &QTimer::timeout, this, &PreviewController::dispatchQueued);
+    connect(&m_deferredRetryTimer, &QTimer::timeout, this, &PreviewController::handleDeferredRetry);
+    connect(m_client, &IRustBackendClient::utilityReady, this,
+        &PreviewController::handleUtilityReady, Qt::QueuedConnection);
+    connect(m_client, &IRustBackendClient::failed, this, &PreviewController::handleBackendFailure,
         Qt::QueuedConnection);
 }
-
-QUrl PreviewController::previewUrl(
-    const DirectoryEntry &entry,
-    bool remoteDirectoryActive) const
+PreviewController::~PreviewController() { explorer_preview_free(m_core); }
+PreviewController::Snapshot PreviewController::run(int operation, ExplorerPreviewInput input) const
 {
-    if (remoteDirectoryActive
-        || entry.fileRemote
-        || entry.fileIsDir
-        || entry.fileSymlinkBroken) {
-        return {};
-    }
-    if (!entry.filePreviewUrl.isEmpty()) {
-        return entry.filePreviewUrl;
-    }
-    if (!isDirectImagePath(entry.filePath)) {
-        return {};
-    }
-    return entry.fileUrl.isEmpty()
-        ? QUrl::fromLocalFile(entry.filePath)
-        : entry.fileUrl;
+    input.now = QDateTime::currentMSecsSinceEpoch();
+    ExplorerPreviewSnapshot* snapshot = nullptr;
+    const auto status = explorer_preview_apply(m_core, operation, &input, &snapshot);
+    if (status != EXPLORER_CORE_OK)
+        qFatal("Explorer preview core failed: %d", status);
+    return Snapshot(snapshot, &explorer_preview_snapshot_free);
 }
-
-void PreviewController::beginGeneration(
-    quint64 generation,
-    bool remoteDirectoryActive)
+void PreviewController::applyTimers(const Snapshot& snapshot)
 {
-    emit workRequested();
-    m_generation = generation;
-    m_remoteDirectoryActive = remoteDirectoryActive;
-    m_dispatchTimer.stop();
-    m_deferredRetryTimer.stop();
-    clearQueuedWork();
-    m_appliedPreviews.clear();
-    m_failedSources.clear();
-    m_unsupportedSources.clear();
-    m_unavailableSources.clear();
-    m_deferredPreviews.clear();
-    m_hasVisibleRange = false;
+    const auto view = explorer_preview_view(snapshot.get());
+    timer(m_dispatchTimer, view.dispatch_ms);
+    timer(m_deferredRetryTimer, view.retry_ms);
 }
-
-void PreviewController::setEnabled(bool enabled)
+QVector<DirectoryEntry> PreviewController::visibleEntries(int firstIndex, int lastIndex) const
 {
-    if (m_enabled == enabled) {
-        return;
-    }
-    m_enabled = enabled;
-    if (!m_enabled) {
-        m_dispatchTimer.stop();
-        m_deferredRetryTimer.stop();
-        clearQueuedWork();
-    }
-}
-
-void PreviewController::requestVisibleRange(
-    int firstIndex,
-    int lastIndex,
-    int physicalTarget)
-{
-    emit workRequested();
-    m_hasVisibleRange = m_enabled
-        && !m_remoteDirectoryActive
-        && lastIndex >= firstIndex;
-    if (m_hasVisibleRange) {
-        m_lastVisibleFirst = firstIndex;
-        m_lastVisibleLast = lastIndex;
-        m_lastVisibleTarget = qMax(1, physicalTarget);
-    }
-    replaceViewportQueue(firstIndex, lastIndex, physicalTarget);
-    armDeferredRetryTimer();
-}
-
-void PreviewController::requestSelectedPreview(
-    const QString &filePath,
-    int physicalTarget)
-{
-    emit workRequested();
-    if (m_remoteDirectoryActive) {
-        return;
-    }
-    if (filePath.isEmpty()) {
-        m_selectedPath.clear();
-        m_hasSelectedPath = false;
-        m_selectedIntent = {};
-        m_hasSelectedIntent = false;
-        return;
-    }
-    m_selectedPath = filePath;
-    m_hasSelectedPath = true;
-
-    DirectoryEntry entry;
-    if (!m_model->entryForPath(filePath, &entry) || !isEligible(entry)) {
-        return;
-    }
-
-    const int target = qMax(1, physicalTarget);
-    if (isSuppressed(entry, target)) {
-        return;
-    }
-    const auto inFlightTarget = inFlightTargetForPath(filePath);
-    if (inFlightTarget.has_value() && *inFlightTarget >= target) {
-        return;
-    }
-
-    if (m_hasSelectedIntent && m_selectedIntent.path == filePath) {
-        m_selectedIntent.target = qMax(m_selectedIntent.target, target);
-    } else {
-        m_selectedIntent = {filePath, target};
-        m_hasSelectedIntent = true;
-    }
-    scheduleDispatch(0);
-}
-
-bool PreviewController::applyPreview(
-    const QString &filePath,
-    const QUrl &previewUrlToApply,
-    quint64 generationToApply)
-{
-    if (m_remoteDirectoryActive
-        || generationToApply != m_generation
-        || !previewUrlToApply.isValid()) {
-        return false;
-    }
-    return m_model->updatePreview(filePath, previewUrlToApply, generationToApply);
-}
-
-quint64 PreviewController::generation() const
-{
-    return m_generation;
-}
-
-bool PreviewController::hasPendingWork() const
-{
-    return !m_inFlight.isEmpty() || !m_viewportQueue.isEmpty() || m_hasSelectedIntent;
-}
-
-bool PreviewController::isEligible(const DirectoryEntry &entry)
-{
-    return !entry.filePath.isEmpty()
-        && !entry.fileRemote
-        && !entry.fileIsDir
-        && !entry.fileSymlinkBroken
-        && !entry.fileMetadataLimited;
-}
-
-bool PreviewController::isDirectImagePath(const QString &path)
-{
-    const QString lowerPath = path.toLower();
-    return lowerPath.endsWith(QStringLiteral(".jpg"))
-        || lowerPath.endsWith(QStringLiteral(".jpeg"))
-        || lowerPath.endsWith(QStringLiteral(".png"))
-        || lowerPath.endsWith(QStringLiteral(".gif"))
-        || lowerPath.endsWith(QStringLiteral(".bmp"))
-        || lowerPath.endsWith(QStringLiteral(".webp"))
-        || lowerPath.endsWith(QStringLiteral(".svg"))
-        || lowerPath.endsWith(QStringLiteral(".avif"))
-        || lowerPath.endsWith(QStringLiteral(".heic"))
-        || lowerPath.endsWith(QStringLiteral(".heif"))
-        || lowerPath.endsWith(QStringLiteral(".tiff"))
-        || lowerPath.endsWith(QStringLiteral(".tif"));
-}
-
-QString PreviewController::sourceVersion(const DirectoryEntry &entry)
-{
-    const qint64 modifiedSeconds = entry.fileModified.isValid()
-        ? entry.fileModified.toSecsSinceEpoch()
-        : 0;
-    return QStringLiteral("%1:%2")
-        .arg(modifiedSeconds)
-        .arg(entry.fileSize);
-}
-
-int PreviewController::tierPixels(const QString &tier, int fallback)
-{
-    if (tier == QStringLiteral("normal")) {
-        return 128;
-    }
-    if (tier == QStringLiteral("large")) {
-        return 256;
-    }
-    if (tier == QStringLiteral("x-large")) {
-        return 512;
-    }
-    if (tier == QStringLiteral("xx-large")) {
-        return 1024;
-    }
-    return fallback;
-}
-
-std::optional<int> PreviewController::inFlightTargetForPath(const QString &path) const
-{
-    std::optional<int> target;
-    for (auto it = m_inFlight.cbegin(); it != m_inFlight.cend(); ++it) {
-        if (it.value().generation != m_generation) {
-            continue;
-        }
-        for (const Intent &intent : it.value().intents) {
-            if (intent.path == path) {
-                if (!target.has_value() || it.value().target > *target) {
-                    target = it.value().target;
-                }
-            }
-        }
-    }
-    return target;
-}
-
-bool PreviewController::isSuppressed(
-    const DirectoryEntry &entry,
-    int target)
-{
-    const QString version = sourceVersion(entry);
-    auto applied = m_appliedPreviews.constFind(entry.filePath);
-    if (applied != m_appliedPreviews.cend()) {
-        if (applied->sourceVersion != version || applied->url != entry.filePreviewUrl) {
-            m_appliedPreviews.remove(entry.filePath);
-        } else if (applied->target >= target) {
-            return true;
-        }
-    }
-    // A cached thumbnail tier the listing already named counts as applied at that tier's size.
-    if (m_appliedPreviews.constFind(entry.filePath) == m_appliedPreviews.cend()
-        && !entry.filePreviewUrl.isEmpty()
-        && !entry.filePreviewTier.isEmpty()
-        && entry.filePreviewTier != QStringLiteral("direct")
-        && tierPixels(entry.filePreviewTier, 0) >= target) {
-        return true;
-    }
-    auto failed = m_failedSources.constFind(entry.filePath);
-    if (failed != m_failedSources.cend()) {
-        if (failed.value() != version) {
-            m_failedSources.remove(entry.filePath);
-        } else {
-            return true;
-        }
-    }
-    auto unsupported = m_unsupportedSources.constFind(entry.filePath);
-    if (unsupported != m_unsupportedSources.cend()) {
-        if (unsupported.value() != version) {
-            m_unsupportedSources.remove(entry.filePath);
-        } else {
-            return true;
-        }
-    }
-    auto unavailable = m_unavailableSources.constFind(entry.filePath);
-    if (unavailable != m_unavailableSources.cend()) {
-        if (unavailable.value() != version) {
-            m_unavailableSources.remove(entry.filePath);
-        } else {
-            return true;
-        }
-    }
-    const auto deferred = m_deferredPreviews.constFind(entry.filePath);
-    if (deferred == m_deferredPreviews.cend()) {
-        return false;
-    }
-    if (deferred->sourceVersion != version) {
-        m_deferredPreviews.remove(entry.filePath);
-        return false;
-    }
-    return deferred->retryAfter > QDateTime::currentDateTimeUtc();
-}
-
-void PreviewController::replaceViewportQueue(
-    int firstIndex,
-    int lastIndex,
-    int target)
-{
-    m_viewportQueue.clear();
-    m_viewportPaths.clear();
-    if (!m_enabled || m_remoteDirectoryActive || lastIndex < firstIndex) {
-        return;
-    }
-
-    const QVector<QString> paths = m_model->paths();
+    QVector<DirectoryEntry> entries;
+    if (lastIndex < firstIndex)
+        return entries;
+    const auto paths = m_model->paths();
     const int first = qBound(0, firstIndex, paths.size());
     const int last = qBound(-1, lastIndex, paths.size() - 1);
-    if (first > last) {
-        return;
-    }
-
-    const int normalizedTarget = qMax(1, target);
-    for (int index = first; index <= last; ++index) {
+    for (int index = first; index <= last; ++index)
+    {
         DirectoryEntry entry;
-        if (!m_model->entryForPath(paths.at(index), &entry)
-            || !isEligible(entry)
-            || isSuppressed(entry, normalizedTarget)) {
-            continue;
-        }
-        const auto inFlightTarget = inFlightTargetForPath(entry.filePath);
-        if (inFlightTarget.has_value() && *inFlightTarget >= normalizedTarget) {
-            continue;
-        }
-        m_viewportQueue.append({entry.filePath, normalizedTarget});
-        m_viewportPaths.insert(entry.filePath);
+        if (m_model->entryForPath(paths.at(index), &entry))
+            entries.append(entry);
     }
-    if (!m_viewportQueue.isEmpty()) {
-        scheduleDispatch();
-    }
+    return entries;
 }
-
-void PreviewController::scheduleDispatch(int delayMs)
+QVector<DirectoryEntry> PreviewController::entriesForPaths(ExplorerCoreStringList paths) const
 {
-    if (m_remoteDirectoryActive) {
-        return;
+    QVector<DirectoryEntry> entries;
+    for (size_t index = 0; index < paths.len; ++index)
+    {
+        DirectoryEntry entry;
+        if (m_model->entryForPath(string(paths.items[index]), &entry))
+            entries.append(entry);
     }
-    if ((m_enabled && !m_viewportQueue.isEmpty()) || m_hasSelectedIntent) {
-        m_dispatchTimer.start(qMax(0, delayMs));
-    }
+    return entries;
 }
-
-void PreviewController::armDeferredRetryTimer()
+QUrl PreviewController::previewUrl(const DirectoryEntry& entry, bool remoteDirectoryActive) const
 {
-    if (m_remoteDirectoryActive) {
-        m_deferredRetryTimer.stop();
-        return;
-    }
-
-    const QDateTime now = QDateTime::currentDateTimeUtc();
-    QDateTime earliest;
-    for (auto it = m_deferredPreviews.cbegin();
-         it != m_deferredPreviews.cend();
-         ++it) {
-        if (!it.value().retryable || (!m_enabled && !it.value().selectedPriority)) {
-            continue;
-        }
-        if (it.value().retryAfter <= now) {
-            continue;
-        }
-        if (!earliest.isValid() || it.value().retryAfter < earliest) {
-            earliest = it.value().retryAfter;
-        }
-    }
-    if (!earliest.isValid()) {
-        m_deferredRetryTimer.stop();
-        return;
-    }
-
-    const qint64 delay = now.msecsTo(earliest);
-    const qint64 boundedDelay = qMax<qint64>(
-        1,
-        qMin<qint64>(delay, std::numeric_limits<int>::max()));
-    m_deferredRetryTimer.start(static_cast<int>(boundedDelay));
+    if (remoteDirectoryActive || entry.fileRemote || entry.fileIsDir || entry.fileSymlinkBroken)
+        return { };
+    if (!entry.filePreviewUrl.isEmpty())
+        return entry.filePreviewUrl;
+    const auto path = entry.filePath.toLower().toUtf8();
+    bool direct = false;
+    const auto status = explorer_preview_direct_image(string(path), &direct);
+    if (status != EXPLORER_CORE_OK)
+        qFatal("Explorer preview extension check failed: %d", status);
+    return direct ? (entry.fileUrl.isEmpty() ? QUrl::fromLocalFile(entry.filePath) : entry.fileUrl)
+                  : QUrl();
 }
-
-void PreviewController::clearQueuedWork()
+void PreviewController::beginGeneration(quint64 generation, bool remoteDirectoryActive)
 {
-    m_viewportQueue.clear();
-    m_viewportPaths.clear();
-    m_selectedIntent = {};
-    m_hasSelectedIntent = false;
-    m_selectedPath.clear();
-    m_hasSelectedPath = false;
+    emit workRequested();
+    ExplorerPreviewInput input { };
+    input.generation = generation;
+    input.flag = remoteDirectoryActive;
+    applyTimers(run(EXPLORER_PREVIEW_BEGIN, input));
 }
-
+void PreviewController::setEnabled(bool enabled)
+{
+    ExplorerPreviewInput input { };
+    input.flag = enabled;
+    applyTimers(run(EXPLORER_PREVIEW_ENABLE, input));
+}
+void PreviewController::requestVisibleRange(int firstIndex, int lastIndex, int physicalTarget)
+{
+    emit workRequested();
+    const EntriesInput entries(visibleEntries(firstIndex, lastIndex));
+    ExplorerPreviewInput input { };
+    entries.set(input);
+    input.first = firstIndex;
+    input.last = lastIndex;
+    input.target = physicalTarget;
+    applyTimers(run(EXPLORER_PREVIEW_VISIBLE, input));
+}
+void PreviewController::requestSelectedPreview(const QString& filePath, int physicalTarget)
+{
+    emit workRequested();
+    DirectoryEntry entry;
+    QVector<DirectoryEntry> rows;
+    if (m_model->entryForPath(filePath, &entry))
+        rows.append(entry);
+    const EntriesInput entries(rows);
+    const auto path = filePath.toUtf8();
+    ExplorerPreviewInput input { };
+    entries.set(input);
+    input.path = string(path);
+    input.target = physicalTarget;
+    applyTimers(run(EXPLORER_PREVIEW_SELECT, input));
+}
+bool PreviewController::applyPreview(
+    const QString& filePath, const QUrl& url, quint64 generationToApply)
+{
+    const auto snapshot = run(EXPLORER_PREVIEW_STATE);
+    const auto state = explorer_preview_view(snapshot.get());
+    return !state.remote && state.generation == generationToApply && url.isValid()
+        && m_model->updatePreview(filePath, url, generationToApply);
+}
+quint64 PreviewController::generation() const
+{
+    const auto snapshot = run(EXPLORER_PREVIEW_STATE);
+    return explorer_preview_view(snapshot.get()).generation;
+}
+bool PreviewController::hasPendingWork() const
+{
+    const auto snapshot = run(EXPLORER_PREVIEW_STATE);
+    return explorer_preview_view(snapshot.get()).pending;
+}
 void PreviewController::handleDeferredRetry()
 {
-    if (m_remoteDirectoryActive) {
-        return;
-    }
-
-    const QDateTime now = QDateTime::currentDateTimeUtc();
-    bool hasDueRetry = false;
-    for (auto it = m_deferredPreviews.cbegin();
-         it != m_deferredPreviews.cend();
-         ++it) {
-        if (it.value().retryable && (m_enabled || it.value().selectedPriority) && it.value().retryAfter <= now) {
-            hasDueRetry = true;
-            break;
-        }
-    }
-    if (!hasDueRetry) {
-        armDeferredRetryTimer();
-        return;
-    }
-
-    if (m_enabled && m_hasVisibleRange) {
-        replaceViewportQueue(
-            m_lastVisibleFirst,
-            m_lastVisibleLast,
-            m_lastVisibleTarget);
-    }
-
-    for (auto it = m_deferredPreviews.cbegin();
-         it != m_deferredPreviews.cend();
-         ++it) {
-        const DeferredPreviewState &deferred = it.value();
-        if (!deferred.retryable
-            || !deferred.selectedPriority
-            || !m_hasSelectedPath
-            || deferred.intent.path != m_selectedPath
-            || deferred.retryAfter > now) {
-            continue;
-        }
-        DirectoryEntry entry;
-        if (!m_model->entryForPath(deferred.intent.path, &entry)
-            || !isEligible(entry)
-            || sourceVersion(entry) != deferred.sourceVersion
-            || isSuppressed(entry, deferred.intent.target)) {
-            continue;
-        }
-        const auto inFlightTarget = inFlightTargetForPath(deferred.intent.path);
-        if (inFlightTarget.has_value()
-            && *inFlightTarget >= deferred.intent.target) {
-            continue;
-        }
-        if (m_hasSelectedIntent
-            && m_selectedIntent.path != deferred.intent.path) {
-            m_selectedIntent = deferred.intent;
-        } else if (!m_hasSelectedIntent) {
-            m_selectedIntent = deferred.intent;
-        } else {
-            m_selectedIntent.target = qMax(
-                m_selectedIntent.target,
-                deferred.intent.target);
-        }
-        m_hasSelectedIntent = true;
-    }
-    if (!m_viewportQueue.isEmpty() || m_hasSelectedIntent) {
-        scheduleDispatch(0);
-    }
-    armDeferredRetryTimer();
+    const auto context = run(EXPLORER_PREVIEW_CONTEXT);
+    const auto view = explorer_preview_view(context.get());
+    auto rows = visibleEntries(view.first, view.last);
+    DirectoryEntry selected;
+    if (m_model->entryForPath(string(view.selected_path), &selected))
+        rows.append(selected);
+    const EntriesInput entries(rows);
+    ExplorerPreviewInput input { };
+    entries.set(input);
+    applyTimers(run(EXPLORER_PREVIEW_RETRY, input));
 }
-
 void PreviewController::dispatchQueued()
 {
-    dispatchBatch();
+    const auto context = run(EXPLORER_PREVIEW_CONTEXT);
+    const EntriesInput entries(entriesForPaths(explorer_preview_view(context.get()).paths));
+    ExplorerPreviewInput input { };
+    entries.set(input);
+    const auto snapshot = run(EXPLORER_PREVIEW_DISPATCH, input);
+    const auto batch = explorer_preview_view(snapshot.get());
+    applyTimers(snapshot);
+    if (!batch.has_batch)
+        return;
+    UtilityRequest request;
+    request.operation = QStringLiteral("thumbnail-batch");
+    request.arguments.append(QString::number(batch.target));
+    for (size_t index = 0; index < batch.paths.len; ++index)
+        request.arguments.append(string(batch.paths.items[index]));
+    const auto requestId = m_client->utility(request);
+    m_requests.insert(requestId, batch.ticket);
 }
-
-void PreviewController::dispatchBatch()
+void PreviewController::handleUtilityReady(BackendRequestId requestId, const UtilityResult& result)
 {
-    if ((!m_enabled && !m_hasSelectedIntent)
-        || m_remoteDirectoryActive
-        || !m_inFlight.isEmpty()
-        || m_client == nullptr) {
+    const auto found = m_requests.find(requestId);
+    if (found == m_requests.end())
         return;
-    }
-
-    QVector<Intent> intents;
-    int target = 128;
-    bool selectedPriority = false;
-    if (m_hasSelectedIntent) {
-        const auto inFlightTarget = inFlightTargetForPath(m_selectedIntent.path);
-        if (!inFlightTarget.has_value()
-            || *inFlightTarget < m_selectedIntent.target) {
-            intents.append(m_selectedIntent);
-            target = m_selectedIntent.target;
-            selectedPriority = true;
-        }
-        m_hasSelectedIntent = false;
-        m_selectedIntent = {};
-    } else {
-        while (!m_viewportQueue.isEmpty()) {
-            const Intent intent = m_viewportQueue.constFirst();
-            DirectoryEntry entry;
-            if (!m_model->entryForPath(intent.path, &entry)
-                || !isEligible(entry)
-                || isSuppressed(entry, intent.target)) {
-                m_viewportPaths.remove(intent.path);
-                m_viewportQueue.removeFirst();
-                continue;
-            }
-            const auto inFlightTarget = inFlightTargetForPath(intent.path);
-            if (inFlightTarget.has_value()
-                && *inFlightTarget >= intent.target) {
-                m_viewportPaths.remove(intent.path);
-                m_viewportQueue.removeFirst();
-                continue;
-            }
-            break;
-        }
-        if (m_viewportQueue.isEmpty()) {
-            m_viewportPaths.clear();
-            return;
-        }
-
-        target = m_viewportQueue.constFirst().target;
-        int argumentBytes = QString::number(target).toUtf8().size() + 1;
-        while (!m_viewportQueue.isEmpty()
-               && intents.size() < 32
-               && m_viewportQueue.constFirst().target == target) {
-            const Intent intent = m_viewportQueue.constFirst();
-            const int pathBytes = intent.path.toUtf8().size() + 1;
-            if (!intents.isEmpty() && argumentBytes + pathBytes > 262144) {
-                break;
-            }
-            m_viewportQueue.removeFirst();
-            m_viewportPaths.remove(intent.path);
-            intents.append(intent);
-            argumentBytes += pathBytes;
-        }
-    }
-
-    if (intents.isEmpty()) {
-        if (!m_viewportQueue.isEmpty()) {
-            scheduleDispatch(0);
-        }
-        return;
-    }
-
-    UtilityRequest utilityRequest;
-    utilityRequest.operation = QStringLiteral("thumbnail-batch");
-    utilityRequest.arguments.append(QString::number(target));
-    for (const Intent &intent : intents) {
-        utilityRequest.arguments.append(intent.path);
-    }
-
-    const BackendRequestId requestId = m_client->utility(utilityRequest);
-    m_inFlight.insert(
-        requestId,
-        InFlightBatch {m_generation, target, intents, selectedPriority});
-}
-
-void PreviewController::finishRequest(BackendRequestId requestId)
-{
-    if (m_inFlight.remove(requestId) == 0) {
-        return;
-    }
-    if (!m_remoteDirectoryActive
-        && ((m_enabled && !m_viewportQueue.isEmpty()) || m_hasSelectedIntent)) {
-        scheduleDispatch(0);
-    }
-}
-
-void PreviewController::handleUtilityReady(
-    BackendRequestId requestId,
-    const UtilityResult &result)
-{
-    const auto request = m_inFlight.constFind(requestId);
-    if (request == m_inFlight.cend()) {
-        return;
-    }
-    const InFlightBatch batch = request.value();
-    m_inFlight.remove(requestId);
-
-    if (result.operation == QStringLiteral("thumbnail-batch")) {
-        const QJsonArray items = result.data.value(QStringLiteral("items")).toArray();
-        for (const QJsonValue &value : items) {
-            if (value.isObject()) {
+    ExplorerPreviewInput input { };
+    input.ticket = found.value();
+    m_requests.erase(found);
+    const auto batch = run(EXPLORER_PREVIEW_TAKE, input);
+    if (explorer_preview_view(batch.get()).has_batch
+        && result.operation == QStringLiteral("thumbnail-batch"))
+    {
+        const auto items = result.data.value(QStringLiteral("items")).toArray();
+        for (const auto& value : items)
+            if (value.isObject())
                 applyBatchItem(batch, value.toObject());
-            }
-        }
     }
-
-    if (!m_remoteDirectoryActive
-        && ((m_enabled && !m_viewportQueue.isEmpty()) || m_hasSelectedIntent)) {
-        scheduleDispatch(0);
-    }
+    applyTimers(run(EXPLORER_PREVIEW_RESUME));
 }
-
-void PreviewController::handleBackendFailure(const BackendError &error)
+void PreviewController::handleBackendFailure(const BackendError& error)
 {
-    finishRequest(error.requestId);
+    const auto found = m_requests.find(error.requestId);
+    if (found == m_requests.end())
+        return;
+    ExplorerPreviewInput input { };
+    input.ticket = found.value();
+    m_requests.erase(found);
+    run(EXPLORER_PREVIEW_TAKE, input);
+    applyTimers(run(EXPLORER_PREVIEW_RESUME));
 }
-
-void PreviewController::applyBatchItem(
-    const InFlightBatch &request,
-    const QJsonObject &item)
+void PreviewController::applyBatchItem(const Snapshot& batch, const QJsonObject& item)
 {
-    const QString filePath = item.value(QStringLiteral("filePath")).toString();
-    if (filePath.isEmpty()) {
-        return;
-    }
-
-    bool requested = false;
-    for (const Intent &intent : request.intents) {
-        if (intent.path == filePath) {
-            requested = true;
-            break;
-        }
-    }
-    if (!requested || request.generation != m_generation
-        || m_remoteDirectoryActive || (!m_enabled && !request.selectedPriority)) {
-        return;
-    }
-
+    const auto filePath = item.value(QStringLiteral("filePath")).toString();
     DirectoryEntry entry;
-    if (!m_model->entryForPath(filePath, &entry)) {
-        return;
-    }
-    const QString currentVersion = sourceVersion(entry);
-    if (item.value(QStringLiteral("sourceVersion")).toString() != currentVersion) {
-        return;
-    }
-
-    const QString status = item.value(QStringLiteral("status")).toString();
-    if (status == QStringLiteral("deferred")) {
-        Intent deferredIntent;
-        for (const Intent &intent : request.intents) {
-            if (intent.path == filePath) {
-                deferredIntent = intent;
-                break;
-            }
-        }
-        if (!item.value(QStringLiteral("retryable")).toBool(false)) {
-            m_deferredPreviews.remove(filePath);
-            m_unavailableSources.insert(filePath, currentVersion);
-            return;
-        }
-        m_deferredPreviews.insert(
-            filePath,
-            DeferredPreviewState {
-                currentVersion,
-                QDateTime::currentDateTimeUtc().addMSecs(
-                    qMax(1, item.value(QStringLiteral("retryAfterMs")).toInt())),
-                deferredIntent,
-                true,
-                request.selectedPriority
-            });
-        armDeferredRetryTimer();
-        return;
-    }
-    if (status == QStringLiteral("unavailable")) {
-        m_deferredPreviews.remove(filePath);
-        m_unavailableSources.insert(filePath, currentVersion);
-        return;
-    }
-    if (status == QStringLiteral("unsupported")) {
-        m_deferredPreviews.remove(filePath);
-        m_unsupportedSources.insert(filePath, currentVersion);
-        armDeferredRetryTimer();
-        return;
-    }
-    if (status == QStringLiteral("failed")) {
-        m_deferredPreviews.remove(filePath);
-        m_failedSources.insert(filePath, currentVersion);
-        armDeferredRetryTimer();
-        return;
-    }
-    if (status != QStringLiteral("ready")
-        && status != QStringLiteral("generated")
-        && status != QStringLiteral("cached")
-        && status != QStringLiteral("direct")) {
-        return;
-    }
-
+    QVector<DirectoryEntry> rows;
+    if (m_model->entryForPath(filePath, &entry))
+        rows.append(entry);
+    const EntriesInput entries(rows);
+    const auto path = filePath.toUtf8();
+    const auto version = item.value(QStringLiteral("sourceVersion")).toString().toUtf8();
+    const auto status = item.value(QStringLiteral("status")).toString().toUtf8();
+    const auto tier = item.value(QStringLiteral("cacheTier")).toString().toUtf8();
     const QUrl url(item.value(QStringLiteral("previewUrl")).toString());
-    if (!url.isValid() || !url.isLocalFile()) {
+    const auto urlKey = url.toEncoded();
+    ExplorerPreviewInput input { };
+    entries.set(input);
+    input.snapshot = batch.get();
+    input.path = string(path);
+    input.version = string(version);
+    input.status = string(status);
+    input.url = string(urlKey);
+    input.tier = string(tier);
+    input.local_valid = url.isValid() && url.isLocalFile();
+    input.retryable = item.value(QStringLiteral("retryable")).toBool(false);
+    input.retry_after = item.value(QStringLiteral("retryAfterMs")).toInt();
+    const auto update = run(EXPLORER_PREVIEW_ITEM, input);
+    applyTimers(update);
+    if (!explorer_preview_view(update.get()).has_update)
         return;
-    }
-    if (!applyPreview(filePath, url, request.generation)) {
-        return;
-    }
-
-    m_deferredPreviews.remove(filePath);
-    m_unsupportedSources.remove(filePath);
-    m_failedSources.remove(filePath);
-    m_unavailableSources.remove(filePath);
-    m_appliedPreviews.insert(
-        filePath,
-        AppliedPreview {
-            currentVersion,
-            tierPixels(
-                item.value(QStringLiteral("cacheTier")).toString(),
-                request.target),
-            url,
-        });
-    armDeferredRetryTimer();
+    const auto generationToApply = explorer_preview_view(batch.get()).generation;
+    const bool applied = applyPreview(filePath, url, generationToApply);
+    // updatePreview emits dataChanged: refresh the row and validate again in Rust.
+    rows.clear();
+    if (m_model->entryForPath(filePath, &entry))
+        rows.append(entry);
+    const EntriesInput current(rows);
+    input = { };
+    current.set(input);
+    input.snapshot = update.get();
+    input.flag = applied;
+    applyTimers(run(EXPLORER_PREVIEW_ACK, input));
 }
-
 } // namespace Astrea::Explorer::Native::Backend
