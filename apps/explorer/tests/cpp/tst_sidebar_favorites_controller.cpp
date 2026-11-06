@@ -1,5 +1,9 @@
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QDateTime>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -26,6 +30,10 @@ private slots:
     void filtersHiddenDefaultsFromProvidedItems();
     void deduplicatesXdgPathsWithoutShiftingMetadata();
     void preservesDistinctXdgMetadata();
+    void preservesLegacyFieldConversionsAndExtraMetadata();
+    void preservesMetadataWhenReorderingAndRemoving();
+    void filtersWithoutConvertingProvidedVariantValues();
+    void noOpDragDoesNotPersistAndSettingsUpdatesCancelDrag();
 };
 
 class HomeEnvironmentGuard final
@@ -336,6 +344,92 @@ void SidebarFavoritesControllerTest::preservesDistinctXdgMetadata()
         QCOMPARE(item.value(QStringLiteral("icon")).toString(), icons.at(index));
         QCOMPARE(item.value(QStringLiteral("id")).toString(), QStringLiteral("builtin:%1").arg(index));
     }
+}
+
+void SidebarFavoritesControllerTest::preservesLegacyFieldConversionsAndExtraMetadata()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    const QString saved = QStringLiteral(
+        "[\"/custom/a/../one\",{\"path\":\"/custom/one\",\"label\":\"ignored\"},"
+        "{\"path\":1.23456789012345,\"label\":false,\"icon\":42,\"extra\":{\"nested\":[true,3]}},"
+        "{\"path\":\"relative/../literal\",\"label\":[],\"icon\":null},false,{},\"\"]");
+    settingsController.setSidebarFavoritesJson(saved);
+    SidebarFavoritesController favorites(&settingsController);
+    const auto items = favorites.favorites();
+    QCOMPARE(pathAt(items, 0), QStringLiteral("/custom/one"));
+    QCOMPARE(items.at(0).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("one"));
+    auto expected = QJsonDocument::fromJson(saved.toUtf8()).array().at(2).toObject().toVariantMap();
+    expected.insert(QStringLiteral("path"), expected.value(QStringLiteral("path")).toString());
+    QCOMPARE(items.at(1).toMap(), expected);
+    QCOMPARE(pathAt(items, 2), QStringLiteral("relative/../literal"));
+    QCOMPARE(items.at(2).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("literal"));
+    QCOMPARE(items.at(2).toMap().value(QStringLiteral("icon")).toString(), QStringLiteral("inode-directory"));
+    QVERIFY(favorites.isFavorite(QStringLiteral("relative/../literal")));
+    QVERIFY(!favorites.canPin(QStringLiteral("relative/../literal")));
+}
+
+void SidebarFavoritesControllerTest::preservesMetadataWhenReorderingAndRemoving()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    settingsController.setSidebarFavoritesJson(QStringLiteral(
+        "[{\"path\":\"/custom/one\",\"label\":\"One\",\"extra\":{\"写真\":[1,true]}},"
+        "{\"path\":\"/custom/two\",\"label\":\"Two\"}]") );
+    SidebarFavoritesController favorites(&settingsController);
+    const auto original = itemAtPath(favorites.favorites(), QStringLiteral("/custom/one"));
+    QSignalSpy writes(&settingsController, &ExplorerSettingsController::sidebarFavoritesJsonChanged);
+    favorites.move(QStringLiteral("/custom/one"), 1);
+    QCOMPARE(writes.count(), 1);
+    QCOMPARE(pathAt(favorites.favorites(), 1), QStringLiteral("/custom/one"));
+    favorites.remove(QStringLiteral("/custom/two"));
+    QCOMPARE(writes.count(), 2);
+    QCOMPARE(itemAtPath(favorites.favorites(), QStringLiteral("/custom/one")), original);
+    QCOMPARE(settingsController.sidebarFavoritesJson().toUtf8(),
+        QJsonDocument::fromJson(settingsController.sidebarFavoritesJson().toUtf8()).toJson(QJsonDocument::Compact));
+}
+
+void SidebarFavoritesControllerTest::filtersWithoutConvertingProvidedVariantValues()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    settingsController.setSidebarHiddenDefaultFavoritesJson(QStringLiteral("[\"/hidden/./folder\",\"\"]"));
+    SidebarFavoritesController favorites(&settingsController);
+    const QVariantMap keep {{QStringLiteral("path"), QStringLiteral("/visible")},
+        {QStringLiteral("nativeDate"), QDateTime::fromSecsSinceEpoch(123)},
+        {QStringLiteral("bytes"), QByteArray("native")}};
+    const QVariantMap hide {{QStringLiteral("path"), QStringLiteral("/hidden/folder")}};
+    QCOMPARE(favorites.visibleDefaults({hide, keep, QStringLiteral("not a map")}), QVariantList({keep}));
+}
+
+void SidebarFavoritesControllerTest::noOpDragDoesNotPersistAndSettingsUpdatesCancelDrag()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    settingsController.setSidebarFavoritesJson(QStringLiteral("[\"/custom/one\",\"/custom/two\"]"));
+    SidebarFavoritesController favorites(&settingsController);
+    QSignalSpy writes(&settingsController, &ExplorerSettingsController::sidebarFavoritesJsonChanged);
+    QVERIFY(favorites.beginDrag(QStringLiteral("/custom/one")));
+    QVERIFY(!favorites.commitDrag());
+    QCOMPARE(writes.count(), 0);
+    QVERIFY(favorites.beginDrag(QStringLiteral("/custom/one")));
+    QVERIFY(favorites.previewMove(QStringLiteral("/custom/one"), 1));
+    settingsController.setSidebarFavoritesJson(QStringLiteral("[\"/custom/replaced\"]"));
+    QVERIFY(!favorites.commitDrag());
+    QCOMPARE(writes.count(), 1);
+    QCOMPARE(pathAt(favorites.favorites(), 0), QStringLiteral("/custom/replaced"));
+    const auto model = qobject_cast<SidebarFavoritesModel *>(favorites.model());
+    QVERIFY(model);
+    QVERIFY(!model->dragActive());
+    QCOMPARE(pathAt(model->items(), 0), QStringLiteral("/custom/replaced"));
 }
 
 QTEST_GUILESS_MAIN(SidebarFavoritesControllerTest)

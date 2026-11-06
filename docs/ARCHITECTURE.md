@@ -48,6 +48,12 @@ image.
   applies accepted URLs to the model. Batches are reserved before backend calls;
   independent response snapshots and lifecycle epochs reject stale continuations
   after reentrant model updates, even when a reset reuses a public generation.
+  Sidebar favorite parsing, lexical path normalization, built-in/custom merging,
+  XDG user-directory interpretation, hidden-default filtering and persistence
+  decisions live in Rust. Immutable snapshots retain unknown JSON metadata and
+  original built-in identities when XDG paths overlap. Qt supplies settings,
+  environment/file text and native QVariant number conversion, projects model
+  rows, previews drags and writes accepted edits with native JSON formatting.
 - `services/launch` owns `astrea-launch`.
 - `services/filechooser-portal` owns the D-Bus file chooser portal.
 

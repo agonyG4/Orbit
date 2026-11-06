@@ -15,7 +15,7 @@ pub struct XdgPaths {
     pub current_desktop: String,
 }
 
-fn clean_path(value: &str) -> String {
+pub(crate) fn clean_path(value: &str) -> String {
     if value.is_empty() {
         return ".".into();
     }

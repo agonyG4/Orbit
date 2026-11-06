@@ -2,6 +2,8 @@
 
 mod desktop;
 mod desktop_ffi;
+mod favorites;
+mod favorites_ffi;
 mod ffi;
 mod mime_apps;
 mod navigation;
@@ -17,6 +19,7 @@ mod thumbnail_policy_ffi;
 pub use thumbnail_policy_ffi::*;
 
 pub use desktop_ffi::*;
+pub use favorites_ffi::*;
 pub use ffi::*;
 pub use navigation_ffi::*;
 pub use recent_ffi::*;
