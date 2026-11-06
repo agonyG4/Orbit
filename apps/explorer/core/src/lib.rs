@@ -1,5 +1,7 @@
 //! Qt-independent Explorer policies and desktop services with synchronous C interfaces.
 
+mod archive;
+mod archive_ffi;
 mod desktop;
 mod desktop_ffi;
 mod favorites;
@@ -25,3 +27,5 @@ pub use navigation_ffi::*;
 pub use recent_ffi::*;
 
 pub use preview_ffi::*;
+
+pub use archive_ffi::*;

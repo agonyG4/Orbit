@@ -46,7 +46,7 @@ pub(crate) fn clean_path(value: &str) -> String {
     }
 }
 
-fn join_path(base: &str, child: &str) -> String {
+pub(crate) fn join_path(base: &str, child: &str) -> String {
     if Path::new(child).is_absolute() {
         child.to_owned()
     } else {

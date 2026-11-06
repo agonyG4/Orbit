@@ -53,6 +53,9 @@ private slots:
     void rejectsUnsafeArchiveNames();
     void canonicalArchiveStemSupportsCompoundFormats();
     void staleResultsDoNotMutateTheWorkflow();
+    void refusedStartsAndContinuationsPreserveTheirFailureStates();
+    void completionCallbacksCanStartAnotherLogicalWorkflow();
+    void capabilitiesCallbackSeesCommittedStateAndCanStartWork();
 };
 
 struct ArchiveFixture
@@ -408,6 +411,10 @@ void ArchiveControllerTest::canonicalArchiveStemSupportsCompoundFormats()
     for (const QString &name : names) {
         QCOMPARE(ArchiveController::canonicalArchiveStem(name), QStringLiteral("Archive"));
     }
+    const QString unicode = QStringLiteral("Archive.tar.zſt");
+    const auto expected = unicode.endsWith(QStringLiteral(".tar.zst"), Qt::CaseInsensitive)
+        ? QStringLiteral("Archive") : unicode;
+    QCOMPARE(ArchiveController::canonicalArchiveStem(unicode), expected);
 }
 
 void ArchiveControllerTest::staleResultsDoNotMutateTheWorkflow()
@@ -422,6 +429,106 @@ void ArchiveControllerTest::staleResultsDoNotMutateTheWorkflow()
     fixture.client.completeArchiveOperation(99, stale);
     QVERIFY(fixture.archive.running());
     QCOMPARE(fixture.archive.destinationResult(), QString());
+}
+
+void ArchiveControllerTest::refusedStartsAndContinuationsPreserveTheirFailureStates()
+{
+    ArchiveFixture fixture;
+    fixture.loadCapabilities();
+    ArchiveOperationRequest external;
+    external.kind = QStringLiteral("capabilities");
+    const auto occupied = fixture.service.start(external);
+    QVERIFY(occupied != 0);
+    QVERIFY(!fixture.archive.startArchiveCreation({QStringLiteral("/tmp/a")},
+        QStringLiteral("bundle"), QStringLiteral("zip"), {}));
+    QVERIFY(!fixture.archive.running());
+    QCOMPARE(fixture.archive.workflowState(), QStringLiteral("failed"));
+    QVERIFY(!fixture.archive.error().isEmpty());
+    const auto revision = fixture.archive.stateRevision();
+    fixture.archive.refreshCapabilities();
+    QCOMPARE(fixture.archive.stateRevision(), revision);
+    fixture.archive.startArchiveExtractionAuto(QStringLiteral("/tmp/a.zip"), QStringLiteral("/tmp/out"));
+    QCOMPARE(fixture.archive.workflowState(), QStringLiteral("failed"));
+    QCOMPARE(fixture.archive.status(), QStringLiteral("Extracting..."));
+    QVERIFY(fixture.archive.error().isEmpty());
+    ArchiveOperationResult done;
+    done.state = QStringLiteral("success");
+    fixture.client.completeArchiveOperation(occupied, done);
+
+    fixture.archive.startArchiveExtractionAuto(QStringLiteral("/tmp/a.zip"), QStringLiteral("/tmp/out"));
+    const auto logical = fixture.archive.request();
+    ArchiveOperationResult required;
+    required.operation = QStringLiteral("extract");
+    required.state = QStringLiteral("password-required");
+    fixture.client.completeArchiveOperation(logical, required);
+    const auto blocked = fixture.service.start(external);
+    QVERIFY(blocked != 0);
+    fixture.archive.submitArchivePassword(QStringLiteral("fixture-password"));
+    QVERIFY(!fixture.archive.running());
+    QVERIFY(fixture.archive.passwordPromptVisible());
+    QCOMPARE(fixture.archive.workflowState(), QStringLiteral("waiting-password"));
+    QSignalSpy finished(&fixture.archive, &ArchiveController::operationFinished);
+    fixture.archive.cancelArchivePassword();
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.first().at(0).toULongLong(), logical);
+}
+
+void ArchiveControllerTest::completionCallbacksCanStartAnotherLogicalWorkflow()
+{
+    ArchiveFixture fixture;
+    fixture.loadCapabilities();
+    QSignalSpy finished(&fixture.archive, &ArchiveController::operationFinished);
+    fixture.archive.startArchiveExtractionAuto(QStringLiteral("/tmp/first.zip"), QStringLiteral("/tmp/first"));
+    const auto first = fixture.archive.request();
+    ArchiveOperationResult required;
+    required.operation = QStringLiteral("extract");
+    required.state = QStringLiteral("password-required");
+    fixture.client.completeArchiveOperation(first, required);
+    fixture.archive.submitArchivePassword(QStringLiteral("first-password"));
+    const auto continuation = fixture.archive.request();
+    bool started = false;
+    connect(&fixture.archive, &ArchiveController::stateChanged, &fixture.archive, [&] {
+        if (started || fixture.archive.workflowState() != QStringLiteral("success")) return;
+        started = true;
+        fixture.archive.startArchiveExtractionAuto(QStringLiteral("/tmp/second.zip"), QStringLiteral("/tmp/second"));
+    });
+    ArchiveOperationResult success;
+    success.operation = QStringLiteral("extract");
+    success.state = QStringLiteral("success");
+    fixture.client.completeArchiveOperation(continuation, success);
+    QVERIFY(started);
+    QVERIFY(fixture.archive.running());
+    const auto second = fixture.archive.request();
+    QVERIFY(second != 0 && second != first && second != continuation);
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.first().at(0).toULongLong(), first);
+    fixture.client.completeArchiveOperation(second, required);
+    fixture.archive.cancelArchivePassword();
+    QCOMPARE(finished.count(), 2);
+    QCOMPARE(finished.last().at(0).toULongLong(), second);
+    QCOMPARE(fixture.archive.workflowState(), QStringLiteral("cancelled"));
+}
+
+void ArchiveControllerTest::capabilitiesCallbackSeesCommittedStateAndCanStartWork()
+{
+    ArchiveFixture fixture;
+    QSignalSpy finished(&fixture.archive, &ArchiveController::operationFinished);
+    bool started = false;
+    connect(&fixture.archive, &ArchiveController::capabilitiesChanged, &fixture.archive, [&] {
+        QVERIFY(!fixture.archive.running());
+        QVERIFY(fixture.archive.canExtractArchive(QStringLiteral("/tmp/a.zip")));
+        started = fixture.archive.startArchiveCreation({QStringLiteral("/tmp/a")},
+            QStringLiteral("bundle"), QStringLiteral("zip"), {});
+    });
+    fixture.loadCapabilities();
+    QVERIFY(started);
+    QVERIFY(fixture.archive.running());
+    QCOMPARE(fixture.archive.operationKind(), QStringLiteral("create"));
+    QCOMPARE(fixture.archive.workflowState(), QStringLiteral("running"));
+    QCOMPARE(fixture.archive.request(), BackendRequestId(2));
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.first().at(0).toULongLong(), BackendRequestId(1));
+    QCOMPARE(finished.first().at(1).toString(), QStringLiteral("capabilities"));
 }
 
 QTEST_MAIN(ArchiveControllerTest)

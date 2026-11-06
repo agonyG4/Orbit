@@ -2,593 +2,464 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QStringDecoder>
+#include <deque>
+#include <vector>
 
 #include "controllers/navigation_controller.h"
 #include "services/archive_operation_service.h"
 
 namespace Astrea::Explorer::Native::Backend {
-
-ArchiveController::ArchiveController(
-    Services::ArchiveOperationService *service,
-    NavigationController *navigation,
-    QObject *parent)
-    : QObject(parent)
-    , m_service(service)
-    , m_navigation(navigation)
+namespace {
+ExplorerCoreString string(const QByteArray &bytes)
 {
-    Q_ASSERT(m_service != nullptr);
-    connect(m_service, &Services::ArchiveOperationService::progress,
-        this, &ArchiveController::handleProgress);
-    connect(m_service, &Services::ArchiveOperationService::finished,
-        this, &ArchiveController::handleFinished);
-    connect(m_service, &Services::ArchiveOperationService::failed,
-        this, &ArchiveController::handleFailure);
+    return {reinterpret_cast<const uint8_t *>(bytes.constData()), size_t(bytes.size())};
 }
-
-bool ArchiveController::running() const { return m_running; }
-double ArchiveController::progress() const { return m_progress; }
-int ArchiveController::percent() const { return m_percent; }
-QString ArchiveController::fileName() const { return m_fileName; }
-QString ArchiveController::status() const { return m_status; }
-QString ArchiveController::error() const { return m_error; }
-
-QString ArchiveController::destination() const
+QString string(ExplorerCoreString value)
 {
-    return m_running || m_destinationResult.isEmpty() ? m_destination : m_destinationResult;
-}
-
-QString ArchiveController::destinationResult() const { return m_destinationResult; }
-int ArchiveController::doneCount() const { return m_doneCount; }
-int ArchiveController::totalCount() const { return m_totalCount; }
-qint64 ArchiveController::bytesDone() const { return m_bytesDone; }
-qint64 ArchiveController::bytesTotal() const { return m_bytesTotal; }
-QString ArchiveController::phase() const { return m_phase; }
-QString ArchiveController::currentPath() const { return m_currentPath; }
-QString ArchiveController::currentName() const { return m_currentName; }
-
-QString ArchiveController::remainingText() const
-{
-    if (!m_running || m_totalCount <= 0) {
+    if (value.len == 0)
         return {};
-    }
-    return QStringLiteral("%1 / %2").arg(m_doneCount).arg(m_totalCount);
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::ConvertInitialBom);
+    return decoder(
+        QByteArrayView(reinterpret_cast<const char *>(value.data), qsizetype(value.len)));
 }
-
-QString ArchiveController::operationKind() const { return m_operationKind; }
-QString ArchiveController::workflowState() const { return m_workflowState; }
-
-QVariantList ArchiveController::capabilities() const
+void require(int32_t status)
+{
+    if (status != EXPLORER_CORE_OK)
+        qFatal("Explorer archive core failed: %d", status);
+}
+ExplorerArchiveNumbers numbers(int done, int total, qint64 bytesDone, qint64 bytesTotal,
+                               double progress, int percent)
+{
+    return {done, total, bytesDone, bytesTotal, progress, percent};
+}
+struct Input
+{
+    std::deque<QByteArray> bytes;
+    std::deque<std::vector<ExplorerCoreString>> lists;
+    std::vector<ExplorerArchiveCapability> capabilities;
+    ExplorerCoreString add(const QString &value)
+    {
+        bytes.push_back(value.toUtf8());
+        return string(bytes.back());
+    }
+    ExplorerCoreStringList add(const QStringList &values)
+    {
+        lists.emplace_back();
+        auto &list = lists.back();
+        list.reserve(size_t(values.size()));
+        for (const auto &value : values)
+            list.push_back(add(value));
+        return {list.data(), list.size()};
+    }
+    ExplorerArchiveResult result(const ArchiveOperationResult &r)
+    {
+        capabilities.reserve(size_t(r.capabilities.size()));
+        for (const auto &c : r.capabilities) {
+            capabilities.push_back(
+                {add(c.id), add(c.label), add(c.extension), add(c.extension.toLower()),
+                 c.createSupported, c.extractSupported, add(c.profiles), add(c.createProvider),
+                 add(c.extractProvider), c.createPasswordSupported, c.extractPasswordSupported});
+        }
+        return {
+            add(r.operation),
+            add(r.state),
+            add(r.errorCode),
+            add(r.errorMessage),
+            add(r.destination),
+            add(r.phase),
+            numbers(r.doneCount, r.totalCount, r.bytesDone, r.bytesTotal, r.progress, r.percent),
+            capabilities.data(),
+            capabilities.size()};
+    }
+};
+QStringList strings(ExplorerCoreStringList input)
+{
+    QStringList result;
+    for (size_t index = 0; index < input.len; ++index)
+        result.append(string(input.items[index]));
+    return result;
+}
+ArchiveOperationRequest backendRequest(const ExplorerArchiveRequest &input)
+{
+    ArchiveOperationRequest result;
+    result.kind = string(input.kind);
+    result.sources = strings(input.sources);
+    result.archivePath = string(input.path);
+    result.destination = string(input.destination);
+    result.format = string(input.format);
+    result.profile = string(input.profile);
+    result.password = string(input.password);
+    result.conflictPolicy = string(input.policy);
+    result.destinationMode = string(input.mode);
+    return result;
+}
+QVariantMap resultMap(const ExplorerArchiveResult &r, bool waitingCancel)
+{
+    QVariantMap map{{QStringLiteral("state"), string(r.state)}};
+    if (waitingCancel)
+        return map;
+    map.insert(QStringLiteral("operation"), string(r.operation));
+    map.insert(QStringLiteral("errorCode"), string(r.error_code));
+    map.insert(QStringLiteral("errorMessage"), string(r.error_message));
+    map.insert(QStringLiteral("destination"), string(r.destination));
+    map.insert(QStringLiteral("phase"), string(r.phase));
+    map.insert(QStringLiteral("doneCount"), r.numbers.done);
+    map.insert(QStringLiteral("totalCount"), r.numbers.total);
+    map.insert(QStringLiteral("bytesDone"), qint64(r.numbers.bytes_done));
+    map.insert(QStringLiteral("bytesTotal"), qint64(r.numbers.bytes_total));
+    map.insert(QStringLiteral("progress"), r.numbers.progress);
+    map.insert(QStringLiteral("percent"), r.numbers.percent);
+    return map;
+}
+QVariantList capabilityItems(const ExplorerArchiveView &view)
 {
     QVariantList result;
-    for (const ArchiveCapability &capability : m_capabilities) {
-        QVariantMap value;
-        value.insert(QStringLiteral("id"), capability.id);
-        value.insert(QStringLiteral("label"), capability.label);
-        value.insert(QStringLiteral("extension"), capability.extension);
-        value.insert(QStringLiteral("createSupported"), capability.createSupported);
-        value.insert(QStringLiteral("extractSupported"), capability.extractSupported);
-        value.insert(QStringLiteral("profiles"), capability.profiles);
-        value.insert(QStringLiteral("createProvider"), capability.createProvider);
-        value.insert(QStringLiteral("extractProvider"), capability.extractProvider);
-        value.insert(QStringLiteral("createPasswordSupported"), capability.createPasswordSupported);
-        value.insert(QStringLiteral("extractPasswordSupported"), capability.extractPasswordSupported);
-        result.append(value);
+    for (size_t index = 0; index < view.capability_count; ++index) {
+        const auto &c = view.capabilities[index];
+        result.append(
+            QVariantMap{{QStringLiteral("id"), string(c.id)},
+                        {QStringLiteral("label"), string(c.label)},
+                        {QStringLiteral("extension"), string(c.extension)},
+                        {QStringLiteral("createSupported"), c.create},
+                        {QStringLiteral("extractSupported"), c.extract},
+                        {QStringLiteral("profiles"), strings(c.profiles)},
+                        {QStringLiteral("createProvider"), string(c.create_provider)},
+                        {QStringLiteral("extractProvider"), string(c.extract_provider)},
+                        {QStringLiteral("createPasswordSupported"), c.create_password},
+                        {QStringLiteral("extractPasswordSupported"), c.extract_password}});
     }
     return result;
 }
+} // namespace
 
-bool ArchiveController::passwordPromptVisible() const { return m_passwordPrompt; }
-QString ArchiveController::passwordError() const { return m_passwordError; }
-bool ArchiveController::conflictVisible() const { return m_conflict; }
-QString ArchiveController::conflictDestination() const { return m_conflictDestination; }
-QString ArchiveController::conflictName() const { return m_conflictName; }
-QString ArchiveController::conflictPolicy() const { return m_conflictPolicy; }
-BackendRequestId ArchiveController::request() const { return m_request; }
-int ArchiveController::stateRevision() const { return m_stateRevision; }
-
+ArchiveController::ArchiveController(Services::ArchiveOperationService *service,
+                                     NavigationController *navigation, QObject *parent)
+    : QObject(parent), m_service(service), m_navigation(navigation), m_core(explorer_archive_new())
+{
+    Q_ASSERT(m_service);
+    if (!m_core)
+        qFatal("Cannot create Explorer archive core");
+    apply(EXPLORER_ARCHIVE_READ);
+    connect(m_service, &Services::ArchiveOperationService::progress, this,
+            &ArchiveController::handleProgress);
+    connect(m_service, &Services::ArchiveOperationService::finished, this,
+            &ArchiveController::handleFinished);
+    connect(m_service, &Services::ArchiveOperationService::failed, this,
+            &ArchiveController::handleFailure);
+}
+ArchiveController::~ArchiveController()
+{
+    explorer_archive_free(m_core);
+}
+QString ArchiveController::text(int field) const
+{
+    return m_text[size_t(field)];
+}
+QString ArchiveController::navigationPath() const
+{
+    return m_navigation ? m_navigation->currentPath() : QString();
+}
+bool ArchiveController::apply(int operation, ExplorerArchiveInput input)
+{
+    ExplorerArchiveSnapshot *raw = nullptr;
+    require(explorer_archive_apply(m_core, operation, &input, &raw));
+    const Snapshot snapshot(raw, &explorer_archive_snapshot_free);
+    const auto view = explorer_archive_view(snapshot.get());
+    m_snapshot = snapshot;
+    m_view = view;
+    for (size_t field = 0; field < m_text.size(); ++field)
+        m_text[field] = string(view.text[field]);
+    if (operation == EXPLORER_ARCHIVE_READ)
+        m_capabilityItems = capabilityItems(view);
+    for (size_t index = 0; index < view.effect_count; ++index)
+        if (view.effects[index] == EXPLORER_ARCHIVE_CAPABILITIES_CHANGED)
+            m_capabilityItems = capabilityItems(view);
+    bool accepted = view.accepted;
+    for (size_t index = 0; index < view.effect_count; ++index) {
+        const int effect = view.effects[index];
+        // Terminal notifications carry their own completed job identity. A nested
+        // start must not suppress them or let their cleanup overwrite the new job.
+        if (effect == EXPLORER_ARCHIVE_COMPLETE) {
+            emit operationFinished(
+                view.completed_id, string(view.completed_operation), view.completed_ok,
+                resultMap(view.completed_result, view.waiting_cancel),
+                view.completed_ok ? QString() : string(view.completed_result.error_message));
+            continue;
+        }
+        if (m_view.epoch != view.epoch)
+            continue;
+        switch (effect) {
+        case EXPLORER_ARCHIVE_PUBLISH:
+            emit stateChanged();
+            break;
+        case EXPLORER_ARCHIVE_CAPABILITIES_CHANGED:
+            emit capabilitiesChanged();
+            break;
+        case EXPLORER_ARCHIVE_START: {
+            const auto id = m_service->start(backendRequest(view.start));
+            ExplorerArchiveInput bound{};
+            bound.id = id;
+            bound.epoch = view.epoch;
+            apply(EXPLORER_ARCHIVE_BOUND, bound);
+            accepted = id != 0;
+            break;
+        }
+        case EXPLORER_ARCHIVE_CANCEL:
+            m_service->cancel(view.cancel_id);
+            break;
+        case EXPLORER_ARCHIVE_SELECTED:
+            emit extractedPathReady(string(view.selected));
+            break;
+        default:
+            break;
+        }
+    }
+    return accepted;
+}
+bool ArchiveController::running() const
+{
+    return m_view.running;
+}
+double ArchiveController::progress() const
+{
+    return m_view.numbers.progress;
+}
+int ArchiveController::percent() const
+{
+    return m_view.numbers.percent;
+}
+QString ArchiveController::fileName() const
+{
+    return text(EXPLORER_ARCHIVE_FILENAME);
+}
+QString ArchiveController::status() const
+{
+    return text(EXPLORER_ARCHIVE_STATUS);
+}
+QString ArchiveController::error() const
+{
+    return text(EXPLORER_ARCHIVE_ERROR);
+}
+QString ArchiveController::destination() const
+{
+    return text(EXPLORER_ARCHIVE_DESTINATION);
+}
+QString ArchiveController::destinationResult() const
+{
+    return text(EXPLORER_ARCHIVE_DESTINATION_RESULT);
+}
+int ArchiveController::doneCount() const
+{
+    return m_view.numbers.done;
+}
+int ArchiveController::totalCount() const
+{
+    return m_view.numbers.total;
+}
+qint64 ArchiveController::bytesDone() const
+{
+    return m_view.numbers.bytes_done;
+}
+qint64 ArchiveController::bytesTotal() const
+{
+    return m_view.numbers.bytes_total;
+}
+QString ArchiveController::phase() const
+{
+    return text(EXPLORER_ARCHIVE_PHASE);
+}
+QString ArchiveController::currentPath() const
+{
+    return text(EXPLORER_ARCHIVE_CURRENT_PATH);
+}
+QString ArchiveController::currentName() const
+{
+    return text(EXPLORER_ARCHIVE_CURRENT_NAME);
+}
+QString ArchiveController::remainingText() const
+{
+    return text(EXPLORER_ARCHIVE_REMAINING);
+}
+QString ArchiveController::operationKind() const
+{
+    return text(EXPLORER_ARCHIVE_OPERATION_KIND);
+}
+QString ArchiveController::workflowState() const
+{
+    return text(EXPLORER_ARCHIVE_WORKFLOW_STATE);
+}
+bool ArchiveController::passwordPromptVisible() const
+{
+    return m_view.password_prompt;
+}
+QString ArchiveController::passwordError() const
+{
+    return text(EXPLORER_ARCHIVE_PASSWORD_ERROR);
+}
+bool ArchiveController::conflictVisible() const
+{
+    return m_view.conflict;
+}
+QString ArchiveController::conflictDestination() const
+{
+    return text(EXPLORER_ARCHIVE_CONFLICT_DESTINATION);
+}
+QString ArchiveController::conflictName() const
+{
+    return text(EXPLORER_ARCHIVE_CONFLICT_NAME);
+}
+QString ArchiveController::conflictPolicy() const
+{
+    return text(EXPLORER_ARCHIVE_CONFLICT_POLICY);
+}
+BackendRequestId ArchiveController::request() const
+{
+    return m_view.request;
+}
+int ArchiveController::stateRevision() const
+{
+    return m_view.revision;
+}
 bool ArchiveController::workflowOccupied() const
 {
-    return m_running || m_passwordPrompt || m_conflict;
+    return m_view.occupied;
+}
+QVariantList ArchiveController::capabilities() const
+{
+    return m_capabilityItems;
 }
 
 void ArchiveController::refreshCapabilities()
 {
-    if (workflowOccupied()) {
-        return;
-    }
-    ArchiveOperationRequest request;
-    request.kind = QStringLiteral("capabilities");
-    if (startRequest(request) == 0) {
-        return;
-    }
-    m_operationKind = QStringLiteral("capabilities");
-    m_running = true;
-    m_status = QStringLiteral("Checking archive capabilities...");
-    publishState();
+    apply(EXPLORER_ARCHIVE_CAPABILITIES);
 }
-
 bool ArchiveController::canExtractArchive(const QString &path) const
 {
-    const QString lower = path.toLower();
-    for (const ArchiveCapability &capability : m_capabilities) {
-        if (!capability.extractSupported) {
-            continue;
-        }
-        const QString extension = QStringLiteral(".") + capability.extension.toLower();
-        if (lower.endsWith(extension)) {
-            return true;
-        }
-        if (capability.id == QStringLiteral("tar.gz") && lower.endsWith(QStringLiteral(".tgz"))) {
-            return true;
-        }
-        if (capability.id == QStringLiteral("tar.xz") && lower.endsWith(QStringLiteral(".txz"))) {
-            return true;
-        }
-        if (capability.id == QStringLiteral("tar.zst") && lower.endsWith(QStringLiteral(".tzst"))) {
-            return true;
-        }
-        if (capability.id == QStringLiteral("tar.bz2")
-            && (lower.endsWith(QStringLiteral(".tbz2")) || lower.endsWith(QStringLiteral(".tar.bz2")))) {
-            return true;
-        }
-    }
-    return false;
+    const auto lower = path.toLower().toUtf8();
+    bool result = false;
+    require(explorer_archive_can_extract(m_core, string(lower), &result));
+    return result;
 }
-
-QString ArchiveController::canonicalArchiveStem(const QString &name)
+QString ArchiveController::canonicalArchiveStem(const QString &path)
 {
-    const QString fileName = QFileInfo(name).fileName();
-    static const QStringList suffixes {
-        QStringLiteral(".tar.zst"),
-        QStringLiteral(".tar.bz2"),
-        QStringLiteral(".tar.xz"),
-        QStringLiteral(".tar.gz"),
-        QStringLiteral(".tzst"),
-        QStringLiteral(".tbz2"),
-        QStringLiteral(".txz"),
-        QStringLiteral(".tgz"),
-        QStringLiteral(".7z"),
-        QStringLiteral(".zip"),
-        QStringLiteral(".tar"),
-        QStringLiteral(".rar"),
-    };
-    for (const QString &suffix : suffixes) {
-        if (fileName.endsWith(suffix, Qt::CaseInsensitive)) {
-            return fileName.left(fileName.size() - suffix.size());
-        }
-    }
-    return fileName;
+    const auto filename = QFileInfo(path).fileName();
+    const auto bytes = filename.toUtf8(), lower = filename.toCaseFolded().toUtf8();
+    ExplorerCoreBytes result{};
+    require(explorer_archive_stem(string(bytes), string(lower), &result));
+    const auto value = string({result.data, result.len});
+    explorer_core_bytes_free(result);
+    return value;
 }
-
-void ArchiveController::resetForStart(const QString &operation, const QString &fileName)
+void ArchiveController::extract(int operation, const QString &path, const QString &destination)
 {
-    m_operationKind = operation;
-    m_fileName = fileName;
-    m_status = operation == QStringLiteral("create")
-        ? QStringLiteral("Compressing...")
-        : QStringLiteral("Extracting...");
-    m_error.clear();
-    m_destinationResult.clear();
-    m_passwordError.clear();
-    m_passwordPrompt = false;
-    m_conflict = false;
-    m_conflictDestination.clear();
-    m_conflictName.clear();
-    m_percent = 0;
-    m_progress = 0.0;
-    m_doneCount = 0;
-    m_totalCount = 0;
-    m_bytesDone = -1;
-    m_bytesTotal = -1;
-    m_phase.clear();
-    m_currentPath.clear();
-    m_currentName.clear();
-    m_running = true;
-    m_workflowState = QStringLiteral("running");
-    m_workflowRequest = 0;
+    Input owned;
+    ExplorerArchiveInput input{};
+    const auto filename = QFileInfo(path).fileName();
+    input.request.path = owned.add(path);
+    input.lower_path = owned.add(path.toLower());
+    input.filename = owned.add(filename);
+    input.lower_filename = owned.add(filename.toCaseFolded());
+    input.request.destination = owned.add(destination);
+    input.current = owned.add(navigationPath());
+    apply(operation, input);
 }
-
-BackendRequestId ArchiveController::startRequest(const ArchiveOperationRequest &request)
-{
-    m_workflow = request;
-    m_conflictPolicy = request.conflictPolicy;
-    const BackendRequestId requestId = m_service->start(request);
-    if (requestId != 0) {
-        m_request = requestId;
-        if ((request.kind == QStringLiteral("create")
-             || request.kind == QStringLiteral("extract"))
-            && m_workflowRequest == 0) {
-            m_workflowRequest = requestId;
-        }
-    }
-    return requestId;
-}
-
 void ArchiveController::startArchiveExtraction(const QString &path, const QString &folderName)
 {
-    if (path.isEmpty()) {
-        return;
-    }
-    const QString defaultName = canonicalArchiveStem(path);
-    const QString currentPath = m_navigation == nullptr ? QString() : m_navigation->currentPath();
-    const QString destination = QDir(currentPath).filePath(
-        folderName.isEmpty() ? defaultName : folderName);
-    startArchiveExtractionRequest(
-        path, destination, QStringLiteral("new-directory"), QStringLiteral("prompt"));
+    extract(EXPLORER_ARCHIVE_EXTRACT_DEFAULT, path, folderName);
 }
-
-void ArchiveController::startArchiveExtractionRequest(
-    const QString &path,
-    const QString &destination,
-    const QString &destinationMode,
-    const QString &conflictPolicy)
+void ArchiveController::startArchiveExtractionHere(const QString &path, const QString &destination)
 {
-    if (workflowOccupied() || path.isEmpty() || destination.isEmpty()
-        || (!m_capabilities.isEmpty() && !canExtractArchive(path))) {
-        return;
-    }
-    ArchiveOperationRequest request;
-    request.kind = QStringLiteral("extract");
-    request.archivePath = path;
-    request.destination = destination;
-    request.conflictPolicy = conflictPolicy;
-    request.destinationMode = destinationMode;
-    m_path = path;
-    m_destination = destination;
-    resetForStart(QStringLiteral("extract"), QFileInfo(path).fileName());
-    publishState();
-    if (startRequest(request) == 0) {
-        m_running = false;
-        m_workflowState = QStringLiteral("failed");
-        publishState();
-    }
+    extract(EXPLORER_ARCHIVE_EXTRACT_HERE, path, destination);
 }
-
-void ArchiveController::startArchiveExtractionHere(
-    const QString &path,
-    const QString &destination)
+void ArchiveController::startArchiveExtractionAuto(const QString &path, const QString &destination)
 {
-    if (workflowOccupied() || path.isEmpty() || destination.isEmpty()
-        || (!m_capabilities.isEmpty() && !canExtractArchive(path))) {
-        return;
-    }
-    ArchiveOperationRequest request;
-    request.kind = QStringLiteral("extract");
-    request.archivePath = path;
-    request.destination = destination;
-    request.conflictPolicy = QStringLiteral("prompt");
-    request.destinationMode = QStringLiteral("into-directory");
-    m_path = path;
-    m_destination = destination;
-    resetForStart(QStringLiteral("extract"), QFileInfo(path).fileName());
-    publishState();
-    if (startRequest(request) == 0) {
-        m_running = false;
-        m_workflowState = QStringLiteral("failed");
-        publishState();
-    }
+    extract(EXPLORER_ARCHIVE_EXTRACT_AUTO, path, destination);
 }
-
-void ArchiveController::startArchiveExtractionAuto(
-    const QString &path,
-    const QString &destination)
-{
-    startArchiveExtractionRequest(
-        path, destination, QStringLiteral("auto"), QStringLiteral("keep-both"));
-}
-
-void ArchiveController::startArchiveExtractionTo(
-    const QString &path,
-    const QString &destination)
+void ArchiveController::startArchiveExtractionTo(const QString &path, const QString &destination)
 {
     startArchiveExtractionAuto(path, destination);
 }
-
-bool ArchiveController::startArchiveCreation(
-    const QStringList &sources,
-    const QString &archiveName,
-    const QString &format,
-    const QString &profile)
+bool ArchiveController::startArchiveCreation(const QStringList &sources, const QString &name,
+                                             const QString &format, const QString &profile)
 {
-    if (workflowOccupied() || sources.isEmpty() || format.isEmpty()) {
-        return false;
-    }
-    const QString baseName = archiveName.trimmed().isEmpty()
-        ? (sources.size() == 1 ? QFileInfo(sources.constFirst()).fileName() : QStringLiteral("Archive"))
-        : archiveName.trimmed();
-    if (baseName == QStringLiteral(".") || baseName == QStringLiteral("..")
-        || baseName.contains(QChar('/')) || baseName.contains(QChar('\\'))) {
-        return false;
-    }
-    const QString currentPath = m_navigation == nullptr ? QString() : m_navigation->currentPath();
-    const QString destination = QDir(currentPath).filePath(baseName + extensionForFormat(format));
-    ArchiveOperationRequest request;
-    request.kind = QStringLiteral("create");
-    request.sources = sources;
-    request.archivePath = QDir(currentPath).filePath(baseName);
-    request.format = format;
-    request.profile = profile.isEmpty() ? QStringLiteral("balanced") : profile;
-    request.conflictPolicy = QStringLiteral("keep-both");
-    request.destinationMode = QStringLiteral("new-directory");
-    m_path = sources.constFirst();
-    m_destination = destination;
-    resetForStart(QStringLiteral("create"), baseName);
-    publishState();
-    if (startRequest(request) == 0) {
-        m_running = false;
-        m_workflowState = QStringLiteral("failed");
-        m_status = QStringLiteral("Failed");
-        m_error = QStringLiteral("The archive backend did not accept the request.");
-        publishState();
-        return false;
-    }
-    return true;
+    Input owned;
+    ExplorerArchiveInput input{};
+    input.request.sources = owned.add(sources);
+    input.request.path = owned.add(name.trimmed());
+    input.filename =
+        owned.add(sources.isEmpty() ? QString() : QFileInfo(sources.first()).fileName());
+    input.current = owned.add(navigationPath());
+    input.request.format = owned.add(format);
+    input.request.profile = owned.add(profile);
+    return apply(EXPLORER_ARCHIVE_CREATE, input);
 }
-
-void ArchiveController::startPasswordContinuation(const QString &password)
-{
-    m_workflow.password = password;
-    m_passwordError.clear();
-    m_error.clear();
-    m_destinationResult.clear();
-    m_percent = 0;
-    m_progress = 0.0;
-    m_doneCount = 0;
-    m_totalCount = 0;
-    m_bytesDone = -1;
-    m_bytesTotal = -1;
-    m_running = true;
-    m_workflowState = QStringLiteral("running");
-    m_passwordPrompt = false;
-    m_status = QStringLiteral("Extracting...");
-    publishState();
-    if (startRequest(m_workflow) == 0) {
-        m_running = false;
-        m_passwordPrompt = true;
-        m_workflowState = QStringLiteral("waiting-password");
-        publishState();
-    }
-}
-
 void ArchiveController::submitArchivePassword(const QString &password)
 {
-    if (!m_passwordPrompt || m_running || m_path.isEmpty()) {
-        return;
-    }
-    startPasswordContinuation(password);
+    Input owned;
+    ExplorerArchiveInput input{};
+    input.text = owned.add(password);
+    apply(EXPLORER_ARCHIVE_PASSWORD, input);
 }
-
 void ArchiveController::cancelArchivePassword()
 {
-    if (!m_passwordPrompt) {
-        return;
-    }
-    finishWaitingWorkflowAsCancelled();
+    apply(EXPLORER_ARCHIVE_CANCEL_PASSWORD);
 }
-
 void ArchiveController::submitArchiveConflict(const QString &policy)
 {
-    if (!m_conflict || m_running || !isSupportedConflictPolicy(policy)) {
-        return;
-    }
-    m_conflictPolicy = policy;
-    m_conflict = false;
-    m_workflow.conflictPolicy = policy;
-    startPasswordContinuation(m_workflow.password);
+    Input owned;
+    ExplorerArchiveInput input{};
+    input.text = owned.add(policy);
+    apply(EXPLORER_ARCHIVE_CONFLICT, input);
 }
-
 void ArchiveController::cancelArchiveConflict()
 {
-    if (!m_conflict) {
-        return;
-    }
-    finishWaitingWorkflowAsCancelled();
+    apply(EXPLORER_ARCHIVE_CANCEL_CONFLICT);
 }
-
-void ArchiveController::finishWaitingWorkflowAsCancelled()
-{
-    const BackendRequestId completedRequest = m_workflowRequest != 0
-        ? m_workflowRequest
-        : m_request;
-    m_passwordPrompt = false;
-    m_conflict = false;
-    m_workflow.password.clear();
-    m_request = 0;
-    m_workflowRequest = 0;
-    m_workflowState = QStringLiteral("cancelled");
-    m_status = QStringLiteral("Cancelled");
-    m_error.clear();
-    publishState();
-    QVariantMap data;
-    data.insert(QStringLiteral("state"), QStringLiteral("cancelled"));
-    emit operationFinished(
-        completedRequest,
-        QStringLiteral("extract"),
-        false,
-        data,
-        QString());
-}
-
 void ArchiveController::cancelArchiveOperation()
 {
-    if (!m_running || m_request == 0) {
-        return;
-    }
-    m_service->cancel(m_request);
+    apply(EXPLORER_ARCHIVE_CANCEL_ACTIVE);
 }
-
 void ArchiveController::startFolderCompression(const QString &path, const QString &format)
 {
     startArchiveCreation({path}, QFileInfo(path).fileName(), format, QStringLiteral("balanced"));
 }
-
-void ArchiveController::handleProgress(
-    BackendRequestId requestId,
-    const ArchiveOperationProgress &progress)
+void ArchiveController::handleProgress(BackendRequestId id, const ArchiveOperationProgress &p)
 {
-    if (requestId != m_request) {
-        return;
-    }
-    m_operationKind = progress.operation;
-    m_phase = progress.phase;
-    m_doneCount = progress.doneCount;
-    m_totalCount = progress.totalCount;
-    m_bytesDone = progress.bytesDone;
-    m_bytesTotal = progress.bytesTotal;
-    m_progress = progress.progress;
-    m_percent = progress.percent;
-    m_currentPath = progress.currentPath;
-    m_currentName = progress.currentName;
-    if (!progress.statusText.isEmpty()) {
-        m_status = progress.statusText;
-    }
-    publishState();
+    Input owned;
+    ExplorerArchiveInput input{};
+    input.id = id;
+    input.progress = {
+        owned.add(p.operation),
+        owned.add(p.phase),
+        numbers(p.doneCount, p.totalCount, p.bytesDone, p.bytesTotal, p.progress, p.percent),
+        owned.add(p.currentPath),
+        owned.add(p.currentName),
+        owned.add(p.statusText)};
+    apply(EXPLORER_ARCHIVE_PROGRESS, input);
 }
-
-void ArchiveController::handleFinished(
-    BackendRequestId requestId,
-    const ArchiveOperationResult &result)
+void ArchiveController::handleFinished(BackendRequestId id, const ArchiveOperationResult &result)
 {
-    if (requestId != m_request) {
-        return;
-    }
-    const BackendRequestId completedRequest = m_request;
-    const BackendRequestId logicalRequest = m_workflowRequest != 0
-        ? m_workflowRequest
-        : completedRequest;
-    const QString completedOperation = result.operation.isEmpty() ? m_operationKind : result.operation;
-    const bool success = result.state == QStringLiteral("success");
-    if (completedOperation == QStringLiteral("capabilities")) {
-        setCapabilities(result.capabilities);
-    }
-    m_running = false;
-    m_percent = result.percent;
-    m_progress = result.progress;
-    m_doneCount = result.doneCount;
-    m_totalCount = result.totalCount;
-    m_bytesDone = result.bytesDone;
-    m_bytesTotal = result.bytesTotal;
-    m_phase = result.phase;
-    m_error = success ? QString() : result.errorMessage;
-    m_status = success ? QStringLiteral("Completed") : QStringLiteral("Failed");
-    QString selectablePath;
-    if (result.state == QStringLiteral("password-required")
-        || result.state == QStringLiteral("bad-password")) {
-        m_workflowState = QStringLiteral("waiting-password");
-        m_passwordPrompt = true;
-        m_passwordError = result.state == QStringLiteral("bad-password")
-            ? QStringLiteral("The password is incorrect.")
-            : QString();
-        m_status = QStringLiteral("Password required");
-    } else if (result.state == QStringLiteral("destination-conflict")) {
-        m_conflict = true;
-        m_conflictDestination = result.destination.isEmpty() ? m_destination : result.destination;
-        m_conflictName = QFileInfo(m_conflictDestination).fileName();
-        m_status = QStringLiteral("Choose how to resolve the destination conflict");
-        m_workflowState = QStringLiteral("waiting-conflict");
-    } else if (result.state == QStringLiteral("cancelled")) {
-        m_workflowState = QStringLiteral("cancelled");
-        m_error.clear();
-        m_status = QStringLiteral("Cancelled");
-    } else if (success) {
-        m_workflowState = QStringLiteral("success");
-        m_destinationResult = result.destination;
-        // Smart extraction stays where it was started; extraction and creation select only the
-        // published item, and only when it landed in the folder the user is looking at.
-        const QString currentPath = m_navigation == nullptr ? QString() : m_navigation->currentPath();
-        const bool publishesResult = completedOperation == QStringLiteral("extract")
-            || completedOperation == QStringLiteral("create");
-        if (publishesResult && !m_destinationResult.isEmpty()
-            && !currentPath.isEmpty()
-            && QDir::cleanPath(QFileInfo(m_destinationResult).absolutePath())
-                == QDir::cleanPath(currentPath)) {
-            selectablePath = m_destinationResult;
-        }
-    } else {
-        m_workflowState = QStringLiteral("failed");
-    }
-    m_request = 0;
-    publishState();
-    if (!selectablePath.isEmpty()) {
-        emit extractedPathReady(selectablePath);
-    }
-    if (result.state == QStringLiteral("password-required")
-        || result.state == QStringLiteral("bad-password")
-        || result.state == QStringLiteral("destination-conflict")) {
-        return;
-    }
-    if (completedOperation == QStringLiteral("create")
-        || completedOperation == QStringLiteral("extract")) {
-        m_workflow.password.clear();
-        m_workflowRequest = 0;
-    }
-    emit operationFinished(
-        logicalRequest,
-        completedOperation,
-        success,
-        resultMap(result),
-        success ? QString() : result.errorMessage);
+    Input owned;
+    ExplorerArchiveInput input{};
+    input.id = id;
+    input.result = owned.result(result);
+    const auto current = navigationPath();
+    input.current = owned.add(current.isEmpty() ? QString() : QDir::cleanPath(current));
+    input.parent = owned.add(QDir::cleanPath(QFileInfo(result.destination).absolutePath()));
+    const auto conflictDestination = result.destination.isEmpty()
+                                         ? text(EXPLORER_ARCHIVE_REQUESTED_DESTINATION)
+                                         : result.destination;
+    input.conflict_name = owned.add(QFileInfo(conflictDestination).fileName());
+    apply(EXPLORER_ARCHIVE_FINISHED, input);
 }
-
 void ArchiveController::handleFailure(const BackendError &error)
 {
-    if (error.requestId != m_request) {
-        return;
-    }
-    ArchiveOperationResult result;
-    result.requestId = error.requestId;
-    result.operation = m_operationKind;
-    result.state = error.code == QStringLiteral("cancelled")
-        ? QStringLiteral("cancelled")
-        : QStringLiteral("provider-failed");
-    result.errorCode = error.code;
-    result.errorMessage = error.message;
-    handleFinished(error.requestId, result);
+    Input owned;
+    ExplorerArchiveInput input{};
+    input.id = error.requestId;
+    input.result.error_code = owned.add(error.code);
+    input.result.error_message = owned.add(error.message);
+    apply(EXPLORER_ARCHIVE_FAILED, input);
 }
-
-void ArchiveController::publishState()
-{
-    ++m_stateRevision;
-    emit stateChanged();
-}
-
-void ArchiveController::setCapabilities(const QVector<ArchiveCapability> &capabilities)
-{
-    m_capabilities = capabilities;
-    emit capabilitiesChanged();
-}
-
-QString ArchiveController::extensionForFormat(const QString &format)
-{
-    if (format == QStringLiteral("7z")) return QStringLiteral(".7z");
-    if (format == QStringLiteral("tar")) return QStringLiteral(".tar");
-    if (format == QStringLiteral("tar.gz") || format == QStringLiteral("tgz")) return QStringLiteral(".tar.gz");
-    if (format == QStringLiteral("tar.xz") || format == QStringLiteral("txz")) return QStringLiteral(".tar.xz");
-    if (format == QStringLiteral("tar.zst") || format == QStringLiteral("tzst")) return QStringLiteral(".tar.zst");
-    return QStringLiteral(".zip");
-}
-
-QVariantMap ArchiveController::resultMap(const ArchiveOperationResult &result)
-{
-    QVariantMap map;
-    map.insert(QStringLiteral("state"), result.state);
-    map.insert(QStringLiteral("operation"), result.operation);
-    map.insert(QStringLiteral("errorCode"), result.errorCode);
-    map.insert(QStringLiteral("errorMessage"), result.errorMessage);
-    map.insert(QStringLiteral("destination"), result.destination);
-    map.insert(QStringLiteral("phase"), result.phase);
-    map.insert(QStringLiteral("doneCount"), result.doneCount);
-    map.insert(QStringLiteral("totalCount"), result.totalCount);
-    map.insert(QStringLiteral("bytesDone"), result.bytesDone);
-    map.insert(QStringLiteral("bytesTotal"), result.bytesTotal);
-    map.insert(QStringLiteral("progress"), result.progress);
-    map.insert(QStringLiteral("percent"), result.percent);
-    return map;
-}
-
-bool ArchiveController::isSupportedConflictPolicy(const QString &policy)
-{
-    return policy == QStringLiteral("keep-both") || policy == QStringLiteral("overwrite");
-}
-
 } // namespace Astrea::Explorer::Native::Backend

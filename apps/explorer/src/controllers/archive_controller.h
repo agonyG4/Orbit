@@ -2,6 +2,9 @@
 
 #include <QObject>
 #include <QVariantList>
+#include <memory>
+#include <array>
+#include "archive_core.h"
 
 #include "backend/backend_types.h"
 
@@ -21,11 +24,11 @@ class ArchiveController final : public QObject
 {
     Q_OBJECT
 
-public:
-    explicit ArchiveController(
-        Services::ArchiveOperationService *service,
-        NavigationController *navigation,
-        QObject *parent = nullptr);
+  public:
+    explicit ArchiveController(Services::ArchiveOperationService *service,
+                               NavigationController *navigation, QObject *parent = nullptr);
+
+    ~ArchiveController() override;
 
     bool running() const;
     double progress() const;
@@ -64,12 +67,10 @@ public:
     void startArchiveExtractionHere(const QString &path, const QString &destination);
     void startArchiveExtractionTo(const QString &path, const QString &destination);
     void startArchiveExtractionAuto(const QString &path, const QString &destination);
-    // Returns false when the request was not started; the reason is published on the workflow state.
-    bool startArchiveCreation(
-        const QStringList &sources,
-        const QString &archiveName,
-        const QString &format,
-        const QString &profile);
+    // Returns false when the request was not started; the reason is published on the workflow
+    // state.
+    bool startArchiveCreation(const QStringList &sources, const QString &archiveName,
+                              const QString &format, const QString &profile);
     void submitArchivePassword(const QString &password);
     void cancelArchivePassword();
     void submitArchiveConflict(const QString &policy);
@@ -79,75 +80,34 @@ public:
     // Compatibility wrapper for existing non-QML callers during migration.
     void startFolderCompression(const QString &path, const QString &format);
 
-signals:
+  signals:
     void stateChanged();
     void capabilitiesChanged();
-    void operationFinished(
-        Astrea::Explorer::Native::Backend::BackendRequestId requestId,
-        const QString &operation,
-        bool ok,
-        const QVariantMap &data,
-        const QString &error);
+    void operationFinished(Astrea::Explorer::Native::Backend::BackendRequestId requestId,
+                           const QString &operation, bool ok, const QVariantMap &data,
+                           const QString &error);
     // Emitted when a smart extraction published an item directly into the folder
     // that is currently displayed, so the view can select it once it is listed.
     void extractedPathReady(const QString &path);
 
-private slots:
-    void handleProgress(
-        BackendRequestId requestId,
-        const ArchiveOperationProgress &progress);
-    void handleFinished(
-        BackendRequestId requestId,
-        const ArchiveOperationResult &result);
+  private slots:
+    void handleProgress(BackendRequestId requestId, const ArchiveOperationProgress &progress);
+    void handleFinished(BackendRequestId requestId, const ArchiveOperationResult &result);
     void handleFailure(const BackendError &error);
 
-private:
-    void resetForStart(const QString &operation, const QString &fileName);
-    void startArchiveExtractionRequest(
-        const QString &path,
-        const QString &destination,
-        const QString &destinationMode,
-        const QString &conflictPolicy);
-    void finishWaitingWorkflowAsCancelled();
-    BackendRequestId startRequest(const ArchiveOperationRequest &request);
-    void startPasswordContinuation(const QString &password);
-    void publishState();
-    void setCapabilities(const QVector<ArchiveCapability> &capabilities);
-    static bool isSupportedConflictPolicy(const QString &policy);
-    static QString extensionForFormat(const QString &format);
-    static QVariantMap resultMap(const ArchiveOperationResult &result);
-
+  private:
+    using Snapshot = std::shared_ptr<ExplorerArchiveSnapshot>;
+    bool apply(int operation, ExplorerArchiveInput input = {});
+    QString text(int field) const;
+    QString navigationPath() const;
+    void extract(int operation, const QString &path, const QString &destination);
     Services::ArchiveOperationService *m_service = nullptr;
     NavigationController *m_navigation = nullptr;
-    BackendRequestId m_request = 0;
-    ArchiveOperationRequest m_workflow;
-    QString m_operationKind;
-    QString m_workflowState {QStringLiteral("idle")};
-    QString m_path;
-    QString m_destination;
-    QString m_conflictPolicy {QStringLiteral("keep-both")};
-    bool m_running = false;
-    bool m_passwordPrompt = false;
-    bool m_conflict = false;
-    double m_progress = 0.0;
-    int m_percent = 0;
-    int m_doneCount = 0;
-    int m_totalCount = 0;
-    qint64 m_bytesDone = -1;
-    qint64 m_bytesTotal = -1;
-    QString m_phase;
-    QString m_currentPath;
-    QString m_currentName;
-    QString m_fileName;
-    QString m_status;
-    QString m_error;
-    QString m_destinationResult;
-    QString m_passwordError;
-    QString m_conflictDestination;
-    QString m_conflictName;
-    QVector<ArchiveCapability> m_capabilities;
-    int m_stateRevision = 0;
-    BackendRequestId m_workflowRequest = 0;
+    ExplorerArchive *m_core = nullptr;
+    Snapshot m_snapshot;
+    ExplorerArchiveView m_view{};
+    std::array<QString, EXPLORER_ARCHIVE_TEXT_COUNT> m_text;
+    QVariantList m_capabilityItems;
 };
 
 } // namespace Astrea::Explorer::Native::Backend

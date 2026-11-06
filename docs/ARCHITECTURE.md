@@ -54,6 +54,12 @@ image.
   original built-in identities when XDG paths overlap. Qt supplies settings,
   environment/file text and native QVariant number conversion, projects model
   rows, previews drags and writes accepted edits with native JSON formatting.
+  Archive naming/format validation, capability matching, operation properties,
+  password/conflict continuations and transport/logical request identities live
+  in the Rust archive core. Qt caches read-only projections and dispatches owned
+  ordered effects to the archive service. Jobs are reserved before dispatch;
+  lifecycle epochs reject obsolete bindings, and terminal cleanup commits before
+  signals so reentrant starts retain their own request and continuation state.
 - `services/launch` owns `astrea-launch`.
 - `services/filechooser-portal` owns the D-Bus file chooser portal.
 
