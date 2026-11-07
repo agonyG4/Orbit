@@ -21,6 +21,7 @@ mod navigation;
 mod navigation_ffi;
 mod navigation_requests;
 mod navigation_requests_ffi;
+mod open_with;
 mod preview;
 mod preview_ffi;
 mod recent;
@@ -37,6 +38,7 @@ pub use favorites_ffi::*;
 pub use ffi::*;
 pub use navigation_ffi::*;
 pub use navigation_requests_ffi::*;
+pub use open_with::*;
 pub use recent_ffi::*;
 
 pub use preview_ffi::*;

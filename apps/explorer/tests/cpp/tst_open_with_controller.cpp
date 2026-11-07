@@ -17,6 +17,7 @@ class OpenWithControllerTest final : public QObject
 
 private slots:
     void exposesTypedApplicationCatalogAndSelection();
+    void reentrantDiscoveryKeepsNewestListAndDefault();
     void resolvesDesktopEntryForRecentHistory();
     void resolvesManyDesktopEntriesThroughOneIndexedCatalog();
     void derivesNestedIdsAndPreservesXdgPrecedence();
@@ -137,6 +138,61 @@ void OpenWithControllerTest::exposesTypedApplicationCatalogAndSelection()
     controller.selectApplication(QStringLiteral("org.example.Viewer"));
     QCOMPARE(controller.selectedApplicationId(), QStringLiteral("org.example.Viewer"));
     QCOMPARE(controller.selectedApplication().name, QStringLiteral("Viewer"));
+}
+
+void OpenWithControllerTest::reentrantDiscoveryKeepsNewestListAndDefault()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    Services::XdgPaths paths;
+    paths.dataHome = fixture.path();
+    const QString root = fixture.filePath(QStringLiteral("applications"));
+    QVERIFY(QDir().mkpath(root));
+    const auto write = [](const QString &path, const QByteArray &bytes) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    const auto desktop = [&](const QString &id, const QByteArray &name, const QByteArray &mime) {
+        return write(QDir(root).filePath(id),
+            "[Desktop Entry]\nType=Application\nExec=fixture\nName=" + name + "\nMimeType=" + mime + ";\n");
+    };
+    QVERIFY(desktop(QStringLiteral("text.desktop"), "Editor", "text/plain"));
+    QVERIFY(desktop(QStringLiteral("a-image.desktop"), "alpha", "image/png"));
+    QVERIFY(desktop(QStringLiteral("b-image.desktop"), "Alpha", "image/png"));
+    QVERIFY(desktop(QStringLiteral("z-image.desktop"), "Zulu", "image/png"));
+    const QString preferences = fixture.filePath(QStringLiteral("mimeapps.list"));
+    QVERIFY(write(preferences,
+        "[Default Applications]\nimage/png=z-image.desktop;\n"
+        "[Added Associations]\nimage/png=b-image.desktop;missing.desktop;a-image.desktop;\n"));
+
+    Services::DesktopApplicationCatalog catalog(paths);
+    Services::MimeAppsService mimeApps(preferences, 5000, paths);
+    OpenWithController controller;
+    controller.setCatalog(&catalog);
+    controller.setMimeAppsService(&mimeApps);
+    bool redirected = false;
+    connect(&controller, &OpenWithController::applicationsChanged, &controller, [&] {
+        if (!redirected) {
+            redirected = true;
+            controller.discover(fixture.filePath(QStringLiteral("image.png")));
+        }
+    });
+    QSignalSpy busySignals(&controller, &OpenWithController::busyChanged);
+    controller.discover(fixture.filePath(QStringLiteral("note.txt")));
+    QTRY_VERIFY(redirected && !controller.busy());
+    QCOMPARE(busySignals.size(), 3);
+
+    const auto apps = controller.applications();
+    QCOMPARE(apps.size(), 3);
+    QCOMPARE(apps.at(0).id, QStringLiteral("a-image.desktop"));
+    QCOMPARE(apps.at(1).id, QStringLiteral("b-image.desktop"));
+    QCOMPARE(apps.at(2).id, QStringLiteral("z-image.desktop"));
+    QVERIFY(apps.at(2).isDefault);
+    QCOMPARE(controller.selectedApplicationId(), apps.at(2).id);
+    controller.selectApplication(QStringLiteral("text.desktop"));
+    QCOMPARE(controller.selectedApplicationId(), apps.at(2).id);
+    QVERIFY(!controller.launchSelected(QStringLiteral("/fixture/image.png")));
+    QCOMPARE(controller.error(), QStringLiteral("application_not_selected"));
 }
 
 void OpenWithControllerTest::resolvesDesktopEntryForRecentHistory()

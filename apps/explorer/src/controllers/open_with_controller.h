@@ -1,11 +1,10 @@
 #pragma once
 
 #include <QHash>
-#include <QPointer>
-#include <QThread>
 #include <QVariantList>
 #include <QVector>
 
+#include "open_with_core.h"
 #include "services/launch_service.h"
 #include "services/mime_apps_service.h"
 #include "services/desktop_application_catalog.h"
@@ -79,12 +78,9 @@ private:
     std::unique_ptr<Services::DesktopApplicationCatalog> m_ownedCatalog;
     Services::DesktopApplicationCatalog *m_catalogService = nullptr;
     QVector<OpenWithApplication> m_applications;
-    QString m_selectedApplicationId;
-    bool m_busy = false;
-    QString m_error;
+    std::unique_ptr<ExplorerOpenWith, decltype(&explorer_open_with_free)> m_openWith;
     DesktopCatalog m_catalog;
-    QPointer<QThread> m_discoveryThread;
-    quint64 m_discoveryGeneration = 0;
+    QMetaObject::Connection m_catalogReadyConnection;
     bool m_catalogReady = false;
 };
 

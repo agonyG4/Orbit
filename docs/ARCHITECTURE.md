@@ -36,6 +36,9 @@ image.
   preparing Rust edits and committing through QSaveFile. Imported catalogs are
   cached until the Qt catalog source changes; QHash keys and application IDs are
   retained separately at the native boundary.
+  Open With keeps discovery epochs, candidate ordering, selection and launch
+  feedback in Rust. Qt supplies case-folded display names, projects the
+  catalog entries for QML and invokes the launch service.
   Navigation paths, per-tab history, active tab selection and stable IDs belong
   to the Rust navigation core. Its atomic snapshots populate read-only Qt
   projections before ordered notifications. Content dispatch epochs discard

@@ -3,11 +3,32 @@
 #include <QFileInfo>
 #include <QMimeDatabase>
 
-#include <algorithm>
+#include <QPointer>
+
+#include <cstring>
+#include <utility>
 
 #include "services/desktop_file_id.h"
 
 namespace Astrea::Explorer::Native::Backend {
+
+namespace {
+
+ExplorerDirectoryKey nativeString(const QString &value)
+{
+    return {value.utf16(), size_t(value.size())};
+}
+
+QString qtString(ExplorerDirectoryKey value)
+{
+    if (value.len == 0)
+        return {};
+    QString result(qsizetype(value.len), Qt::Uninitialized);
+    std::memcpy(result.data(), value.data, value.len * sizeof(uint16_t));
+    return result;
+}
+
+} // namespace
 
 OpenWithApplication OpenWithController::fromCatalogEntry(
     const Services::DesktopApplication &entry,
@@ -32,6 +53,7 @@ OpenWithController::OpenWithController(
     , m_mimeAppsService(m_ownedMimeAppsService.get())
     , m_ownedCatalog(std::make_unique<Services::DesktopApplicationCatalog>())
     , m_catalogService(m_ownedCatalog.get())
+    , m_openWith(explorer_open_with_new(), &explorer_open_with_free)
 {
     m_mimeAppsService->setCatalog(m_catalogService);
 }
@@ -96,12 +118,12 @@ QVariantList OpenWithController::applicationList() const
 
 QString OpenWithController::selectedApplicationId() const
 {
-    return m_selectedApplicationId;
+    return qtString(explorer_open_with_view(m_openWith.get()).selected);
 }
 
 OpenWithApplication OpenWithController::selectedApplication() const
 {
-    return applicationForId(m_selectedApplicationId);
+    return applicationForId(selectedApplicationId());
 }
 
 OpenWithApplication OpenWithController::applicationForId(const QString &desktopId) const
@@ -123,12 +145,12 @@ OpenWithApplication OpenWithController::applicationForId(const QString &desktopI
 
 bool OpenWithController::busy() const
 {
-    return m_busy;
+    return explorer_open_with_view(m_openWith.get()).busy;
 }
 
 QString OpenWithController::error() const
 {
-    return m_error;
+    return qtString(explorer_open_with_view(m_openWith.get()).error);
 }
 
 OpenWithApplication OpenWithController::resolveDesktopEntry(
@@ -163,27 +185,37 @@ void OpenWithController::setApplications(
             m_catalog.insert(application.id, application);
         }
     }
-    m_selectedApplicationId.clear();
-    for (const OpenWithApplication &application : m_applications) {
-        if (application.isDefault || m_selectedApplicationId.isEmpty()) {
-            m_selectedApplicationId = application.id;
-        }
-    }
+    QList<ExplorerOpenWithChoice> choices;
+    choices.reserve(m_applications.size());
+    for (const auto &application : std::as_const(m_applications))
+        choices.append({nativeString(application.id), {}, application.isDefault});
+    if (!explorer_open_with_replace(m_openWith.get(), choices.constData(), size_t(choices.size())))
+        qFatal("Invalid Open With application list");
+
+    const QPointer<OpenWithController> self(this);
     emit applicationsChanged();
-    emit selectionChanged();
+    if (self)
+        emit selectionChanged();
 }
 
 void OpenWithController::discover(const QString &path)
 {
-    const quint64 generation = ++m_discoveryGeneration;
-    m_busy = true;
-    m_error.clear();
+    const auto generation = explorer_open_with_begin(m_openWith.get());
+    disconnect(m_catalogReadyConnection);
+    const QPointer<OpenWithController> self(this);
+    const auto current = [self, generation] {
+        return self && explorer_open_with_current(self->m_openWith.get(), generation);
+    };
     emit busyChanged();
+    if (!current())
+        return;
     emit errorChanged();
+    if (!current())
+        return;
 
     const QString mime = QMimeDatabase().mimeTypeForFile(path).name();
-    const auto applyCatalog = [this, mime, generation]() {
-        if (generation != m_discoveryGeneration || m_catalogService == nullptr) {
+    const auto applyCatalog = [this, mime, generation, current]() {
+        if (!current() || m_catalogService == nullptr) {
             return;
         }
         m_catalog.clear();
@@ -199,23 +231,36 @@ void OpenWithController::discover(const QString &path)
             ? QStringList {}
             : m_mimeAppsService->defaultsForMime(mime);
         const QString defaultId = defaults.value(0);
-        QVector<OpenWithApplication> discovered;
-        for (const QString &id : associated) {
+        QList<const OpenWithApplication *> candidates;
+        QStringList sortKeys;
+        candidates.reserve(associated.size());
+        sortKeys.reserve(associated.size());
+        for (const auto &id : associated) {
             const auto found = m_catalog.constFind(id);
-            if (found == m_catalog.constEnd()) {
-                continue;
+            if (found != m_catalog.constEnd()) {
+                candidates.append(&found.value());
+                sortKeys.append(found->name.toCaseFolded());
             }
-            OpenWithApplication application = found.value();
-            application.isDefault = application.id == defaultId;
-            discovered.append(application);
         }
-        std::sort(discovered.begin(), discovered.end(), [](const auto &left, const auto &right) {
-            const int nameOrder = QString::compare(left.name, right.name, Qt::CaseInsensitive);
-            return nameOrder == 0 ? left.id < right.id : nameOrder < 0;
-        });
+        QList<ExplorerOpenWithChoice> choices;
+        choices.reserve(candidates.size());
+        for (qsizetype i = 0; i < candidates.size(); ++i)
+            choices.append({nativeString(candidates.at(i)->id), nativeString(sortKeys.at(i)), false});
+
+        QList<ExplorerOpenWithRanked> ranked(choices.size());
+        if (!explorer_open_with_order(choices.constData(), size_t(choices.size()),
+                                      nativeString(defaultId), ranked.data()))
+            qFatal("Invalid Open With ordering input");
+        QVector<OpenWithApplication> discovered;
+        discovered.reserve(ranked.size());
+        for (const auto &row : std::as_const(ranked)) {
+            auto application = *candidates.at(qsizetype(row.index));
+            application.isDefault = row.is_default;
+            discovered.append(std::move(application));
+        }
         setApplications(discovered);
-        m_busy = false;
-        emit busyChanged();
+        if (current() && explorer_open_with_finish(m_openWith.get(), generation))
+            emit busyChanged();
     };
 
     if (m_catalogService != nullptr && m_catalogService->ready()) {
@@ -223,11 +268,11 @@ void OpenWithController::discover(const QString &path)
         return;
     }
     if (m_catalogService == nullptr) {
-        m_busy = false;
-        emit busyChanged();
+        if (explorer_open_with_finish(m_openWith.get(), generation))
+            emit busyChanged();
         return;
     }
-    connect(
+    m_catalogReadyConnection = connect(
         m_catalogService,
         &Services::DesktopApplicationCatalog::catalogReady,
         this,
@@ -238,30 +283,25 @@ void OpenWithController::discover(const QString &path)
 
 void OpenWithController::selectApplication(const QString &id)
 {
-    if (m_selectedApplicationId == id) {
-        return;
-    }
-    for (const OpenWithApplication &application : m_applications) {
-        if (application.id == id) {
-            m_selectedApplicationId = id;
-            emit selectionChanged();
-            return;
-        }
-    }
+    if (explorer_open_with_select(m_openWith.get(), nativeString(id)))
+        emit selectionChanged();
 }
 
 bool OpenWithController::launchSelected(const QString &path)
 {
     const OpenWithApplication application = selectedApplication();
-    if (application.desktopFile.isEmpty() || m_launchService == nullptr) {
-        m_error = QStringLiteral("application_not_selected");
+    if (!explorer_open_with_prepare_launch(m_openWith.get(), !application.desktopFile.isEmpty(),
+                                           m_launchService != nullptr)) {
         emit errorChanged();
         return false;
     }
+    const QPointer<OpenWithController> self(this);
     const Services::LaunchResult result = m_launchService->launch(
         m_launchService->desktopLaunch(application.desktopFile, path));
+    if (!self)
+        return result.started;
     if (!result.started) {
-        m_error = result.error;
+        explorer_open_with_launch_error(m_openWith.get(), nativeString(result.error));
         emit errorChanged();
         return false;
     }
