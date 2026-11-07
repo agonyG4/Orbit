@@ -1,0 +1,345 @@
+//! Runtime root selection and capability policy.
+use crate::directory_index_ffi::ExplorerDirectoryKey;
+use std::{ffi::c_void, ptr};
+
+const FILES: &[&str] = &[
+    "Apps/Explorer/Main.qml",
+    "Apps/Explorer/qmldir",
+    "Apps/Explorer/Theme.qml",
+    "Apps/Explorer/AppState.qml",
+    "Apps/Explorer/components/layout/Sidebar.qml",
+    "Apps/Explorer/components/layout/Toolbar.qml",
+    "Apps/Explorer/components/layout/PreviewPanel.qml",
+    "Apps/Explorer/components/layout/StatusBar.qml",
+    "Apps/Explorer/components/views/FileListView.qml",
+    "Apps/Explorer/components/views/FileIconView.qml",
+    "Apps/Explorer/components/common/NavButton.qml",
+    "Apps/Explorer/components/common/FileContextMenu.qml",
+    "Apps/Explorer/FileDialog.qml",
+    "Apps/Explorer/PortalDialog.qml",
+    "Astrea/Components/qmldir",
+    "Astrea/Components/theme/Theme.qml",
+    "Astrea/Components/theme/Borealis/qmldir",
+    "Astrea/Components/theme/Borealis/Theme.qml",
+    "Astrea/Components/theme/Borealis/State.qml",
+    "Astrea/Components/theme/Borealis/Tokens.qml",
+    "Astrea/Components/theme/Borealis/Shell.qml",
+    "Astrea/Components/AppIcon.qml",
+    "Astrea/Files/qmldir",
+    "Astrea/Files/DragDropSupport.js",
+    "Astrea/Files/ui/OperationProgressCard.qml",
+    "Astrea/I18n/qmldir",
+    "Astrea/I18n/I18n.qml",
+    "Core/components/Theme.qml",
+    "Core/components/qmldir",
+    "Core/components/theme/Theme.qml",
+    "Core/components/theme/Borealis/qmldir",
+    "Core/components/theme/Borealis/Theme.qml",
+    "Features/Files/DragDropSupport.js",
+    "Features/Files/qmldir",
+    "System/i18n/I18n.qml",
+    "System/i18n/qmldir",
+];
+
+const DIRECTORIES: &[&str] = &[
+    "Apps",
+    "Apps/Explorer",
+    "Apps/Explorer/components",
+    "Apps/Explorer/components/common",
+    "Apps/Explorer/components/layout",
+    "Apps/Explorer/components/views",
+    "Apps/Explorer/state",
+    "Astrea",
+    "Astrea/Components",
+    "Astrea/Files",
+    "Astrea/I18n",
+    "Core",
+    "Core/components",
+    "Features",
+    "Features/Files",
+    "System",
+    "System/i18n",
+];
+
+const FILE: u8 = 1;
+const DIRECTORY: u8 = 2;
+const EXECUTABLE: u8 = 3;
+
+#[derive(Default)]
+pub struct RuntimePaths {
+    root: Vec<u16>,
+    explorer_directory: Vec<u16>,
+    main_qml: Vec<u16>,
+    backend: Vec<u16>,
+    launcher: Vec<u16>,
+    imports: Vec<Vec<u16>>,
+    diagnostics: Vec<Vec<u16>>,
+}
+
+fn units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn join(root: &[u16], relative: &str) -> Vec<u16> {
+    let mut path = root.to_vec();
+    if !path.ends_with(&[u16::from(b'/')]) {
+        path.push(u16::from(b'/'));
+    }
+    path.extend(relative.encode_utf16());
+    path
+}
+
+fn candidate(
+    paths: &mut RuntimePaths,
+    root: &[u16],
+    origin: &str,
+    probe: &mut impl FnMut(&[u16], u8) -> bool,
+) -> bool {
+    if root.is_empty() {
+        paths.diagnostics.push(units(&format!("{origin} is empty")));
+        return false;
+    }
+    let missing: Vec<_> = FILES
+        .iter()
+        .map(|path| (*path, FILE))
+        .chain(DIRECTORIES.iter().map(|path| (*path, DIRECTORY)))
+        .filter_map(|(path, kind)| (!probe(&join(root, path), kind)).then_some(path))
+        .collect();
+    if !missing.is_empty() {
+        let mut diagnostic = units(&format!("{origin} rejected at "));
+        diagnostic.extend_from_slice(root);
+        diagnostic.extend(format!("; missing: {}", missing.join(", ")).encode_utf16());
+        paths.diagnostics.push(diagnostic);
+        return false;
+    }
+
+    paths.root = root.to_vec();
+    paths.explorer_directory = join(root, "Apps/Explorer");
+    paths.main_qml = join(root, "Apps/Explorer/Main.qml");
+    paths.imports = std::iter::once(root.to_vec())
+        .chain(["Apps", "Core", "Features", "System"].map(|name| join(root, name)))
+        .collect();
+
+    paths.backend = [
+        "Core/bridge/apps/explorer_backend",
+        "Core/bridge/explorer_backend",
+    ]
+    .into_iter()
+    .map(|path| join(root, path))
+    .find(|path| probe(path, EXECUTABLE))
+    .unwrap_or_default();
+    let launcher = join(root, "bin/astrea-launch");
+    if probe(&launcher, EXECUTABLE) {
+        paths.launcher = launcher;
+    }
+    for (available, name) in [
+        (!paths.backend.is_empty(), "Explorer backend"),
+        (!paths.launcher.is_empty(), "astrea-launch"),
+    ] {
+        if !available {
+            paths.diagnostics.push(units(&format!(
+                "{origin} accepted resource root but missing executable {name}"
+            )));
+        }
+    }
+    true
+}
+
+fn resolve(
+    explicit: Option<(&[u16], &[u16])>,
+    prefix: &[u16],
+    development: &[u16],
+    user: &[u16],
+    mut probe: impl FnMut(&[u16], u8) -> bool,
+) -> RuntimePaths {
+    let mut paths = RuntimePaths::default();
+    if let Some((root, supplied)) = explicit {
+        if !candidate(&mut paths, root, "ASTREA_ROOT", &mut probe) {
+            let mut diagnostic = units("ASTREA_ROOT was explicitly supplied and is invalid: ");
+            if supplied.is_empty() {
+                diagnostic.extend("<empty>".encode_utf16());
+            } else {
+                diagnostic.extend_from_slice(supplied);
+            }
+            paths.diagnostics.push(diagnostic);
+        }
+        return paths;
+    }
+    if candidate(
+        &mut paths,
+        prefix,
+        "installed prefix Astrea root",
+        &mut probe,
+    ) || (!development.is_empty()
+        && candidate(
+            &mut paths,
+            development,
+            "configured development Astrea root",
+            &mut probe,
+        ))
+        || candidate(&mut paths, user, "installed Astrea root", &mut probe)
+    {
+        return paths;
+    }
+    paths
+        .diagnostics
+        .push(units("no valid Astrea runtime root found"));
+    paths
+}
+
+fn view(path: &[u16]) -> ExplorerDirectoryKey {
+    ExplorerDirectoryKey {
+        data: path.as_ptr(),
+        len: path.len(),
+    }
+}
+
+#[repr(C)]
+pub struct RuntimeInput {
+    explicit_set: bool,
+    supplied: ExplorerDirectoryKey,
+    explicit_root: ExplorerDirectoryKey,
+    prefix: ExplorerDirectoryKey,
+    development: ExplorerDirectoryKey,
+    user: ExplorerDirectoryKey,
+}
+
+#[repr(C)]
+pub struct RuntimeView {
+    root: ExplorerDirectoryKey,
+    explorer_directory: ExplorerDirectoryKey,
+    main_qml: ExplorerDirectoryKey,
+    backend: ExplorerDirectoryKey,
+    launcher: ExplorerDirectoryKey,
+    import_count: usize,
+    diagnostic_count: usize,
+    valid: bool,
+    backend_available: bool,
+    launch_available: bool,
+    normal_ready: bool,
+    portal_ready: bool,
+}
+
+type Probe = unsafe extern "C" fn(*mut c_void, ExplorerDirectoryKey, u8) -> bool;
+
+/// # Safety
+/// Input ranges must be readable. Probe runs synchronously; it must not retain
+/// the borrowed path or unwind across the ABI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_runtime_resolve(
+    input: *const RuntimeInput,
+    probe: Option<Probe>,
+    context: *mut c_void,
+) -> *mut RuntimePaths {
+    let (Some(input), Some(probe)) = (unsafe { input.as_ref() }, probe) else {
+        return ptr::null_mut();
+    };
+    let paths = unsafe {
+        (
+            input.explicit_root.units(),
+            input.supplied.units(),
+            input.prefix.units(),
+            input.development.units(),
+            input.user.units(),
+        )
+    };
+    let (Ok(explicit), Ok(supplied), Ok(prefix), Ok(development), Ok(user)) = paths else {
+        return ptr::null_mut();
+    };
+    Box::into_raw(Box::new(resolve(
+        input.explicit_set.then_some((explicit, supplied)),
+        prefix,
+        development,
+        user,
+        |path, kind| unsafe { probe(context, view(path), kind) },
+    )))
+}
+
+/// # Safety
+/// Paths must be live; views borrow until free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_runtime_view(paths: *const RuntimePaths) -> RuntimeView {
+    let paths = unsafe { &*paths };
+    let backend = !paths.backend.is_empty();
+    let launcher = !paths.launcher.is_empty();
+    RuntimeView {
+        root: view(&paths.root),
+        explorer_directory: view(&paths.explorer_directory),
+        main_qml: view(&paths.main_qml),
+        backend: view(&paths.backend),
+        launcher: view(&paths.launcher),
+        import_count: paths.imports.len(),
+        diagnostic_count: paths.diagnostics.len(),
+        valid: !paths.root.is_empty(),
+        backend_available: backend,
+        launch_available: launcher,
+        normal_ready: backend && launcher,
+        portal_ready: backend,
+    }
+}
+
+/// # Safety
+/// Paths must be live; the returned string borrows until free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_runtime_list_item(
+    paths: *const RuntimePaths,
+    diagnostic: bool,
+    index: usize,
+) -> ExplorerDirectoryKey {
+    let paths = unsafe { &*paths };
+    let values = if diagnostic {
+        &paths.diagnostics
+    } else {
+        &paths.imports
+    };
+    values.get(index).map_or(view(&[]), |value| view(value))
+}
+
+/// # Safety
+/// Pointer must be a live allocation returned by the resolver, consumed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_runtime_free(paths: *mut RuntimePaths) {
+    drop(unsafe { Box::from_raw(paths) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_resources_win_even_if_a_later_root_has_executables() {
+        let paths = resolve(
+            None,
+            &units("/prefix"),
+            &units("/dev"),
+            &units("/user"),
+            |path, kind| {
+                assert!(path.starts_with(&units("/prefix/")));
+                kind != EXECUTABLE
+            },
+        );
+        assert_eq!(paths.root, units("/prefix"));
+        assert!(paths.backend.is_empty());
+        assert!(paths.launcher.is_empty());
+        assert_eq!(paths.diagnostics.len(), 2);
+    }
+
+    #[test]
+    fn invalid_explicit_root_never_probes_fallbacks() {
+        let paths = resolve(
+            Some((&units("/bad"), &units("/bad"))),
+            &units("/prefix"),
+            &units("/dev"),
+            &units("/user"),
+            |path, _| {
+                assert!(path.starts_with(&units("/bad/")));
+                false
+            },
+        );
+        assert!(paths.root.is_empty());
+        assert_eq!(
+            paths.diagnostics.last().unwrap(),
+            &units("ASTREA_ROOT was explicitly supplied and is invalid: /bad")
+        );
+    }
+}

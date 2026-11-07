@@ -66,6 +66,9 @@ image.
   Explorer settings defaults, zoom normalization and change detection live
   in Rust. Qt keeps the settings projection, existing INI storage, signals
   and bindings to navigation and device controllers.
+  Rust also selects the runtime root, validates the resource layout and
+  determines which launch modes are available. Qt supplies normalized paths
+  and native filesystem probes, then uses the selected QML import paths.
   Preview queues, selected-file priority, batch limits, in-flight generations,
   source-version suppression and retry deadlines belong to the Rust preview
   core. Qt supplies current rows and time, runs timers/backend requests and

@@ -1,0 +1,49 @@
+#ifndef ASTREA_EXPLORER_RUNTIME_PATHS_CORE_H
+#define ASTREA_EXPLORER_RUNTIME_PATHS_CORE_H
+#include "directory_index_core.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct ExplorerRuntimeResolution ExplorerRuntimeResolution;
+typedef struct ExplorerRuntimeInput {
+    bool explicit_set;
+    ExplorerDirectoryKey supplied;
+    ExplorerDirectoryKey explicit_root;
+    ExplorerDirectoryKey prefix;
+    ExplorerDirectoryKey development;
+    ExplorerDirectoryKey user;
+} ExplorerRuntimeInput;
+typedef struct ExplorerRuntimeView {
+    ExplorerDirectoryKey root;
+    ExplorerDirectoryKey explorer_directory;
+    ExplorerDirectoryKey main_qml;
+    ExplorerDirectoryKey backend;
+    ExplorerDirectoryKey launcher;
+    size_t import_count;
+    size_t diagnostic_count;
+    bool valid;
+    bool backend_available;
+    bool launch_available;
+    bool normal_ready;
+    bool portal_ready;
+} ExplorerRuntimeView;
+enum ExplorerRuntimeProbeKind {
+    EXPLORER_RUNTIME_FILE = 1,
+    EXPLORER_RUNTIME_DIRECTORY,
+    EXPLORER_RUNTIME_EXECUTABLE,
+};
+typedef bool (*ExplorerRuntimeProbe)(void *context, ExplorerDirectoryKey path, uint8_t kind);
+
+/* The probe borrows each path for a synchronous call. Result views borrow from
+ * the owned resolution until it is freed. All paths use exact UTF-16 units. */
+ExplorerRuntimeResolution *explorer_runtime_resolve(const ExplorerRuntimeInput *input,
+                                                     ExplorerRuntimeProbe probe, void *context);
+ExplorerRuntimeView explorer_runtime_view(const ExplorerRuntimeResolution *paths);
+ExplorerDirectoryKey explorer_runtime_list_item(const ExplorerRuntimeResolution *paths,
+                                                bool diagnostic, size_t index);
+void explorer_runtime_free(ExplorerRuntimeResolution *paths);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -3,188 +3,48 @@
 #include <QDir>
 #include <QFileInfo>
 
-#include <utility>
+#include <cstring>
+#include <memory>
+
+#include "runtime_paths_core.h"
 
 namespace Astrea::Explorer::Native::Runtime {
 namespace {
 
-const QStringList kRequiredFiles {
-    QStringLiteral("Apps/Explorer/Main.qml"),
-    QStringLiteral("Apps/Explorer/qmldir"),
-    QStringLiteral("Apps/Explorer/Theme.qml"),
-    QStringLiteral("Apps/Explorer/AppState.qml"),
-    QStringLiteral("Apps/Explorer/components/layout/Sidebar.qml"),
-    QStringLiteral("Apps/Explorer/components/layout/Toolbar.qml"),
-    QStringLiteral("Apps/Explorer/components/layout/PreviewPanel.qml"),
-    QStringLiteral("Apps/Explorer/components/layout/StatusBar.qml"),
-    QStringLiteral("Apps/Explorer/components/views/FileListView.qml"),
-    QStringLiteral("Apps/Explorer/components/views/FileIconView.qml"),
-    QStringLiteral("Apps/Explorer/components/common/NavButton.qml"),
-    QStringLiteral("Apps/Explorer/components/common/FileContextMenu.qml"),
-    QStringLiteral("Apps/Explorer/FileDialog.qml"),
-    QStringLiteral("Apps/Explorer/PortalDialog.qml"),
-    QStringLiteral("Astrea/Components/qmldir"),
-    QStringLiteral("Astrea/Components/theme/Theme.qml"),
-    QStringLiteral("Astrea/Components/theme/Borealis/qmldir"),
-    QStringLiteral("Astrea/Components/theme/Borealis/Theme.qml"),
-    QStringLiteral("Astrea/Components/theme/Borealis/State.qml"),
-    QStringLiteral("Astrea/Components/theme/Borealis/Tokens.qml"),
-    QStringLiteral("Astrea/Components/theme/Borealis/Shell.qml"),
-    QStringLiteral("Astrea/Components/AppIcon.qml"),
-    QStringLiteral("Astrea/Files/qmldir"),
-    QStringLiteral("Astrea/Files/DragDropSupport.js"),
-    QStringLiteral("Astrea/Files/ui/OperationProgressCard.qml"),
-    QStringLiteral("Astrea/I18n/qmldir"),
-    QStringLiteral("Astrea/I18n/I18n.qml"),
-    QStringLiteral("Core/components/Theme.qml"),
-    QStringLiteral("Core/components/qmldir"),
-    QStringLiteral("Core/components/theme/Theme.qml"),
-    QStringLiteral("Core/components/theme/Borealis/qmldir"),
-    QStringLiteral("Core/components/theme/Borealis/Theme.qml"),
-    QStringLiteral("Features/Files/DragDropSupport.js"),
-    QStringLiteral("Features/Files/qmldir"),
-    QStringLiteral("System/i18n/I18n.qml"),
-    QStringLiteral("System/i18n/qmldir"),
-};
-
-const QStringList kRequiredDirectories {
-    QStringLiteral("Apps"),
-    QStringLiteral("Apps/Explorer"),
-    QStringLiteral("Apps/Explorer/components"),
-    QStringLiteral("Apps/Explorer/components/common"),
-    QStringLiteral("Apps/Explorer/components/layout"),
-    QStringLiteral("Apps/Explorer/components/views"),
-    QStringLiteral("Apps/Explorer/state"),
-    QStringLiteral("Astrea"),
-    QStringLiteral("Astrea/Components"),
-    QStringLiteral("Astrea/Files"),
-    QStringLiteral("Astrea/I18n"),
-    QStringLiteral("Core"),
-    QStringLiteral("Core/components"),
-    QStringLiteral("Features"),
-    QStringLiteral("Features/Files"),
-    QStringLiteral("System"),
-    QStringLiteral("System/i18n"),
-};
-
 QString absoluteCleanPath(const QString &path)
 {
-    if (path.trimmed().isEmpty()) {
+    if (path.trimmed().isEmpty())
         return {};
-    }
     return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
 }
 
-bool isRequiredFilePresent(const QString &root, const QString &relativePath)
+ExplorerDirectoryKey nativeString(const QString &value)
 {
-    const QFileInfo pathInfo(QDir(root).filePath(relativePath));
-    return pathInfo.isFile();
+    return {value.utf16(), size_t(value.size())};
 }
 
-bool isRequiredDirectoryPresent(const QString &root, const QString &relativePath)
+QString qtString(ExplorerDirectoryKey value)
 {
-    const QFileInfo pathInfo(QDir(root).filePath(relativePath));
-    return pathInfo.isDir();
-}
-
-bool isExecutablePresent(const QString &path)
-{
-    const QFileInfo pathInfo(path);
-    return pathInfo.isFile() && pathInfo.isExecutable();
-}
-
-ExplorerRuntimePaths fromCandidate(
-    const QString &candidate,
-    const QString &origin,
-    QStringList *diagnostics)
-{
-    ExplorerRuntimePaths result;
-    result.root = absoluteCleanPath(candidate);
-    if (result.root.isEmpty()) {
-        if (diagnostics != nullptr) {
-            diagnostics->append(origin + QStringLiteral(" is empty"));
-        }
-        return result;
-    }
-
-    QStringList missing;
-    for (const QString &relativePath : kRequiredFiles) {
-        if (!isRequiredFilePresent(result.root, relativePath)) {
-            missing.append(relativePath);
-        }
-    }
-    for (const QString &relativePath : kRequiredDirectories) {
-        if (!isRequiredDirectoryPresent(result.root, relativePath)) {
-            missing.append(relativePath);
-        }
-    }
-    if (!missing.isEmpty()) {
-        if (diagnostics != nullptr) {
-            diagnostics->append(
-                origin + QStringLiteral(" rejected at ") + result.root
-                + QStringLiteral("; missing: ") + missing.join(QStringLiteral(", ")));
-        }
-        result.root.clear();
-        return result;
-    }
-
-    const QDir rootDir(result.root);
-    result.explorerDirectory = rootDir.filePath(QStringLiteral("Apps/Explorer"));
-    result.explorerMainQml = rootDir.filePath(QStringLiteral("Apps/Explorer/Main.qml"));
-    result.importPaths = {
-        result.root,
-        rootDir.filePath(QStringLiteral("Apps")),
-        rootDir.filePath(QStringLiteral("Core")),
-        rootDir.filePath(QStringLiteral("Features")),
-        rootDir.filePath(QStringLiteral("System")),
-    };
-
-    const QStringList backendCandidates {
-        rootDir.filePath(QStringLiteral("Core/bridge/apps/explorer_backend")),
-        rootDir.filePath(QStringLiteral("Core/bridge/explorer_backend")),
-    };
-    for (const QString &path : backendCandidates) {
-        if (isExecutablePresent(path)) {
-            result.backendProgram = path;
-            result.backendAvailable = true;
-            break;
-        }
-    }
-
-    const QStringList optionalPaths {
-        rootDir.filePath(QStringLiteral("bin/astrea-launch")),
-    };
-    if (isExecutablePresent(optionalPaths.at(0))) {
-        result.launcherProgram = optionalPaths.at(0);
-        result.launchAvailable = true;
-    }
-
-    result.resourceRootValid = true;
-    result.valid = true;
-    result.normalRuntimeReady = result.backendAvailable && result.launchAvailable;
-    result.portalRuntimeReady = result.backendAvailable;
-    if (!result.backendAvailable && diagnostics != nullptr) {
-        diagnostics->append(
-            origin + QStringLiteral(" accepted resource root but missing executable Explorer backend"));
-    }
-    if (!result.launchAvailable && diagnostics != nullptr) {
-        diagnostics->append(
-            origin + QStringLiteral(" accepted resource root but missing executable astrea-launch"));
-    }
+    if (value.len == 0)
+        return {};
+    QString result(qsizetype(value.len), Qt::Uninitialized);
+    std::memcpy(result.data(), value.data, value.len * sizeof(uint16_t));
     return result;
 }
 
-ExplorerRuntimePaths invalidExplicitRoot(
-    const QString &value,
-    QStringList diagnostics)
+bool probePath(void *, ExplorerDirectoryKey path, uint8_t kind)
 {
-    ExplorerRuntimePaths result;
-    result.resourceRootValid = false;
-    result.diagnostics = std::move(diagnostics);
-    result.diagnostics.append(
-        QStringLiteral("ASTREA_ROOT was explicitly supplied and is invalid: ")
-        + (value.isEmpty() ? QStringLiteral("<empty>") : value));
-    return result;
+    const QFileInfo info(qtString(path));
+    switch (kind) {
+    case EXPLORER_RUNTIME_FILE:
+        return info.isFile();
+    case EXPLORER_RUNTIME_DIRECTORY:
+        return info.isDir();
+    case EXPLORER_RUNTIME_EXECUTABLE:
+        return info.isFile() && info.isExecutable();
+    default:
+        return false;
+    }
 }
 
 } // namespace
@@ -194,59 +54,43 @@ ExplorerRuntimePaths ExplorerRuntimeResolver::resolve(
     const QString &homeDirectory,
     const QProcessEnvironment &environment)
 {
-    QStringList diagnostics;
+    const bool explicitSet = environment.contains(QStringLiteral("ASTREA_ROOT"));
+    const QString supplied = environment.value(QStringLiteral("ASTREA_ROOT"));
+    const QString explicitRoot = absoluteCleanPath(supplied);
+    const QString prefix = explicitSet ? QString() : absoluteCleanPath(
+        QDir(executableDirectory).filePath(QStringLiteral("../share/Astrea")));
+    const QString development = explicitSet ? QString() : absoluteCleanPath(
+        environment.value(QStringLiteral("ASTREA_ORBIT_DEVELOPMENT_RUNTIME_ROOT")));
+    const QString user = explicitSet ? QString() : absoluteCleanPath(
+        QDir(homeDirectory).filePath(QStringLiteral(".local/share/Astrea")));
+    const ExplorerRuntimeInput input {
+        explicitSet, nativeString(supplied), nativeString(explicitRoot), nativeString(prefix),
+        nativeString(development), nativeString(user),
+    };
+    const std::unique_ptr<ExplorerRuntimeResolution, decltype(&explorer_runtime_free)> resolution(
+        explorer_runtime_resolve(&input, probePath, nullptr), &explorer_runtime_free);
+    if (!resolution)
+        qFatal("Invalid Explorer runtime resolver input");
 
-    if (environment.contains(QStringLiteral("ASTREA_ROOT"))) {
-        const QString explicitRoot = environment.value(QStringLiteral("ASTREA_ROOT"));
-        ExplorerRuntimePaths result = fromCandidate(
-            explicitRoot,
-            QStringLiteral("ASTREA_ROOT"),
-            &diagnostics);
-        if (result.valid) {
-            result.diagnostics = std::move(diagnostics);
-        } else {
-            return invalidExplicitRoot(explicitRoot, std::move(diagnostics));
-        }
-        return result;
-    }
-
-    const QString installedPrefixRoot = QDir(executableDirectory).filePath(
-        QStringLiteral("../share/Astrea"));
-    ExplorerRuntimePaths prefixInstalled = fromCandidate(
-        installedPrefixRoot,
-        QStringLiteral("installed prefix Astrea root"),
-        &diagnostics);
-    if (prefixInstalled.valid) {
-        prefixInstalled.diagnostics = std::move(diagnostics);
-        return prefixInstalled;
-    }
-
-    const QString developmentRoot = environment.value(
-        QStringLiteral("ASTREA_ORBIT_DEVELOPMENT_RUNTIME_ROOT"));
-    if (!developmentRoot.trimmed().isEmpty()) {
-        ExplorerRuntimePaths development = fromCandidate(
-            developmentRoot,
-            QStringLiteral("configured development Astrea root"),
-            &diagnostics);
-        if (development.valid) {
-            development.diagnostics = std::move(diagnostics);
-            return development;
-        }
-    }
-
-    const QString installedRoot = QDir(homeDirectory).filePath(QStringLiteral(".local/share/Astrea"));
-    ExplorerRuntimePaths installed = fromCandidate(
-        installedRoot,
-        QStringLiteral("installed Astrea root"),
-        &diagnostics);
-    if (installed.valid) {
-        installed.diagnostics = std::move(diagnostics);
-        return installed;
-    }
-
+    const auto view = explorer_runtime_view(resolution.get());
     ExplorerRuntimePaths result;
-    result.diagnostics = std::move(diagnostics);
-    result.diagnostics.append(QStringLiteral("no valid Astrea runtime root found"));
+    result.root = qtString(view.root);
+    result.explorerDirectory = qtString(view.explorer_directory);
+    result.explorerMainQml = qtString(view.main_qml);
+    result.backendProgram = qtString(view.backend);
+    result.launcherProgram = qtString(view.launcher);
+    result.valid = view.valid;
+    result.resourceRootValid = view.valid;
+    result.backendAvailable = view.backend_available;
+    result.launchAvailable = view.launch_available;
+    result.normalRuntimeReady = view.normal_ready;
+    result.portalRuntimeReady = view.portal_ready;
+    result.importPaths.reserve(qsizetype(view.import_count));
+    for (size_t i = 0; i < view.import_count; ++i)
+        result.importPaths.append(qtString(explorer_runtime_list_item(resolution.get(), false, i)));
+    result.diagnostics.reserve(qsizetype(view.diagnostic_count));
+    for (size_t i = 0; i < view.diagnostic_count; ++i)
+        result.diagnostics.append(qtString(explorer_runtime_list_item(resolution.get(), true, i)));
     return result;
 }
 

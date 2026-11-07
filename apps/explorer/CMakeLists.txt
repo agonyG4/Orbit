@@ -191,9 +191,13 @@ add_library(astrea_explorer_native_runtime STATIC
 
 target_include_directories(astrea_explorer_native_runtime PUBLIC
     src
+    "${ASTREA_EXPLORER_CORE_ROOT}/include"
 )
 
+add_dependencies(astrea_explorer_native_runtime astrea_explorer_core)
 target_link_libraries(astrea_explorer_native_runtime PUBLIC
+    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
+    ${CMAKE_DL_LIBS}
     Qt6::Core
     Qt6::Gui
     Qt6::Quick
