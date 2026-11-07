@@ -1,11 +1,37 @@
 #include "services/launch_service.h"
 
+#include "backend/backend_protocol_bridge.h"
+#include "launch_policy_core.h"
+
 #include <utility>
 
 #include <QFileInfo>
 #include <QProcess>
 
 namespace Astrea::Explorer::Native::Services {
+
+namespace {
+
+LaunchSpec makeLaunch(const QString &program, uint8_t kind, const QString &path,
+                      const QStringList &files = {}, const QStringList &urls = {})
+{
+    namespace Bridge = Backend::ProtocolBridge;
+    const Bridge::Strings encodedFiles(files);
+    const Bridge::Strings encodedUrls(urls);
+    const std::unique_ptr<ExplorerBackendArguments, decltype(&explorer_backend_arguments_free)> arguments(
+        explorer_launch_arguments(kind, Bridge::bytes(path.toUtf8()), encodedFiles.view(),
+                                  encodedUrls.view()), &explorer_backend_arguments_free);
+    if (!arguments)
+        return {};
+    QStringList args;
+    const auto count = explorer_backend_arguments_count(arguments.get());
+    args.reserve(qsizetype(count));
+    for (size_t i = 0; i < count; ++i)
+        args.append(Bridge::string(explorer_backend_argument(arguments.get(), i)));
+    return {program, args};
+}
+
+} // namespace
 
 bool LaunchSpec::isValid() const
 {
@@ -19,18 +45,12 @@ LaunchService::LaunchService(QString astreaLaunchProgram)
 
 LaunchSpec LaunchService::fileLaunch(const QString &path) const
 {
-    if (path.isEmpty()) {
-        return {};
-    }
-    return makeSpec(m_astreaLaunchProgram, {QStringLiteral("--file"), path});
+    return makeLaunch(m_astreaLaunchProgram, EXPLORER_LAUNCH_FILE, path);
 }
 
 LaunchSpec LaunchService::desktopLaunch(const QString &path) const
 {
-    if (path.isEmpty()) {
-        return {};
-    }
-    return makeSpec(m_astreaLaunchProgram, {QStringLiteral("--desktop"), path});
+    return makeLaunch(m_astreaLaunchProgram, EXPLORER_LAUNCH_DESKTOP, path);
 }
 
 LaunchSpec LaunchService::desktopLaunch(
@@ -45,60 +65,27 @@ LaunchSpec LaunchService::desktopLaunch(
     const QStringList &targetFiles,
     const QStringList &targetUrls) const
 {
-    if (desktopFile.isEmpty()) {
-        return {};
-    }
-    QStringList arguments {QStringLiteral("--desktop"), desktopFile};
-    int targetCount = 0;
-    for (const QString &path : targetFiles) {
-        if (!path.isEmpty()) {
-            arguments << QStringLiteral("--file") << path;
-            ++targetCount;
-        }
-    }
-    for (const QString &url : targetUrls) {
-        if (!url.isEmpty()) {
-            arguments << QStringLiteral("--url") << url;
-            ++targetCount;
-        }
-    }
-    if (targetCount == 0) {
-        return {};
-    }
-    return makeSpec(m_astreaLaunchProgram, arguments);
+    return makeLaunch(m_astreaLaunchProgram, EXPLORER_LAUNCH_DESKTOP_TARGETS, desktopFile, targetFiles, targetUrls);
 }
 
 LaunchSpec LaunchService::windowsLaunch(const QString &path) const
 {
-    if (path.isEmpty()) {
-        return {};
-    }
-    return makeSpec(m_astreaLaunchProgram, {QStringLiteral("--windows"), path});
+    return makeLaunch(m_astreaLaunchProgram, EXPLORER_LAUNCH_WINDOWS, path);
 }
 
 LaunchResult LaunchService::launch(const LaunchSpec &spec) const
 {
-    if (!spec.isValid()) {
-        return {false, 0, QStringLiteral("invalid_launch_spec")};
-    }
-
     const QFileInfo programInfo(spec.program);
-    if (programInfo.isAbsolute() && !programInfo.isExecutable()) {
-        return {false, 0, QStringLiteral("launcher_missing")};
-    }
+    const auto invalid = explorer_launch_error(spec.isValid(),
+        programInfo.isAbsolute() && !programInfo.isExecutable());
+    if (invalid.len != 0)
+        return {false, 0, Backend::ProtocolBridge::string(invalid)};
 
     qint64 processId = 0;
     if (!QProcess::startDetached(spec.program, spec.arguments, QString(), &processId)) {
         return {false, 0, QStringLiteral("launch_failed")};
     }
     return {true, processId, {}};
-}
-
-LaunchSpec LaunchService::makeSpec(
-    const QString &program,
-    const QStringList &arguments) const
-{
-    return {program, arguments};
 }
 
 } // namespace Astrea::Explorer::Native::Services

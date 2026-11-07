@@ -3,6 +3,7 @@
 #include <QHash>
 
 #include "backend/backend_transport.h"
+#include "backend/request_tracker.h"
 
 class QJsonObject;
 
@@ -101,12 +102,6 @@ private:
         Utility,
     };
 
-    struct PendingRequest
-    {
-        RequestKind kind = RequestKind::List;
-        int streamedProgressCount = 0;
-    };
-
     QStringList listArguments(const ListRequest &request) const;
     QStringList searchArguments(const SearchRequest &request) const;
     QStringList fileOperationArguments(const FileOperationRequest &request) const;
@@ -152,7 +147,7 @@ private:
         const QString &message) const;
 
     BackendTransport *m_transport = nullptr;
-    QHash<BackendRequestId, PendingRequest> m_pendingRequests;
+    RequestTracker m_pendingRequests = makeRequestTracker();
 };
 
 } // namespace Astrea::Explorer::Native::Backend

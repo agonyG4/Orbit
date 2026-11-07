@@ -1,5 +1,7 @@
 #include "services/directory_metrics_service.h"
 
+#include <QPointer>
+
 namespace Astrea::Explorer::Native::Services {
 
 DirectoryMetricsService::DirectoryMetricsService(
@@ -33,24 +35,32 @@ Backend::BackendRequestId DirectoryMetricsService::start(const QStringList &path
     if (paths.isEmpty()) {
         return 0;
     }
-    if (m_activeRequest != 0) {
-        const Backend::BackendRequestId oldRequest = m_activeRequest;
-        m_activeRequest = 0;
-        emit superseded(oldRequest);
-        m_client->cancel(oldRequest);
+    const auto reservation = explorer_tracker_reserve(m_requests.get(), true);
+    const QPointer<DirectoryMetricsService> self(this);
+    if (reservation.superseded != 0) {
+        emit superseded(reservation.superseded);
+        if (!self)
+            return 0;
+        m_client->cancel(reservation.superseded);
     }
+    if (!self || !explorer_tracker_reserved(m_requests.get(), reservation.epoch))
+        return 0;
     Backend::DirectoryMetricsRequest request;
     request.paths = paths;
-    const Backend::BackendRequestId requestId = m_client->directoryMetrics(request);
-    if (requestId != 0) {
-        m_activeRequest = requestId;
+    const auto id = m_client->directoryMetrics(request);
+    if (!self)
+        return 0;
+    if (!explorer_tracker_bind(m_requests.get(), reservation.epoch, id)) {
+        if (id != 0)
+            m_client->cancel(id);
+        return 0;
     }
-    return requestId;
+    return id;
 }
 
 void DirectoryMetricsService::cancel(Backend::BackendRequestId requestId)
 {
-    if (requestId == 0 || requestId != m_activeRequest) {
+    if (requestId == 0 || requestId != activeRequest()) {
         return;
     }
     m_client->cancel(requestId);
@@ -58,14 +68,14 @@ void DirectoryMetricsService::cancel(Backend::BackendRequestId requestId)
 
 Backend::BackendRequestId DirectoryMetricsService::activeRequest() const
 {
-    return m_activeRequest;
+    return explorer_tracker_active(m_requests.get());
 }
 
 void DirectoryMetricsService::handleProgress(
     Backend::BackendRequestId requestId,
     const Backend::DirectoryMetricsProgress &progress)
 {
-    if (requestId == m_activeRequest) {
+    if (requestId != 0 && requestId == activeRequest()) {
         emit this->progress(requestId, progress);
     }
 }
@@ -74,19 +84,15 @@ void DirectoryMetricsService::handleFinished(
     Backend::BackendRequestId requestId,
     const Backend::DirectoryMetricsResult &result)
 {
-    if (requestId != m_activeRequest) {
+    if (!explorer_tracker_finish(m_requests.get(), requestId))
         return;
-    }
-    m_activeRequest = 0;
     emit finished(requestId, result);
 }
 
 void DirectoryMetricsService::handleFailure(const Backend::BackendError &error)
 {
-    if (error.requestId != m_activeRequest) {
+    if (!explorer_tracker_finish(m_requests.get(), error.requestId))
         return;
-    }
-    m_activeRequest = 0;
     if (error.code == QStringLiteral("cancelled")) {
         Backend::DirectoryMetricsResult result;
         result.requestId = error.requestId;

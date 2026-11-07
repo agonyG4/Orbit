@@ -1,4 +1,7 @@
 #include "controllers/app_state_facade.h"
+#include "backend/backend_protocol_bridge.h"
+#include "launch_policy_core.h"
+#include "settings_core.h"
 #include "runtime/startup_trace.h"
 #include "runtime/thumbnail_image_provider.h"
 #include "services/file_uri_list.h"
@@ -1161,17 +1164,17 @@ void AppStateFacade::setZoomLevel(double zoomLevelValue)
 
 void AppStateFacade::increaseZoom()
 {
-    setZoomLevel(zoomLevel() + 0.1);
+    setZoomLevel(explorer_settings_zoom_step(zoomLevel(), EXPLORER_ZOOM_IN));
 }
 
 void AppStateFacade::decreaseZoom()
 {
-    setZoomLevel(zoomLevel() - 0.1);
+    setZoomLevel(explorer_settings_zoom_step(zoomLevel(), EXPLORER_ZOOM_OUT));
 }
 
 void AppStateFacade::resetZoom()
 {
-    setZoomLevel(1.0);
+    setZoomLevel(explorer_settings_zoom_step(zoomLevel(), EXPLORER_ZOOM_RESET));
 }
 
 void AppStateFacade::setZoom(double level)
@@ -1348,8 +1351,8 @@ void AppStateFacade::recordRecentAccess(
     bool isDirectory,
     const QString &fileUrl)
 {
-    if (m_recentController == nullptr || path.isEmpty() || isRecentPath(path)
-        || isTrashPath(path) || dialogActive()) {
+    if (!m_recentController || !explorer_facade_record_recent(!path.isEmpty(), isRecentPath(path),
+                                                               isTrashPath(path), dialogActive())) {
         return;
     }
 
@@ -1493,10 +1496,9 @@ void AppStateFacade::restoreSelected()
         return;
     for (const QString &path : paths) {
         DirectoryEntry entry;
-        const QString metadataPath = m_model->entryForPath(path, &entry)
-            && !entry.trashInfoPath.isEmpty()
-            ? entry.trashInfoPath
-            : trashInfoPath();
+        const bool hasRow = m_model->entryForPath(path, &entry);
+        const QString metadataPath = explorer_facade_restore_metadata(hasRow, !entry.trashInfoPath.isEmpty())
+            ? entry.trashInfoPath : trashInfoPath();
         m_filesystemService->restoreTrash(metadataPath, homePath(), {path});
     }
 }
@@ -1683,27 +1685,25 @@ void AppStateFacade::openItem(
     const QString &fileUrl)
 {
     Q_UNUSED(fileUrl);
-    if (isDirectory) {
+    const auto kind = explorer_launch_item(ProtocolBridge::bytes(path.toCaseFolded().toUtf8()), isDirectory);
+    if (kind == EXPLORER_LAUNCH_DIRECTORY) {
         navigateTo(path);
         return;
     }
-    if (m_launchService == nullptr) {
+    if (!m_launchService)
         return;
+    switch (kind) {
+    case EXPLORER_LAUNCH_DESKTOP:
+        m_launchService->launch(m_launchService->desktopLaunch(path));
+        break;
+    case EXPLORER_LAUNCH_WINDOWS:
+        if (m_windowsLaunchController)
+            m_windowsLaunchController->launch(m_launchService->windowsLaunch(path));
+        break;
+    default:
+        m_launchService->launch(m_launchService->fileLaunch(path));
+        break;
     }
-    Services::LaunchSpec spec;
-    if (path.endsWith(QStringLiteral(".desktop"), Qt::CaseInsensitive)) {
-        spec = m_launchService->desktopLaunch(path);
-    } else if (path.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)
-               || path.endsWith(QStringLiteral(".msi"), Qt::CaseInsensitive)) {
-        spec = m_launchService->windowsLaunch(path);
-        if (m_windowsLaunchController != nullptr) {
-            m_windowsLaunchController->launch(spec);
-        }
-        return;
-    } else {
-        spec = m_launchService->fileLaunch(path);
-    }
-    m_launchService->launch(spec);
 }
 
 void AppStateFacade::openFile(const QString &path)
@@ -1967,18 +1967,16 @@ bool AppStateFacade::fileMatchesDialogFilter(
     const QString &fileName,
     bool isDirectory) const
 {
-    if (isDirectory || m_dialogFilePatterns.isEmpty()) {
-        return true;
-    }
-    return std::any_of(
-        m_dialogFilePatterns.cbegin(),
-        m_dialogFilePatterns.cend(),
-        [&fileName](const QString &pattern) {
-            const QRegularExpression expression(
-                QRegularExpression::wildcardToRegularExpression(pattern),
-                QRegularExpression::CaseInsensitiveOption);
-            return expression.match(fileName).hasMatch();
-        });
+    struct Context { const QString &name; const QStringList &patterns; };
+    Context context {fileName, m_dialogFilePatterns};
+    const auto match = [](void *opaque, size_t index) {
+        const auto &input = *static_cast<const Context *>(opaque);
+        const QRegularExpression expression(
+            QRegularExpression::wildcardToRegularExpression(input.patterns.at(qsizetype(index))),
+            QRegularExpression::CaseInsensitiveOption);
+        return expression.match(input.name).hasMatch();
+    };
+    return explorer_facade_dialog_matches(isDirectory, size_t(m_dialogFilePatterns.size()), match, &context);
 }
 
 void AppStateFacade::dropFilePaths(
@@ -2002,10 +2000,11 @@ void AppStateFacade::dropFiles(
         const QUrl url = value.canConvert<QUrl>()
             ? value.toUrl()
             : QUrl(value.toString());
-        if (url.isLocalFile()) {
-            paths.append(url.toLocalFile());
-        } else if (url.scheme().isEmpty() && !value.toString().isEmpty()) {
-            paths.append(value.toString());
+        const auto text = value.toString();
+        switch (explorer_facade_drop_path(url.isLocalFile(), url.scheme().isEmpty(), !text.isEmpty())) {
+        case EXPLORER_DROP_LOCAL: paths.append(url.toLocalFile()); break;
+        case EXPLORER_DROP_TEXT: paths.append(text); break;
+        default: break;
         }
     }
     dropFilePaths(paths, destination, mode);

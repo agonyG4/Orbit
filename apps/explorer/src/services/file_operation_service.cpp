@@ -30,15 +30,13 @@ Backend::BackendRequestId FileOperationService::start(
     const Backend::FileOperationRequest &request)
 {
     const Backend::BackendRequestId requestId = m_client->fileOperation(request);
-    if (requestId != 0) {
-        m_activeRequests.insert(requestId);
-    }
+    explorer_tracker_insert(m_requests.get(), requestId, 0);
     return requestId;
 }
 
 void FileOperationService::cancel(Backend::BackendRequestId requestId)
 {
-    if (!m_activeRequests.contains(requestId)) {
+    if (!explorer_tracker_request(m_requests.get(), requestId, EXPLORER_REQUEST_PEEK).found) {
         return;
     }
     m_client->cancel(requestId);
@@ -48,7 +46,7 @@ void FileOperationService::handleProgress(
     Backend::BackendRequestId requestId,
     const Backend::FileOperationProgress &progress)
 {
-    if (m_activeRequests.contains(requestId)) {
+    if (explorer_tracker_request(m_requests.get(), requestId, EXPLORER_REQUEST_PEEK).found) {
         emit this->progress(requestId, progress);
     }
 }
@@ -57,7 +55,7 @@ void FileOperationService::handleFinished(
     Backend::BackendRequestId requestId,
     const Backend::FileOperationResult &result)
 {
-    if (!m_activeRequests.remove(requestId)) {
+    if (!explorer_tracker_request(m_requests.get(), requestId, EXPLORER_REQUEST_TAKE).found) {
         return;
     }
     emit finished(requestId, result);
@@ -65,7 +63,7 @@ void FileOperationService::handleFinished(
 
 void FileOperationService::handleFailure(const Backend::BackendError &error)
 {
-    if (!m_activeRequests.remove(error.requestId)) {
+    if (!explorer_tracker_request(m_requests.get(), error.requestId, EXPLORER_REQUEST_TAKE).found) {
         return;
     }
     emit failed(error);

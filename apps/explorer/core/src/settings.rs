@@ -114,6 +114,15 @@ pub unsafe extern "C" fn explorer_settings_compare(
     SettingsChange { zoom, changed }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_settings_zoom_step(current: f64, operation: u8) -> f64 {
+    match operation {
+        1 => current + 0.1,
+        2 => current - 0.1,
+        _ => DEFAULT_ZOOM,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

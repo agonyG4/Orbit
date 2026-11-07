@@ -1,6 +1,7 @@
 #pragma once
 
 #include "backend/rust_backend_client.h"
+#include "backend/request_tracker.h"
 
 namespace Astrea::Explorer::Native::Services {
 
@@ -37,7 +38,7 @@ private slots:
 
 private:
     Backend::IRustBackendClient *m_client = nullptr;
-    Backend::BackendRequestId m_activeRequest = 0;
+    Backend::RequestTracker m_requests = Backend::makeRequestTracker();
 };
 
 } // namespace Astrea::Explorer::Native::Services

@@ -73,6 +73,14 @@ image.
   and native filesystem probes, then uses the selected QML import paths.
   Rust owns the portal chooser's request lifetime and selection rules. Qt
   projects the dialog state and checks the selected paths on the filesystem.
+  Rust handles search state, readiness decisions and recent projection order.
+  It also owns thumbnail scan bounds, eligibility, scheduling, ranking and
+  decoded-cache keys and admission. Qt enumerates storage, decodes images,
+  and retains the decoded image cache. Favorite drag transactions keep their
+  active identity in Rust while Qt moves and restores model rows.
+  Launch arguments, wallpaper provider selection, utility request routing,
+  request tracking and startup language fallback are Rust policies. Qt
+  dispatches processes, reads catalog files and emits the resulting signals.
   Preview queues, selected-file priority, batch limits, in-flight generations,
   source-version suppression and retry deadlines belong to the Rust preview
   core. Qt supplies current rows and time, runs timers/backend requests and

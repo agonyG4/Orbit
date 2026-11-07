@@ -1,5 +1,8 @@
 #include "services/filesystem_service.h"
 
+#include "backend/backend_protocol_bridge.h"
+#include "filesystem_requests_core.h"
+
 namespace Astrea::Explorer::Native::Services {
 
 using namespace Astrea::Explorer::Native::Backend;
@@ -15,10 +18,8 @@ FilesystemService::FilesystemService(IRustBackendClient *client, QObject *parent
         &IRustBackendClient::utilityReady,
         this,
         [this](BackendRequestId requestId, const UtilityResult &result) {
-            if (!m_pending.contains(requestId)) {
+            if (!explorer_tracker_request(m_pending.get(), requestId, EXPLORER_REQUEST_TAKE).found)
                 return;
-            }
-            m_pending.remove(requestId);
             emit operationFinished(result);
         },
         Qt::QueuedConnection);
@@ -27,16 +28,14 @@ FilesystemService::FilesystemService(IRustBackendClient *client, QObject *parent
         &IRustBackendClient::failed,
         this,
         [this](const BackendError &error) {
-            const auto pending = m_pending.constFind(error.requestId);
-            if (pending == m_pending.constEnd()) {
+            const auto pending = explorer_tracker_request(m_pending.get(), error.requestId, EXPLORER_REQUEST_TAKE);
+            if (!pending.found)
                 return;
-            }
             UtilityResult result;
             result.requestId = error.requestId;
-            result.operation = pending.value();
+            result.operation = ProtocolBridge::string(explorer_filesystem_operation(pending.kind));
             result.errorCode = error.code;
             result.errorMessage = error.message;
-            m_pending.remove(error.requestId);
             emit operationFinished(result);
         },
         Qt::QueuedConnection);
@@ -46,51 +45,51 @@ BackendRequestId FilesystemService::createFolder(
     const QString &basePath,
     const QString &name)
 {
-    return request(QStringLiteral("create-folder"), {basePath, name});
+    return request(EXPLORER_FS_CREATE, {basePath, name});
 }
 
 BackendRequestId FilesystemService::renamePath(
     const QString &sourcePath,
     const QString &newName)
 {
-    return request(QStringLiteral("rename"), {sourcePath, newName});
+    return request(EXPLORER_FS_RENAME, {sourcePath, newName});
 }
 
 BackendRequestId FilesystemService::suggestDirectories(
     const QString &basePath,
     const QString &prefix)
 {
-    return request(QStringLiteral("suggest-dirs"), {basePath, prefix});
+    return request(EXPLORER_FS_SUGGEST, {basePath, prefix});
 }
 
 BackendRequestId FilesystemService::checkExecutable(const QString &program)
 {
-    return request(QStringLiteral("which"), {program});
+    return request(EXPLORER_FS_WHICH, {program});
 }
 
 BackendRequestId FilesystemService::properties(const QString &path)
 {
-    return request(QStringLiteral("properties"), {path});
+    return request(EXPLORER_FS_PROPERTIES, {path});
 }
 
 BackendRequestId FilesystemService::createDesktopShortcut(const QString &path)
 {
-    return request(QStringLiteral("create-desktop-shortcut"), {path});
+    return request(EXPLORER_FS_SHORTCUT, {path});
 }
 
 BackendRequestId FilesystemService::networkMountProbe(const QString &rootPath)
 {
-    return request(QStringLiteral("network-mount-probe"), {rootPath});
+    return request(EXPLORER_FS_NETWORK_PROBE, {rootPath});
 }
 
 BackendRequestId FilesystemService::installAppImage(const QString &path)
 {
-    return request(QStringLiteral("install-appimage"), {path});
+    return request(EXPLORER_FS_APPIMAGE, {path});
 }
 
 BackendRequestId FilesystemService::networkMount(const QString &address)
 {
-    return request(QStringLiteral("network-mount"), {address});
+    return request(EXPLORER_FS_NETWORK_MOUNT, {address});
 }
 
 BackendRequestId FilesystemService::trash(
@@ -98,9 +97,7 @@ BackendRequestId FilesystemService::trash(
     const QString &trashInfo,
     const QStringList &paths)
 {
-    QStringList arguments {trashFiles, trashInfo};
-    arguments.append(paths);
-    return request(QStringLiteral("trash"), arguments);
+    return request(EXPLORER_FS_TRASH, {trashFiles, trashInfo}, paths);
 }
 
 BackendRequestId FilesystemService::restoreTrash(
@@ -108,39 +105,42 @@ BackendRequestId FilesystemService::restoreTrash(
     const QString &fallbackDirectory,
     const QStringList &paths)
 {
-    QStringList arguments {trashInfo, fallbackDirectory};
-    arguments.append(paths);
-    return request(QStringLiteral("restore-trash"), arguments);
+    return request(EXPLORER_FS_RESTORE, {trashInfo, fallbackDirectory}, paths);
 }
 
 BackendRequestId FilesystemService::emptyTrash(
     const QString &trashFiles,
     const QString &trashInfo)
 {
-    return request(QStringLiteral("empty-trash"), {trashFiles, trashInfo});
+    return request(EXPLORER_FS_EMPTY, {trashFiles, trashInfo});
 }
 
 BackendRequestId FilesystemService::deletePermanently(
     const QStringList &paths,
     const QStringList &metadataPaths)
 {
-    QStringList arguments = paths;
-    if (!metadataPaths.isEmpty()) {
-        arguments.append(QStringLiteral("--metadata"));
-        arguments.append(metadataPaths);
-    }
-    return request(QStringLiteral("delete-permanently"), arguments);
+    return request(EXPLORER_FS_DELETE, {}, paths, metadataPaths);
 }
 
 BackendRequestId FilesystemService::request(
-    const QString &operation,
-    const QStringList &arguments)
+    uint8_t kind, const QStringList &fixed, const QStringList &paths, const QStringList &metadata)
 {
+    const ProtocolBridge::Strings encodedFixed(fixed);
+    const ProtocolBridge::Strings encodedPaths(paths);
+    const ProtocolBridge::Strings encodedMetadata(metadata);
+    const std::unique_ptr<ExplorerBackendArguments, decltype(&explorer_backend_arguments_free)> args(
+        explorer_filesystem_arguments(kind, encodedFixed.view(), encodedPaths.view(), encodedMetadata.view()),
+        &explorer_backend_arguments_free);
+    if (!args)
+        return 0;
     UtilityRequest request;
-    request.operation = operation;
-    request.arguments = arguments;
-    const BackendRequestId requestId = m_client->utility(request);
-    m_pending.insert(requestId, operation);
+    request.operation = ProtocolBridge::string(explorer_filesystem_operation(kind));
+    const auto count = explorer_backend_arguments_count(args.get());
+    request.arguments.reserve(qsizetype(count));
+    for (size_t i = 0; i < count; ++i)
+        request.arguments.append(ProtocolBridge::string(explorer_backend_argument(args.get(), i)));
+    const auto requestId = m_client->utility(request);
+    explorer_tracker_insert(m_pending.get(), requestId, kind);
     return requestId;
 }
 

@@ -3,6 +3,7 @@
 #include <QSet>
 
 #include "backend/rust_backend_client.h"
+#include "backend/request_tracker.h"
 
 namespace Astrea::Explorer::Native::Services {
 
@@ -38,7 +39,7 @@ private slots:
 
 private:
     Backend::IRustBackendClient *m_client = nullptr;
-    QSet<Backend::BackendRequestId> m_activeRequests;
+    Backend::RequestTracker m_requests = Backend::makeRequestTracker();
 };
 
 } // namespace Astrea::Explorer::Native::Services

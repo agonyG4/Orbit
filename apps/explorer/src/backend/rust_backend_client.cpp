@@ -1,6 +1,7 @@
 #include "backend/rust_backend_client.h"
 
 #include "backend/backend_protocol_bridge.h"
+#include "backend/backend_json_bridge.h"
 #include "backend_rows_core.h"
 #include "backend_events_core.h"
 #include "backend_utility_core.h"
@@ -169,41 +170,6 @@ ArchiveCapability projectCapability(const ExplorerBackendEvents *events, size_t 
     return result;
 }
 
-QJsonValue projectUtility(const ExplorerBackendUtility *decoded, size_t index,
-                          ExplorerBackendUtilityNode node)
-{
-    switch (node.kind) {
-    case EXPLORER_UTILITY_BOOL:
-        return bool(node.integer);
-    case EXPLORER_UTILITY_INTEGER:
-        return QJsonValue(qint64(node.integer));
-    case EXPLORER_UTILITY_NUMBER:
-        return node.number;
-    case EXPLORER_UTILITY_STRING:
-        return ProtocolBridge::string(node.string);
-    case EXPLORER_UTILITY_ARRAY: {
-        QJsonArray result;
-        for (size_t i = index + 1; i < node.end;) {
-            const auto child = explorer_backend_utility_node(decoded, i);
-            result.append(projectUtility(decoded, i, child));
-            i = child.end;
-        }
-        return result;
-    }
-    case EXPLORER_UTILITY_OBJECT: {
-        QJsonObject result;
-        for (size_t i = index + 1; i < node.end;) {
-            const auto child = explorer_backend_utility_node(decoded, i);
-            result.insert(ProtocolBridge::string(child.key), projectUtility(decoded, i, child));
-            i = child.end;
-        }
-        return result;
-    }
-    default:
-        return QJsonValue();
-    }
-}
-
 } // namespace
 
 IRustBackendClient::IRustBackendClient(QObject *parent)
@@ -230,14 +196,11 @@ RustBackendClient::RustBackendClient(BackendTransport *transport, QObject *paren
         &BackendTransport::completed,
         this,
         [this](BackendRequestId requestId, const QByteArray &payload) {
-            const auto pending = m_pendingRequests.find(requestId);
-            if (pending == m_pendingRequests.end()) {
+            const auto pending = explorer_tracker_request(m_pendingRequests.get(), requestId, EXPLORER_REQUEST_TAKE);
+            if (!pending.found)
                 return;
-            }
-
-            const RequestKind kind = pending->kind;
-            const int streamedProgressCount = pending->streamedProgressCount;
-            m_pendingRequests.erase(pending);
+            const auto kind = static_cast<RequestKind>(pending.kind);
+            const int streamedProgressCount = pending.progress;
 
             if (kind == RequestKind::Devices) {
                 BackendError error;
@@ -355,14 +318,11 @@ RustBackendClient::RustBackendClient(BackendTransport *transport, QObject *paren
         [this](
             BackendRequestId requestId,
             const BackendTransportError &transportError) {
-            const auto pending = m_pendingRequests.find(requestId);
-            if (pending == m_pendingRequests.end()) {
+            const auto pending = explorer_tracker_request(m_pendingRequests.get(), requestId, EXPLORER_REQUEST_TAKE);
+            if (!pending.found)
                 return;
-            }
-
-            const RequestKind kind = pending->kind;
-            const int streamedProgressCount = pending->streamedProgressCount;
-            m_pendingRequests.erase(pending);
+            const auto kind = static_cast<RequestKind>(pending.kind);
+            const int streamedProgressCount = pending.progress;
 
             if (kind == RequestKind::FileOperation && !transportError.stdoutData.isEmpty()) {
                 BackendError decodeError;
@@ -411,35 +371,35 @@ void RustBackendClient::handleStreamed(
     BackendRequestId requestId,
     const QByteArray &payload)
 {
-    auto pending = m_pendingRequests.find(requestId);
-    if (pending == m_pendingRequests.end()
-        || (pending->kind != RequestKind::FileOperation
-            && pending->kind != RequestKind::ArchiveOperation
-            && pending->kind != RequestKind::DirectoryMetrics)) {
+    const auto pending = explorer_tracker_request(m_pendingRequests.get(), requestId, EXPLORER_REQUEST_PEEK);
+    if (!pending.found)
         return;
-    }
+    const auto kind = static_cast<RequestKind>(pending.kind);
+    if (kind != RequestKind::FileOperation && kind != RequestKind::ArchiveOperation
+        && kind != RequestKind::DirectoryMetrics)
+        return;
 
-    if (pending->kind == RequestKind::DirectoryMetrics) {
+    if (kind == RequestKind::DirectoryMetrics) {
         const auto decoded = metrics(payload, true);
         const auto view = explorer_backend_metrics_view(decoded.get());
         if (view.error.len != 0) {
-            m_pendingRequests.erase(pending);
+            explorer_tracker_request(m_pendingRequests.get(), requestId, EXPLORER_REQUEST_TAKE);
             emit failed(makeDecodeError(requestId, ProtocolBridge::string(view.error)));
         } else if (view.progress_count != 0) {
-            ++pending->streamedProgressCount;
+            explorer_tracker_request(m_pendingRequests.get(), requestId, EXPLORER_REQUEST_PROGRESS);
             emit directoryMetricsProgress(requestId, metricsProgress(requestId, decoded.get(), view, 0));
         }
         return;
     }
 
-    const bool archive = pending->kind == RequestKind::ArchiveOperation;
+    const bool archive = kind == RequestKind::ArchiveOperation;
     const auto decoded = events(payload, archive, true);
     const auto view = explorer_backend_events_view(decoded.get());
     if (view.error.len != 0) {
-        m_pendingRequests.erase(pending);
+        explorer_tracker_request(m_pendingRequests.get(), requestId, EXPLORER_REQUEST_TAKE);
         emit failed(makeDecodeError(requestId, ProtocolBridge::string(view.error)));
     } else if (view.progress_count != 0) {
-        ++pending->streamedProgressCount;
+        explorer_tracker_request(m_pendingRequests.get(), requestId, EXPLORER_REQUEST_PROGRESS);
         if (archive)
             emit archiveOperationProgress(requestId, projectArchiveProgress(decoded.get(), 0, requestId));
         else
@@ -450,21 +410,21 @@ void RustBackendClient::handleStreamed(
 BackendRequestId RustBackendClient::list(const ListRequest &request)
 {
     const BackendRequestId requestId = m_transport->start(listArguments(request));
-    m_pendingRequests.insert(requestId, PendingRequest {RequestKind::List});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::List));
     return requestId;
 }
 
 BackendRequestId RustBackendClient::search(const SearchRequest &request)
 {
     const BackendRequestId requestId = m_transport->start(searchArguments(request));
-    m_pendingRequests.insert(requestId, PendingRequest {RequestKind::Search});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::Search));
     return requestId;
 }
 
 BackendRequestId RustBackendClient::devices()
 {
     const BackendRequestId requestId = m_transport->start(ProtocolBridge::command(EXPLORER_BACKEND_DEVICES));
-    m_pendingRequests.insert(requestId, PendingRequest {RequestKind::Devices});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::Devices));
     return requestId;
 }
 
@@ -472,7 +432,7 @@ BackendRequestId RustBackendClient::mount(const QString &devicePath)
 {
     const BackendRequestId requestId = m_transport->start(
         ProtocolBridge::command(EXPLORER_BACKEND_MOUNT, {devicePath}));
-    m_pendingRequests.insert(requestId, PendingRequest {RequestKind::DeviceOperation});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::DeviceOperation));
     return requestId;
 }
 
@@ -480,7 +440,7 @@ BackendRequestId RustBackendClient::unmount(const QString &devicePath)
 {
     const BackendRequestId requestId = m_transport->start(
         ProtocolBridge::command(EXPLORER_BACKEND_UNMOUNT, {devicePath}));
-    m_pendingRequests.insert(requestId, PendingRequest {RequestKind::DeviceOperation});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::DeviceOperation));
     return requestId;
 }
 
@@ -488,14 +448,14 @@ BackendRequestId RustBackendClient::remount(const QString &devicePath)
 {
     const BackendRequestId requestId = m_transport->start(
         ProtocolBridge::command(EXPLORER_BACKEND_REMOUNT, {devicePath}));
-    m_pendingRequests.insert(requestId, PendingRequest {RequestKind::DeviceOperation});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::DeviceOperation));
     return requestId;
 }
 
 BackendRequestId RustBackendClient::fileOperation(const FileOperationRequest &request)
 {
     const BackendRequestId requestId = m_transport->start(fileOperationArguments(request));
-    m_pendingRequests.insert(requestId, PendingRequest {RequestKind::FileOperation});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::FileOperation));
     return requestId;
 }
 
@@ -504,27 +464,27 @@ BackendRequestId RustBackendClient::archiveOperation(const ArchiveOperationReque
     const BackendRequestId requestId = m_transport->start(
         archiveOperationArguments(request),
         request.password.toUtf8());
-    m_pendingRequests.insert(requestId, {RequestKind::ArchiveOperation, 0});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::ArchiveOperation));
     return requestId;
 }
 
 BackendRequestId RustBackendClient::directoryMetrics(const DirectoryMetricsRequest &request)
 {
     const BackendRequestId requestId = m_transport->start(directoryMetricsArguments(request));
-    m_pendingRequests.insert(requestId, PendingRequest {RequestKind::DirectoryMetrics});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::DirectoryMetrics));
     return requestId;
 }
 
 BackendRequestId RustBackendClient::utility(const UtilityRequest &request)
 {
     const BackendRequestId requestId = m_transport->start(utilityArguments(request));
-    m_pendingRequests.insert(requestId, PendingRequest {RequestKind::Utility});
+    explorer_tracker_insert(m_pendingRequests.get(), requestId, uint8_t(RequestKind::Utility));
     return requestId;
 }
 
 void RustBackendClient::cancel(BackendRequestId requestId)
 {
-    if (!m_pendingRequests.contains(requestId)) {
+    if (!explorer_tracker_request(m_pendingRequests.get(), requestId, EXPLORER_REQUEST_PEEK).found) {
         return;
     }
     m_transport->cancel(requestId);
@@ -761,7 +721,7 @@ UtilityResult RustBackendClient::decodeUtility(
         return {};
     }
     const auto root = explorer_backend_utility_node(decoded.get(), 0);
-    const auto object = projectUtility(decoded.get(), 0, root).toObject();
+    const auto object = ProtocolBridge::projectJson(decoded.get(), 0, root).toObject();
     UtilityResult result;
     result.requestId = requestId;
     result.operation = object.value(QStringLiteral("operation")).toString();

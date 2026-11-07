@@ -25,6 +25,9 @@
 #include <QQuickWindow>
 
 #include "backend/persistent_worker_transport.h"
+#include "backend/backend_protocol_bridge.h"
+#include "backend/backend_json_bridge.h"
+#include "i18n_core.h"
 #include "backend/rust_backend_client.h"
 #include "controllers/app_state_facade.h"
 #include "controllers/archive_controller.h"
@@ -120,33 +123,10 @@ void traceNavigationFrames(
     }
 }
 
-QVariantMap readJsonMap(const QString &path)
+QByteArray readCatalog(const QString &path)
 {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
-    return document.isObject() ? document.object().toVariantMap() : QVariantMap{};
-}
-
-QString configuredLanguage(const QString &configRoot)
-{
-    const QString configPath = QDir(configRoot).filePath(
-        QStringLiteral("AstreaOS/system/settings.json"));
-    const QVariantMap settings = readJsonMap(configPath);
-    const QStringList keys = {
-        QStringLiteral("language"),
-        QStringLiteral("locale"),
-        QStringLiteral("ui_language"),
-        QStringLiteral("lang")};
-    for (const QString &key : keys) {
-        QString value = settings.value(key).toString().trimmed();
-        if (!value.isEmpty()) {
-            return value.replace(QLatin1Char('-'), QLatin1Char('_'));
-        }
-    }
-    return QStringLiteral("en_US");
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
 struct I18nContext final {
@@ -158,36 +138,31 @@ struct I18nContext final {
 
 I18nContext loadI18nContext(const QString &runtimeRoot)
 {
-    const QString catalogRoot = QDir(runtimeRoot).filePath(QStringLiteral("System/i18n"));
-    const QVariantMap fallbackStrings = readJsonMap(
-        QDir(catalogRoot).filePath(QStringLiteral("en_US.json")));
-    QString language = configuredLanguage(
-        QStandardPaths::writableLocation(QStandardPaths::ConfigLocation));
-    const QStringList catalogs = QDir(catalogRoot).entryList(
-        {QStringLiteral("*.json")}, QDir::Files);
-    QString matchedLanguage;
-    for (const QString &catalog : catalogs) {
-        const QString candidate = QFileInfo(catalog).completeBaseName();
-        if (candidate.compare(language, Qt::CaseInsensitive) == 0) {
-            matchedLanguage = candidate;
-            break;
-        }
-    }
-    if (matchedLanguage.isEmpty()) {
-        matchedLanguage = QStringLiteral("en_US");
-    }
-    QVariantMap strings = readJsonMap(
-        QDir(catalogRoot).filePath(matchedLanguage + QStringLiteral(".json")));
-    if (strings.isEmpty() && matchedLanguage != QStringLiteral("en_US")) {
-        matchedLanguage = QStringLiteral("en_US");
-        strings = fallbackStrings;
-    }
-
-    QVariantMap messages = fallbackStrings;
-    for (auto it = strings.cbegin(); it != strings.cend(); ++it) {
-        messages.insert(it.key(), it.value());
-    }
-    return {matchedLanguage, strings, fallbackStrings, messages};
+    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+    using Buffer = std::unique_ptr<ExplorerBackendBuffer, decltype(&explorer_backend_buffer_free)>;
+    const QDir catalogRoot(QDir(runtimeRoot).filePath(QStringLiteral("System/i18n")));
+    const QDir configRoot(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation));
+    const auto config = readCatalog(configRoot.filePath(QStringLiteral("AstreaOS/system/settings.json")));
+    QStringList names;
+    for (const auto &file : catalogRoot.entryList({QStringLiteral("*.json")}, QDir::Files))
+        names.append(QFileInfo(file).completeBaseName());
+    const Bridge::Strings candidates(names);
+    const Buffer selected(explorer_i18n_language(Bridge::bytes(config), candidates.view()),
+                          &explorer_backend_buffer_free);
+    const auto language = explorer_backend_buffer_view(selected.get());
+    const auto fallback = readCatalog(catalogRoot.filePath(QStringLiteral("en_US.json")));
+    const auto name = Bridge::string(language);
+    const auto primary = name == QStringLiteral("en_US") ? fallback
+        : readCatalog(catalogRoot.filePath(name + QStringLiteral(".json")));
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> decoded(
+        explorer_i18n_catalogs(language, Bridge::bytes(primary), Bridge::bytes(fallback)),
+        &explorer_backend_utility_free);
+    const auto projection = Bridge::projectJson(decoded.get(), 0,
+        explorer_backend_utility_node(decoded.get(), 0)).toObject();
+    return {projection.value(QStringLiteral("language")).toString(),
+            projection.value(QStringLiteral("strings")).toObject().toVariantMap(),
+            projection.value(QStringLiteral("fallback")).toObject().toVariantMap(),
+            projection.value(QStringLiteral("messages")).toObject().toVariantMap()};
 }
 }
 

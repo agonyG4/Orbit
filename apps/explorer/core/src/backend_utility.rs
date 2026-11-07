@@ -50,9 +50,13 @@ fn decode(input: &[u8]) -> Result<Utility, String> {
     if !value["ok"].is_boolean() || !value["operation"].is_string() {
         return Err("utility result has incompatible fields".into());
     }
+    Ok(from_value(value))
+}
+
+pub(crate) fn from_value(value: Value) -> Utility {
     let mut decoded = Utility::default();
     flatten(&mut decoded.nodes, String::new(), value);
-    Ok(decoded)
+    decoded
 }
 
 #[repr(C)]

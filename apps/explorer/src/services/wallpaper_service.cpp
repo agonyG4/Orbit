@@ -2,6 +2,9 @@
 
 #include <QStandardPaths>
 
+#include "launch_policy_core.h"
+#include "backend/backend_protocol_bridge.h"
+
 namespace Astrea::Explorer::Native::Services {
 
 WallpaperService::WallpaperService(QObject *parent)
@@ -12,17 +15,17 @@ WallpaperService::WallpaperService(QObject *parent)
 quint64 WallpaperService::apply(const QString &path)
 {
     const quint64 requestId = m_nextRequest++;
-    const QString program = !QStandardPaths::findExecutable(QStringLiteral("awww")).isEmpty()
-        ? QStringLiteral("awww")
-        : QStringLiteral("swww");
-    const QString resolved = QStandardPaths::findExecutable(program);
-    if (resolved.isEmpty()) {
+    const QString awww = QStandardPaths::findExecutable(QStringLiteral("awww"));
+    const QString swww = awww.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("swww")) : QString();
+    const auto provider = explorer_wallpaper_provider(!awww.isEmpty(), !swww.isEmpty());
+    const QString &resolved = provider == EXPLORER_WALLPAPER_AWWW ? awww : swww;
+    if (provider == EXPLORER_WALLPAPER_NONE) {
         emit finished(requestId, false, QStringLiteral("no supported wallpaper command is installed"));
         return requestId;
     }
     auto *process = new QProcess(this);
     process->setProgram(resolved);
-    process->setArguments({QStringLiteral("img"), path});
+    process->setArguments({Backend::ProtocolBridge::string(explorer_wallpaper_subcommand()), path});
     process->setProcessChannelMode(QProcess::SeparateChannels);
     m_active.insert(requestId, {process});
     connect(process, &QProcess::errorOccurred, this, [this, requestId](QProcess::ProcessError) {
@@ -37,7 +40,7 @@ quint64 WallpaperService::apply(const QString &path)
         auto it = m_active.find(requestId);
         if (it == m_active.end()) return;
         const QString error = QString::fromUtf8(it->process->readAllStandardError()).trimmed();
-        const bool ok = status == QProcess::NormalExit && exitCode == 0;
+        const bool ok = explorer_wallpaper_exit(status == QProcess::NormalExit, exitCode);
         it->process->deleteLater();
         m_active.erase(it);
         emit finished(requestId, ok, ok ? QString() : (error.isEmpty() ? QStringLiteral("wallpaper command failed") : error));

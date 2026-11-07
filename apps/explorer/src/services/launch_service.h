@@ -36,8 +36,6 @@ public:
     LaunchResult launch(const LaunchSpec &spec) const;
 
 private:
-    LaunchSpec makeSpec(const QString &program, const QStringList &arguments) const;
-
     QString m_astreaLaunchProgram;
 };
 

@@ -51,12 +51,11 @@ signals:
         const Astrea::Explorer::Native::Backend::UtilityResult &result);
 
 private:
-    Backend::BackendRequestId request(
-        const QString &operation,
-        const QStringList &arguments);
+    Backend::BackendRequestId request(uint8_t kind, const QStringList &fixed = {},
+                                      const QStringList &paths = {}, const QStringList &metadata = {});
 
     Backend::IRustBackendClient *m_client = nullptr;
-    QHash<Backend::BackendRequestId, QString> m_pending;
+    Backend::RequestTracker m_pending = Backend::makeRequestTracker();
 };
 
 } // namespace Astrea::Explorer::Native::Services

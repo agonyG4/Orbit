@@ -40,6 +40,8 @@ typedef struct ExplorerSettingsChange {
 ExplorerSettingsView explorer_settings_defaults(void);
 ExplorerSettingsChange explorer_settings_compare(const ExplorerSettingsView *before,
                                                  const ExplorerSettingsView *after);
+enum ExplorerZoomStep { EXPLORER_ZOOM_RESET, EXPLORER_ZOOM_IN, EXPLORER_ZOOM_OUT };
+double explorer_settings_zoom_step(double current, uint8_t operation);
 #ifdef __cplusplus
 }
 #endif

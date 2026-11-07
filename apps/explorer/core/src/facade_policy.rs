@@ -321,6 +321,52 @@ pub unsafe extern "C" fn explorer_facade_trash_has_metadata(
         .any(|path| path.len != 0)
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_facade_record_recent(
+    has_path: bool,
+    recent: bool,
+    trash: bool,
+    dialog: bool,
+) -> bool {
+    has_path && !recent && !trash && !dialog
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_facade_restore_metadata(has_row: bool, has_metadata: bool) -> bool {
+    has_row && has_metadata
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_facade_drop_path(
+    local_url: bool,
+    no_scheme: bool,
+    has_text: bool,
+) -> u8 {
+    if local_url {
+        1
+    } else if no_scheme && has_text {
+        2
+    } else {
+        0
+    }
+}
+
+type DialogMatch = unsafe extern "C" fn(*mut std::ffi::c_void, usize) -> bool;
+
+/// # Safety
+/// The matcher runs synchronously and must not unwind across the ABI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_matches(
+    is_directory: bool,
+    count: usize,
+    matcher: Option<DialogMatch>,
+    context: *mut std::ffi::c_void,
+) -> bool {
+    is_directory
+        || count == 0
+        || matcher.is_some_and(|matcher| (0..count).any(|i| unsafe { matcher(context, i) }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -51,6 +51,13 @@ uint8_t explorer_facade_trash_completion(const uint8_t *data, size_t len);
 bool explorer_facade_trash_item_completed(const uint8_t *data, size_t len);
 uint8_t explorer_facade_trash_action(bool in_trash, bool restore, bool has_selection);
 bool explorer_facade_trash_has_metadata(const ExplorerDirectoryKey *paths, size_t count);
+bool explorer_facade_record_recent(bool has_path, bool recent, bool trash, bool dialog);
+bool explorer_facade_restore_metadata(bool has_row, bool has_metadata);
+enum ExplorerFacadeDropPath { EXPLORER_DROP_NONE, EXPLORER_DROP_LOCAL, EXPLORER_DROP_TEXT };
+uint8_t explorer_facade_drop_path(bool local_url, bool no_scheme, bool has_text);
+typedef bool (*ExplorerDialogMatch)(void *context, size_t index);
+bool explorer_facade_dialog_matches(bool is_directory, size_t count,
+                                    ExplorerDialogMatch matcher, void *context);
 #ifdef __cplusplus
 }
 #endif
