@@ -10,6 +10,7 @@ mod directory_cache;
 mod directory_cache_ffi;
 mod directory_index;
 mod directory_index_ffi;
+mod facade_policy;
 mod favorites;
 mod favorites_ffi;
 mod ffi;
@@ -31,6 +32,7 @@ mod thumbnail_policy_ffi;
 pub use thumbnail_policy_ffi::*;
 
 pub use desktop_ffi::*;
+pub use facade_policy::*;
 pub use favorites_ffi::*;
 pub use ffi::*;
 pub use navigation_ffi::*;

@@ -7,6 +7,9 @@
 #include <QVariant>
 #include <QVariantList>
 #include <QStringList>
+#include <memory>
+
+#include "facade_policy_core.h"
 
 #include "backend/backend_types.h"
 #include "runtime/explorer_runtime_paths.h"
@@ -632,15 +635,7 @@ private:
     bool m_dialogActive = false;
     QString m_dialogMode {QStringLiteral("browse")};
     QStringList m_dialogFilePatterns;
-    BackendRequestId m_directoryMetricsRequestId = 0;
-    bool m_directoryMetricsRunning = false;
-    QString m_directoryMetricsState;
-    qint64 m_directoryMetricsBytes = 0;
-    qint64 m_directoryMetricsFileCount = 0;
-    qint64 m_directoryMetricsDirectoryCount = 0;
-    qint64 m_directoryMetricsUnreadableCount = 0;
-    qint64 m_directoryMetricsScannedEntryCount = 0;
-    QString m_directoryMetricsError;
+    std::unique_ptr<ExplorerFacadeMetrics, decltype(&explorer_facade_metrics_free)> m_metrics;
 };
 
 } // namespace Astrea::Explorer::Native::Backend

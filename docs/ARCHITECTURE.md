@@ -48,6 +48,10 @@ image.
   visible metadata queue, deduplicates paths and reserves one bounded batch at
   a time. Qt reads the model, runs timers, calls the backend and applies accepted
   responses.
+  The facade uses Rust for directory metrics state and stale event filtering,
+  and for trash view recognition, operation routing and completion policy. Qt
+  reads native paths and selected rows, dispatches service calls and emits
+  property notifications.
   Preview queues, selected-file priority, batch limits, in-flight generations,
   source-version suppression and retry deadlines belong to the Rust preview
   core. Qt supplies current rows and time, runs timers/backend requests and

@@ -1,3 +1,4 @@
+#include <utility>
 #include <functional>
 #include <QJsonDocument>
 #include <QTemporaryDir>
@@ -53,11 +54,13 @@ private slots:
     void projectsArchiveCompletionThroughFilesystemActionFinished();
     void resetsArchivePresentationStateAcrossOperations();
     void retainsSelectionWhenDeleteFails();
+    void permanentDeletePreservesPositionalTrashMetadata();
     void routesWindowsExtensionsThroughAsyncController();
     void routesDirectoryMetricsThroughDedicatedService();
     void forwardsEveryDirectoryMetricsProgressUpdate();
     void exposesSupersededDirectoryMetricsRequest();
     void reportsDirectoryMetricsStartFailureImmediately();
+    void reentrantMetricsStartKeepsNewerRequest();
 };
 
 struct FacadeFixture
@@ -857,6 +860,28 @@ void AppStateFacadeTest::reportsDirectoryMetricsStartFailureImmediately()
     QCOMPARE(facade.directoryMetricsRunning(), false);
 }
 
+void AppStateFacadeTest::reentrantMetricsStartKeepsNewerRequest()
+{
+    FacadeFixture fixture;
+    DirectoryMetricsService metrics(&fixture.client);
+    auto dependencies = facadeDependencies(fixture);
+    dependencies.directoryMetrics = &metrics;
+    AppStateFacade facade(dependencies);
+    BackendRequestId newer = 0;
+    bool replaced = false;
+    connect(&facade, &AppStateFacade::directoryMetricsStateChanged, &facade, [&] {
+        if (!std::exchange(replaced, true))
+            newer = facade.requestDirectoryMetrics({QStringLiteral("/newer")});
+    });
+
+    QCOMPARE(facade.requestDirectoryMetrics({QStringLiteral("/obsolete")}), BackendRequestId(0));
+    QVERIFY(newer != 0);
+    QCOMPARE(facade.directoryMetricsRequestId(), newer);
+    QCOMPARE(fixture.client.directoryMetricsRequests().size(), 1);
+    QCOMPARE(fixture.client.directoryMetricsRequests().constFirst().paths,
+             QStringList{QStringLiteral("/newer")});
+}
+
 void AppStateFacadeTest::routesAndPersistsFolderPreparationMode()
 {
     QTemporaryDir directory;
@@ -1103,6 +1128,32 @@ void AppStateFacadeTest::retainsSelectionWhenDeleteFails()
     result.ok = true;
     fixture.client.completeUtility(2, result);
     QTRY_VERIFY(fixture.selection.selectedPaths().isEmpty());
+}
+
+void AppStateFacadeTest::permanentDeletePreservesPositionalTrashMetadata()
+{
+    FacadeFixture fixture;
+    FilesystemService filesystem(&fixture.client);
+    auto dependencies = facadeDependencies(fixture);
+    dependencies.filesystem = &filesystem;
+    AppStateFacade facade(dependencies);
+
+    const auto request = facade.navigateTo(QStringLiteral("trash:///"));
+    QCOMPARE(facade.currentPath(), QStringLiteral("trash://"));
+    const QString firstPath = QStringLiteral("/fixture/first");
+    const QString secondPath = QStringLiteral("/fixture/second");
+    const QString infoPath = QStringLiteral("/fixture/info/second.trashinfo");
+    auto first = facadeSelectionEntry(QStringLiteral("first"), firstPath);
+    auto second = facadeSelectionEntry(QStringLiteral("second"), secondPath);
+    second.trashInfoPath = infoPath;
+    fixture.client.completeList(request, {first, second});
+    QTRY_COMPARE(fixture.model.count(), 2);
+    fixture.selection.selectAll();
+    facade.deleteSelected();
+    QCOMPARE(fixture.client.utilityRequests().size(), 1);
+    const auto deletion = fixture.client.utilityRequests().constFirst();
+    QCOMPARE(deletion.operation, QStringLiteral("delete-permanently"));
+    QCOMPARE(deletion.arguments, (QStringList{firstPath, secondPath, QStringLiteral("--metadata"), QString(), infoPath}));
 }
 
 void AppStateFacadeTest::resetsArchivePresentationStateAcrossOperations()

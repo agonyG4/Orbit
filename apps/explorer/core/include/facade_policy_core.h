@@ -1,0 +1,57 @@
+#ifndef ASTREA_EXPLORER_FACADE_POLICY_CORE_H
+#define ASTREA_EXPLORER_FACADE_POLICY_CORE_H
+#include "directory_index_core.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* One Qt thread owns the state. View strings borrow exact UTF-16 until the
+ * next mutation or free. Input strings borrow readable ranges for the call. */
+typedef struct ExplorerFacadeMetrics ExplorerFacadeMetrics;
+typedef struct ExplorerFacadeCounts {
+    int64_t bytes;
+    int64_t file_count;
+    int64_t directory_count;
+    int64_t unreadable_count;
+    int64_t scanned_entry_count;
+} ExplorerFacadeCounts;
+typedef struct ExplorerFacadeMetricsView {
+    uint64_t id;
+    bool running;
+    ExplorerDirectoryKey state;
+    ExplorerFacadeCounts counts;
+    ExplorerDirectoryKey error;
+} ExplorerFacadeMetricsView;
+enum ExplorerFacadeTrashCompletion {
+    EXPLORER_TRASH_IGNORE,
+    EXPLORER_TRASH_REFRESH,
+    EXPLORER_TRASH_REFRESH_SELECTION,
+};
+enum ExplorerFacadeTrashAction {
+    EXPLORER_TRASH_NO_ACTION,
+    EXPLORER_TRASH_MOVE,
+    EXPLORER_TRASH_DELETE,
+    EXPLORER_TRASH_RESTORE,
+};
+ExplorerFacadeMetrics *explorer_facade_metrics_new(void);
+void explorer_facade_metrics_free(ExplorerFacadeMetrics *state);
+ExplorerFacadeMetricsView explorer_facade_metrics_view(const ExplorerFacadeMetrics *state);
+uint64_t explorer_facade_metrics_prepare(ExplorerFacadeMetrics *state, bool has_paths);
+bool explorer_facade_metrics_can_start(const ExplorerFacadeMetrics *state, uint64_t epoch);
+bool explorer_facade_metrics_started(ExplorerFacadeMetrics *state, uint64_t epoch, uint64_t id, bool service);
+bool explorer_facade_metrics_accepts(const ExplorerFacadeMetrics *state, uint64_t id);
+bool explorer_facade_metrics_update(ExplorerFacadeMetrics *state, uint64_t id, bool finished,
+                                    ExplorerDirectoryKey label, ExplorerFacadeCounts counts,
+                                    ExplorerDirectoryKey error);
+bool explorer_facade_metrics_failed(ExplorerFacadeMetrics *state, uint64_t id, ExplorerDirectoryKey error);
+bool explorer_facade_trash_uses_xdg(ExplorerDirectoryKey path);
+bool explorer_facade_is_trash(ExplorerDirectoryKey path, ExplorerDirectoryKey files);
+bool explorer_facade_is_virtual_trash(ExplorerDirectoryKey path);
+uint8_t explorer_facade_trash_completion(const uint8_t *data, size_t len);
+bool explorer_facade_trash_item_completed(const uint8_t *data, size_t len);
+uint8_t explorer_facade_trash_action(bool in_trash, bool restore, bool has_selection);
+bool explorer_facade_trash_has_metadata(const ExplorerDirectoryKey *paths, size_t count);
+#ifdef __cplusplus
+}
+#endif
+#endif

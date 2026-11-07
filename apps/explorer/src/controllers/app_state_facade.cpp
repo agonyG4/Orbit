@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QMimeDatabase>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -15,6 +16,7 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 #include "controllers/archive_controller.h"
@@ -38,6 +40,38 @@
 
 namespace Astrea::Explorer::Native::Backend {
 
+namespace {
+
+ExplorerDirectoryKey nativeString(const QString &value)
+{
+    return {value.utf16(), size_t(value.size())};
+}
+
+QString qtString(ExplorerDirectoryKey value)
+{
+    if (value.len == 0)
+        return {};
+    QString result(qsizetype(value.len), Qt::Uninitialized);
+    std::memcpy(result.data(), value.data, value.len * sizeof(uint16_t));
+    return result;
+}
+
+template<typename T>
+ExplorerFacadeCounts metricsCounts(const T &value)
+{
+    return {value.bytes, value.fileCount, value.directoryCount, value.unreadableCount,
+            value.scannedEntryCount};
+}
+
+QString trashDataHome(const QString &home)
+{
+    const auto xdg = qEnvironmentVariable("XDG_DATA_HOME");
+    return explorer_facade_trash_uses_xdg(nativeString(xdg))
+        ? xdg : QDir(home).filePath(QStringLiteral(".local/share"));
+}
+
+} // namespace
+
 AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject *parent)
     : QObject(parent)
     , m_navigation(dependencies.navigation)
@@ -60,6 +94,7 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
     , m_mimeAppsService(dependencies.mimeApps)
     , m_iconThemeService(dependencies.iconTheme)
     , m_runtimePaths(std::move(dependencies.runtimePaths))
+    , m_metrics(explorer_facade_metrics_new(), &explorer_facade_metrics_free)
 {
     Q_ASSERT(m_navigation != nullptr);
     Q_ASSERT(m_selection != nullptr);
@@ -303,24 +338,19 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
                     m_appImageInstallRunning = false;
                     emit archiveStateChanged();
                 }
-                const bool destructiveOperation =
-                    result.operation == QStringLiteral("trash")
-                    || result.operation == QStringLiteral("restore-trash")
-                    || result.operation == QStringLiteral("empty-trash")
-                    || result.operation == QStringLiteral("delete-permanently");
-                if (destructiveOperation) {
+                const auto operation = result.operation.toUtf8();
+                const auto effect = explorer_facade_trash_completion(
+                    reinterpret_cast<const uint8_t *>(operation.constData()), size_t(operation.size()));
+                if (effect != EXPLORER_TRASH_IGNORE) {
                     m_navigation->refreshCurrentFolder();
-                    if (result.operation == QStringLiteral("trash")
-                        || result.operation == QStringLiteral("restore-trash")
-                        || result.operation == QStringLiteral("delete-permanently")) {
+                    if (effect == EXPLORER_TRASH_REFRESH_SELECTION) {
                         QStringList completedPaths;
                         const QJsonArray items = result.data.value(QStringLiteral("items")).toArray();
                         for (const QJsonValue &value : items) {
                             const QJsonObject item = value.toObject();
-                            const QString status = item.value(QStringLiteral("status")).toString();
-                            if (status != QStringLiteral("trashed")
-                                && status != QStringLiteral("restored")
-                                && status != QStringLiteral("deleted")) {
+                            const auto status = item.value(QStringLiteral("status")).toString().toUtf8();
+                            if (!explorer_facade_trash_item_completed(
+                                    reinterpret_cast<const uint8_t *>(status.constData()), size_t(status.size()))) {
                                 continue;
                             }
                             const QString path = item.value(QStringLiteral("path")).toString();
@@ -349,17 +379,10 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
             &Services::DirectoryMetricsService::progress,
             this,
             [this](BackendRequestId requestId, const DirectoryMetricsProgress &progress) {
-                if (requestId != m_directoryMetricsRequestId) {
+                if (!explorer_facade_metrics_update(m_metrics.get(), requestId, false,
+                                                   nativeString(progress.state), metricsCounts(progress), {})) {
                     return;
                 }
-                m_directoryMetricsRunning = true;
-                m_directoryMetricsState = progress.state;
-                m_directoryMetricsBytes = progress.bytes;
-                m_directoryMetricsFileCount = progress.fileCount;
-                m_directoryMetricsDirectoryCount = progress.directoryCount;
-                m_directoryMetricsUnreadableCount = progress.unreadableCount;
-                m_directoryMetricsScannedEntryCount = progress.scannedEntryCount;
-                m_directoryMetricsError.clear();
                 emit directoryMetricsStateChanged();
                 emit directoryMetricsUpdated(requestId);
             },
@@ -369,17 +392,11 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
             &Services::DirectoryMetricsService::finished,
             this,
             [this](BackendRequestId requestId, const DirectoryMetricsResult &result) {
-                if (requestId != m_directoryMetricsRequestId) {
+                if (!explorer_facade_metrics_update(m_metrics.get(), requestId, true,
+                                                   nativeString(result.state), metricsCounts(result),
+                                                   nativeString(result.errorMessage))) {
                     return;
                 }
-                m_directoryMetricsRunning = false;
-                m_directoryMetricsState = result.state;
-                m_directoryMetricsBytes = result.bytes;
-                m_directoryMetricsFileCount = result.fileCount;
-                m_directoryMetricsDirectoryCount = result.directoryCount;
-                m_directoryMetricsUnreadableCount = result.unreadableCount;
-                m_directoryMetricsScannedEntryCount = result.scannedEntryCount;
-                m_directoryMetricsError = result.errorMessage;
                 emit directoryMetricsStateChanged();
                 emit directoryMetricsUpdated(requestId);
             },
@@ -389,12 +406,9 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
             &Services::DirectoryMetricsService::failed,
             this,
             [this](const BackendError &error) {
-                if (error.requestId != m_directoryMetricsRequestId) {
+                if (!explorer_facade_metrics_failed(m_metrics.get(), error.requestId, nativeString(error.message))) {
                     return;
                 }
-                m_directoryMetricsRunning = false;
-                m_directoryMetricsState = QStringLiteral("failed");
-                m_directoryMetricsError = error.message;
                 emit directoryMetricsStateChanged();
                 emit directoryMetricsUpdated(error.requestId);
             },
@@ -534,47 +548,47 @@ QStringList AppStateFacade::windowsLaunchWarnings() const
 
 quint64 AppStateFacade::directoryMetricsRequestId() const
 {
-    return m_directoryMetricsRequestId;
+    return explorer_facade_metrics_view(m_metrics.get()).id;
 }
 
 bool AppStateFacade::directoryMetricsRunning() const
 {
-    return m_directoryMetricsRunning;
+    return explorer_facade_metrics_view(m_metrics.get()).running;
 }
 
 QString AppStateFacade::directoryMetricsState() const
 {
-    return m_directoryMetricsState;
+    return qtString(explorer_facade_metrics_view(m_metrics.get()).state);
 }
 
 qint64 AppStateFacade::directoryMetricsBytes() const
 {
-    return m_directoryMetricsBytes;
+    return explorer_facade_metrics_view(m_metrics.get()).counts.bytes;
 }
 
 qint64 AppStateFacade::directoryMetricsFileCount() const
 {
-    return m_directoryMetricsFileCount;
+    return explorer_facade_metrics_view(m_metrics.get()).counts.file_count;
 }
 
 qint64 AppStateFacade::directoryMetricsDirectoryCount() const
 {
-    return m_directoryMetricsDirectoryCount;
+    return explorer_facade_metrics_view(m_metrics.get()).counts.directory_count;
 }
 
 qint64 AppStateFacade::directoryMetricsUnreadableCount() const
 {
-    return m_directoryMetricsUnreadableCount;
+    return explorer_facade_metrics_view(m_metrics.get()).counts.unreadable_count;
 }
 
 qint64 AppStateFacade::directoryMetricsScannedEntryCount() const
 {
-    return m_directoryMetricsScannedEntryCount;
+    return explorer_facade_metrics_view(m_metrics.get()).counts.scanned_entry_count;
 }
 
 QString AppStateFacade::directoryMetricsError() const
 {
-    return m_directoryMetricsError;
+    return qtString(explorer_facade_metrics_view(m_metrics.get()).error);
 }
 
 QString AppStateFacade::networkRootPath() const
@@ -588,20 +602,12 @@ QString AppStateFacade::networkRootPath() const
 
 QString AppStateFacade::trashFilesPath() const
 {
-    QString dataHome = qEnvironmentVariable("XDG_DATA_HOME");
-    if (dataHome.isEmpty() || !dataHome.startsWith(QLatin1Char('/'))) {
-        dataHome = QDir(homePath()).filePath(QStringLiteral(".local/share"));
-    }
-    return QDir(dataHome).filePath(QStringLiteral("Trash/files"));
+    return QDir(trashDataHome(homePath())).filePath(QStringLiteral("Trash/files"));
 }
 
 QString AppStateFacade::trashInfoPath() const
 {
-    QString dataHome = qEnvironmentVariable("XDG_DATA_HOME");
-    if (dataHome.isEmpty() || !dataHome.startsWith(QLatin1Char('/'))) {
-        dataHome = QDir(homePath()).filePath(QStringLiteral(".local/share"));
-    }
-    return QDir(dataHome).filePath(QStringLiteral("Trash/info"));
+    return QDir(trashDataHome(homePath())).filePath(QStringLiteral("Trash/info"));
 }
 
 QString AppStateFacade::trashVirtualPath() const
@@ -1244,7 +1250,7 @@ void AppStateFacade::setSelectedFile(const QString &name)
 
 bool AppStateFacade::navigationNeedsCover(const QString &path) const
 {
-    if (path == trashVirtualPath() || path == QStringLiteral("trash:///")) {
+    if (explorer_facade_is_virtual_trash(nativeString(path))) {
         return false;
     }
     return m_navigation->navigationNeedsCover(path);
@@ -1252,7 +1258,7 @@ bool AppStateFacade::navigationNeedsCover(const QString &path) const
 
 BackendRequestId AppStateFacade::navigateTo(const QString &path)
 {
-    if (path == trashVirtualPath() || path == QStringLiteral("trash:///")) {
+    if (explorer_facade_is_virtual_trash(nativeString(path))) {
         return m_navigation->navigateTo(trashVirtualPath());
     }
     return m_navigation->navigateTo(path);
@@ -1415,49 +1421,24 @@ BackendRequestId AppStateFacade::requestProperties(const QString &path)
 
 BackendRequestId AppStateFacade::requestDirectoryMetrics(const QStringList &paths)
 {
-    m_directoryMetricsRequestId = 0;
-    m_directoryMetricsRunning = false;
-    m_directoryMetricsState = paths.isEmpty()
-        ? QStringLiteral("failed")
-        : QStringLiteral("running");
-    m_directoryMetricsBytes = 0;
-    m_directoryMetricsFileCount = 0;
-    m_directoryMetricsDirectoryCount = 0;
-    m_directoryMetricsUnreadableCount = 0;
-    m_directoryMetricsScannedEntryCount = 0;
-    m_directoryMetricsError = paths.isEmpty()
-        ? QStringLiteral("directory metrics requires at least one path")
-        : QString();
+    const auto epoch = explorer_facade_metrics_prepare(m_metrics.get(), !paths.isEmpty());
+    const QPointer<AppStateFacade> self(this);
     emit directoryMetricsStateChanged();
-    if (paths.isEmpty()) {
+    if (!self || !explorer_facade_metrics_can_start(m_metrics.get(), epoch))
         return 0;
-    }
-    if (m_directoryMetricsService == nullptr) {
-        m_directoryMetricsState = QStringLiteral("failed");
-        m_directoryMetricsError = QStringLiteral("directory metrics service is unavailable");
-        emit directoryMetricsStateChanged();
+
+    const bool serviceAvailable = m_directoryMetricsService != nullptr;
+    const auto requestId = serviceAvailable ? m_directoryMetricsService->start(paths) : 0;
+    if (!self || !explorer_facade_metrics_started(m_metrics.get(), epoch, requestId, serviceAvailable))
         return 0;
-    }
-    const BackendRequestId requestId = m_directoryMetricsService->start(paths);
-    if (requestId == 0) {
-        m_directoryMetricsState = QStringLiteral("failed");
-        m_directoryMetricsError = QStringLiteral("could not start directory metrics");
-        emit directoryMetricsStateChanged();
-        return 0;
-    }
-    m_directoryMetricsRequestId = requestId;
-    m_directoryMetricsRunning = true;
     emit directoryMetricsStateChanged();
     return requestId;
 }
 
 void AppStateFacade::cancelDirectoryMetrics(BackendRequestId requestId)
 {
-    if (requestId == 0 || requestId != m_directoryMetricsRequestId
-        || m_directoryMetricsService == nullptr) {
-        return;
-    }
-    m_directoryMetricsService->cancel(requestId);
+    if (m_directoryMetricsService && explorer_facade_metrics_accepts(m_metrics.get(), requestId))
+        m_directoryMetricsService->cancel(requestId);
 }
 
 BackendRequestId AppStateFacade::createDesktopShortcut(const QString &path)
@@ -1480,37 +1461,36 @@ void AppStateFacade::deleteSelected()
         return;
     }
     const QStringList paths = selectedPathsInCurrentFolder();
-    if (paths.isEmpty()) {
-        return;
-    }
-    if (inTrashView()) {
+    switch (explorer_facade_trash_action(inTrashView(), false, !paths.isEmpty())) {
+    case EXPLORER_TRASH_DELETE: {
         QStringList metadataPaths;
-        bool hasMetadata = false;
         for (const QString &path : paths) {
             DirectoryEntry entry;
-            const QString metadataPath = m_model->entryForPath(path, &entry)
-                ? entry.trashInfoPath
-                : QString();
-            metadataPaths.append(metadataPath);
-            hasMetadata = hasMetadata || !metadataPath.isEmpty();
+            metadataPaths.append(m_model->entryForPath(path, &entry) ? entry.trashInfoPath : QString());
         }
-        m_filesystemService->deletePermanently(
-            paths,
-            hasMetadata ? metadataPaths : QStringList());
-    } else {
+        QList<ExplorerDirectoryKey> metadata;
+        metadata.reserve(metadataPaths.size());
+        for (const auto &path : std::as_const(metadataPaths))
+            metadata.append(nativeString(path));
+        const bool hasMetadata = explorer_facade_trash_has_metadata(metadata.constData(), size_t(metadata.size()));
+        m_filesystemService->deletePermanently(paths, hasMetadata ? metadataPaths : QStringList());
+        break;
+    }
+    case EXPLORER_TRASH_MOVE:
         m_filesystemService->trash(trashFilesPath(), trashInfoPath(), paths);
+        break;
+    default:
+        break;
     }
 }
 
 void AppStateFacade::restoreSelected()
 {
-    if (m_filesystemService == nullptr || !inTrashView()) {
+    if (!m_filesystemService)
         return;
-    }
     const QStringList paths = selectedPathsInCurrentFolder();
-    if (paths.isEmpty()) {
+    if (explorer_facade_trash_action(inTrashView(), true, !paths.isEmpty()) != EXPLORER_TRASH_RESTORE)
         return;
-    }
     for (const QString &path : paths) {
         DirectoryEntry entry;
         const QString metadataPath = m_model->entryForPath(path, &entry)
@@ -2136,14 +2116,8 @@ bool AppStateFacade::isRecentPath(const QString &path) const
 
 bool AppStateFacade::isTrashPath(const QString &path) const
 {
-    if (path == trashVirtualPath() || path == QStringLiteral("trash:///")) {
-        return true;
-    }
-    QString normalized = path;
-    while (normalized.size() > 1 && normalized.endsWith(QLatin1Char('/'))) {
-        normalized.chop(1);
-    }
-    return normalized == trashFilesPath();
+    const auto files = trashFilesPath();
+    return explorer_facade_is_trash(nativeString(path), nativeString(files));
 }
 
 bool AppStateFacade::canPinSidebarFavorite(const QString &path) const
