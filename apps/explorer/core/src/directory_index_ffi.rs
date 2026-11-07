@@ -8,8 +8,8 @@ pub struct ExplorerDirectoryReplacement(Replacement);
 pub struct ExplorerDirectoryRows(RowsPlan);
 #[repr(C)]
 pub struct ExplorerDirectoryKey {
-    data: *const u16,
-    len: usize,
+    pub(crate) data: *const u16,
+    pub(crate) len: usize,
 }
 impl ExplorerDirectoryKey {
     /// The descriptor must reference readable, aligned UTF-16 for the call.

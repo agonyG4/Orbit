@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QVariantMap>
+#include <cstring>
 
 #include "controllers/preview_controller.h"
 #include "runtime/startup_trace.h"
@@ -22,6 +23,18 @@ namespace
 ExplorerCoreString coreString(const QByteArray &bytes)
 {
     return {reinterpret_cast<const uint8_t *>(bytes.constData()), size_t(bytes.size())};
+}
+ExplorerDirectoryKey nativeString(const QString &value)
+{
+    return {value.utf16(), size_t(value.size())};
+}
+QString qtString(ExplorerDirectoryKey value)
+{
+    if (value.len == 0)
+        return {};
+    QString result(qsizetype(value.len), Qt::Uninitialized);
+    std::memcpy(result.data(), value.data, value.len * sizeof(uint16_t));
+    return result;
 }
 QString qtString(ExplorerCoreString value)
 {
@@ -91,6 +104,7 @@ bool hasLocalCachedPreview(const QUrl &url)
 NavigationController::NavigationController(IRustBackendClient *client, DirectoryModel *model,
                                            DirectoryWatchService *watcher, QObject *parent)
     : QObject(parent), m_client(client), m_model(model), m_watcher(watcher),
+      m_requests(explorer_nav_requests_new(), &explorer_nav_requests_free),
       m_listingCache(explorer_listing_cache_new(), &explorer_listing_cache_free),
       m_navigation(explorer_navigation_new(), &explorer_navigation_free)
 {
@@ -391,7 +405,7 @@ void NavigationController::setPreviewController(PreviewController *controller)
 {
     m_previewController = controller;
     if (m_previewController != nullptr) {
-        m_previewController->beginGeneration(m_generation, m_remoteDirectoryActive);
+        m_previewController->beginGeneration(generation(), m_remoteDirectoryActive);
         m_previewController->setEnabled(m_previews);
     }
 }
@@ -514,12 +528,12 @@ BackendRequestId NavigationController::refreshCurrentFolder()
 
 bool NavigationController::replaceFileModel(const QVariantList &items)
 {
-    return m_model->applyEntries(DirectoryModel::entriesFromVariantList(items), m_generation);
+    return m_model->applyEntries(DirectoryModel::entriesFromVariantList(items), generation());
 }
 
 int NavigationController::updateFileModelMetadata(const QVariantList &items)
 {
-    return m_model->updateMetadata(items, m_generation);
+    return m_model->updateMetadata(items, generation());
 }
 
 void NavigationController::requestFileVisualMetadata(int firstIndex, int lastIndex)
@@ -534,8 +548,7 @@ void NavigationController::requestFileVisualMetadata(int firstIndex, int lastInd
         return;
     }
 
-    QStringList desiredPaths;
-    QSet<QString> desiredPathSet;
+    explorer_nav_metadata_clear_queue(m_requests.get());
     for (int row = first; row <= last; ++row) {
         const QModelIndex modelIndex = m_model->index(row, 0);
         if (!modelIndex.isValid()
@@ -547,27 +560,15 @@ void NavigationController::requestFileVisualMetadata(int firstIndex, int lastInd
         }
 
         const QString path = m_model->data(modelIndex, DirectoryModel::FilePathRole).toString();
-        if (path.isEmpty() || m_pendingVisualMetadataPaths.contains(path)
-            || desiredPathSet.contains(path)) {
-            continue;
-        }
-        desiredPathSet.insert(path);
-        desiredPaths.append(path);
+        explorer_nav_metadata_offer(m_requests.get(), nativeString(path), size_t(path.toUtf8().size()));
     }
 
-    m_queuedVisualMetadataPaths.clear();
-    m_queuedVisualMetadataOrder.clear();
-    for (const QString &path : desiredPaths) {
-        m_queuedVisualMetadataPaths.insert(path);
-        m_queuedVisualMetadataOrder.append(path);
-    }
-
-    if (m_queuedVisualMetadataOrder.isEmpty()) {
+    if (!explorer_nav_metadata_has_queue(m_requests.get())) {
         m_visualMetadataTimer.stop();
         return;
     }
 
-    if (m_visualMetadataRequests.isEmpty()) {
+    if (explorer_nav_metadata_can_dispatch(m_requests.get())) {
         // Before the first screen is complete, dispatch immediately: the 50 ms debounce only exists to
         // coalesce scrolling and would otherwise sit on the startup critical path.
         m_visualMetadataTimer.setInterval(m_initialContentReady ? 50 : 0);
@@ -577,14 +578,11 @@ void NavigationController::requestFileVisualMetadata(int firstIndex, int lastInd
 
 int NavigationController::removePathsFromFileModel(const QStringList &paths)
 {
-    return m_model->removePaths(paths, m_generation);
+    return m_model->removePaths(paths, generation());
 }
 
 NavigationController::ListingKey NavigationController::directoryCacheKey(const QString &path) const
 {
-    const auto nativeString = [](const QString &value) -> ExplorerDirectoryKey {
-        return {value.utf16(), size_t(value.size())};
-    };
     return ListingKey(explorer_listing_key_new(nativeString(path), nativeString(m_sortField),
                                                QDir::isAbsolutePath(path), isRemotePath(path),
                                                m_showHidden, m_sortAscending, m_foldersFirst, m_previews),
@@ -622,7 +620,7 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
     cancelVisualMetadata();
     if (superseded())
         return 0;
-    const quint64 generation = ++m_generation;
+    const quint64 generation = explorer_nav_requests_begin(m_requests.get());
     const auto cacheKey = directoryCacheKey(path);
     const auto slot = explorer_listing_peek(m_listingCache.get(), cacheKey.get());
     const bool cached = slot != 0;
@@ -692,9 +690,9 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
             setLoadError(QStringLiteral("Recent controller unavailable"));
             return 0;
         }
-        m_pendingRequests.insert(requestId, {generation, path, RequestKind::Recent});
-        m_activeRequest = requestId;
-        return requestId;
+        return explorer_nav_requests_bind(m_requests.get(), requestId, generation,
+                                          EXPLORER_NAV_REQUEST_RECENT, nativeString(path))
+            ? requestId : 0;
     }
 
     Astrea::Explorer::Native::Runtime::StartupTrace::mark(
@@ -737,9 +735,9 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
             m_client->cancel(requestId);
         return 0;
     }
-    m_pendingRequests.insert(requestId, {generation, path, RequestKind::List});
-    m_activeRequest = requestId;
-    return requestId;
+    return explorer_nav_requests_bind(m_requests.get(), requestId, generation,
+                                      EXPLORER_NAV_REQUEST_LIST, nativeString(path))
+        ? requestId : 0;
 }
 
 BackendRequestId NavigationController::startSearch(QString root, QString query)
@@ -752,7 +750,7 @@ BackendRequestId NavigationController::startSearch(QString root, QString query)
     cancelVisualMetadata();
     if (superseded())
         return 0;
-    const quint64 generation = ++m_generation;
+    const quint64 generation = explorer_nav_requests_begin(m_requests.get());
     setLoading(true);
     if (superseded())
         return 0;
@@ -787,84 +785,66 @@ BackendRequestId NavigationController::startSearch(QString root, QString query)
             m_client->cancel(requestId);
         return 0;
     }
-    m_pendingRequests.insert(requestId, {generation, root, RequestKind::Search});
-    m_activeRequest = requestId;
-    return requestId;
+    return explorer_nav_requests_bind(m_requests.get(), requestId, generation,
+                                      EXPLORER_NAV_REQUEST_SEARCH, nativeString(root))
+        ? requestId : 0;
+}
+
+quint64 NavigationController::generation() const
+{
+    return explorer_nav_requests_generation(m_requests.get());
+}
+
+NavigationController::PendingRequest NavigationController::completeRequest(BackendRequestId id, uint8_t kind)
+{
+    const auto &context = kind == EXPLORER_NAV_REQUEST_SEARCH ? m_searchRoot : m_currentPath;
+    auto *request = explorer_nav_requests_complete(
+        m_requests.get(), id, kind, nativeString(context), m_searchActive);
+    if (!request)
+        return {};
+    const auto view = explorer_nav_content_view(request);
+    const auto release = qScopeGuard([request] { explorer_nav_content_free(request); });
+    return {view.generation, qtString(view.path), view.kind};
 }
 
 void NavigationController::cancelActiveRequest()
 {
-    if (m_activeRequest == 0) {
+    auto *request = explorer_nav_requests_cancel(m_requests.get());
+    if (!request)
         return;
-    }
-
-    const BackendRequestId requestId = m_activeRequest;
-    const auto pendingIt = m_pendingRequests.constFind(requestId);
-    bool cancelBackendRequest = true;
-    if (pendingIt != m_pendingRequests.constEnd() && pendingIt->kind == RequestKind::Recent &&
-        m_recentController != nullptr) {
-        m_recentController->cancelLoad(requestId);
-        cancelBackendRequest = false;
-    }
-    m_activeRequest = 0;
-    m_pendingRequests.remove(requestId);
-    if (cancelBackendRequest) {
-        m_client->cancel(requestId);
-    }
+    const auto view = explorer_nav_content_view(request);
+    explorer_nav_content_free(request);
+    if (view.kind == EXPLORER_NAV_REQUEST_RECENT && m_recentController)
+        m_recentController->cancelLoad(view.id);
+    else
+        m_client->cancel(view.id);
 }
 
 void NavigationController::cancelVisualMetadata()
 {
     m_visualMetadataTimer.stop();
-    const QList<BackendRequestId> requestIds = m_visualMetadataRequests.keys();
-    for (const BackendRequestId requestId : requestIds) {
-        m_client->cancel(requestId);
-    }
-    m_visualMetadataRequests.clear();
-    m_pendingVisualMetadataPaths.clear();
-    m_queuedVisualMetadataPaths.clear();
-    m_queuedVisualMetadataOrder.clear();
+    if (const auto id = explorer_nav_metadata_cancel(m_requests.get()); id != 0)
+        m_client->cancel(id);
 }
 
 void NavigationController::dispatchVisualMetadata()
 {
-    if (m_visualMetadataRequests.size() != 0
-        || m_queuedVisualMetadataOrder.isEmpty()
-        || m_generation == 0
-        || m_remoteDirectoryActive) {
+    auto *batch = explorer_nav_metadata_reserve(m_requests.get(), m_remoteDirectoryActive);
+    if (!batch)
         return;
-    }
-
-    constexpr int maxBatchSize = 64;
-    constexpr qsizetype maxArgumentBytes = 256 * 1024;
-    QStringList paths;
-    qsizetype argumentBytes = 0;
-    while (!m_queuedVisualMetadataOrder.isEmpty() && paths.size() < maxBatchSize) {
-        const QString path = m_queuedVisualMetadataOrder.constFirst();
-        const qsizetype pathBytes = path.toUtf8().size();
-        if (pathBytes > maxArgumentBytes) {
-            m_queuedVisualMetadataOrder.removeFirst();
-            m_queuedVisualMetadataPaths.remove(path);
-            continue;
-        }
-        if (!paths.isEmpty() && argumentBytes + pathBytes > maxArgumentBytes) {
-            break;
-        }
-        m_queuedVisualMetadataOrder.removeFirst();
-        m_queuedVisualMetadataPaths.remove(path);
-        paths.append(path);
-        argumentBytes += pathBytes;
-        m_pendingVisualMetadataPaths.insert(path);
-    }
-    if (paths.isEmpty()) {
-        return;
-    }
-
+    const auto release = qScopeGuard([batch] { explorer_nav_metadata_free(batch); });
     UtilityRequest request;
     request.operation = QStringLiteral("file-visual-metadata");
-    request.arguments = paths;
-    const BackendRequestId requestId = m_client->utility(request);
-    m_visualMetadataRequests.insert(requestId, {m_generation, paths});
+    const size_t count = explorer_nav_metadata_count(batch);
+    request.arguments.reserve(qsizetype(count));
+    for (size_t i = 0; i < count; ++i)
+        request.arguments.append(qtString(explorer_nav_metadata_path(batch, i)));
+    const QPointer<NavigationController> self(this);
+    const auto id = m_client->utility(request);
+    if (!self)
+        return;
+    if (!explorer_nav_metadata_bind(m_requests.get(), explorer_nav_metadata_token(batch), id) && id != 0)
+        m_client->cancel(id);
 }
 
 void NavigationController::clearSearchState()
@@ -884,7 +864,7 @@ void NavigationController::syncPreviewGeneration()
 {
     if (m_previewController != nullptr) {
         m_previewController->beginGeneration(
-            m_generation,
+            generation(),
             m_remoteDirectoryActive);
     }
 }
@@ -1008,18 +988,9 @@ void NavigationController::handleListReady(
     BackendRequestId requestId,
     const QVector<DirectoryEntry> &entries)
 {
-    const auto pendingIt = m_pendingRequests.find(requestId);
-    if (pendingIt == m_pendingRequests.end() || pendingIt->kind != RequestKind::List) {
+    const auto pending = completeRequest(requestId, EXPLORER_NAV_REQUEST_LIST);
+    if (pending.generation == 0)
         return;
-    }
-    const PendingRequest pending = pendingIt.value();
-    m_pendingRequests.erase(pendingIt);
-    if (requestId != m_activeRequest || pending.generation != m_generation
-        || pending.path != m_currentPath || m_searchActive) {
-        return;
-    }
-
-    m_activeRequest = 0;
     Astrea::Explorer::Native::Runtime::StartupTrace::markFirst(
         QStringLiteral("list.first_applied"),
         QStringLiteral("path=%1 entries=%2").arg(pending.path).arg(entries.size()));
@@ -1113,18 +1084,9 @@ void NavigationController::handleSearchReady(
     BackendRequestId requestId,
     const QVector<DirectoryEntry> &entries)
 {
-    const auto pendingIt = m_pendingRequests.find(requestId);
-    if (pendingIt == m_pendingRequests.end() || pendingIt->kind != RequestKind::Search) {
+    const auto pending = completeRequest(requestId, EXPLORER_NAV_REQUEST_SEARCH);
+    if (pending.generation == 0)
         return;
-    }
-    const PendingRequest pending = pendingIt.value();
-    m_pendingRequests.erase(pendingIt);
-    if (requestId != m_activeRequest || pending.generation != m_generation
-        || !m_searchActive || pending.path != m_searchRoot) {
-        return;
-    }
-
-    m_activeRequest = 0;
     updateRemoteState(entries);
     m_model->applyEntries(entries, pending.generation);
     setLoading(false);
@@ -1135,18 +1097,9 @@ void NavigationController::handleRecentReady(
     BackendRequestId requestId,
     const QVector<DirectoryEntry> &entries)
 {
-    const auto pendingIt = m_pendingRequests.find(requestId);
-    if (pendingIt == m_pendingRequests.end() || pendingIt->kind != RequestKind::Recent) {
+    const auto pending = completeRequest(requestId, EXPLORER_NAV_REQUEST_RECENT);
+    if (pending.generation == 0)
         return;
-    }
-    const PendingRequest pending = pendingIt.value();
-    m_pendingRequests.erase(pendingIt);
-    if (requestId != m_activeRequest || pending.generation != m_generation
-        || pending.path != m_currentPath || m_currentPath != QStringLiteral("recent://")) {
-        return;
-    }
-
-    m_activeRequest = 0;
     updateRemoteState(entries);
     m_model->applyEntries(entries, pending.generation);
     setLoading(false);
@@ -1157,18 +1110,9 @@ void NavigationController::handleRecentFailed(
     BackendRequestId requestId,
     const QString &message)
 {
-    const auto pendingIt = m_pendingRequests.find(requestId);
-    if (pendingIt == m_pendingRequests.end() || pendingIt->kind != RequestKind::Recent) {
+    const auto pending = completeRequest(requestId, EXPLORER_NAV_REQUEST_RECENT);
+    if (pending.generation == 0)
         return;
-    }
-    const PendingRequest pending = pendingIt.value();
-    m_pendingRequests.erase(pendingIt);
-    if (requestId != m_activeRequest || pending.generation != m_generation
-        || pending.path != m_currentPath || m_currentPath != QStringLiteral("recent://")) {
-        return;
-    }
-
-    m_activeRequest = 0;
     const QVector<DirectoryEntry> entries = m_recentController->currentEntries();
     updateRemoteState(entries);
     m_model->applyEntries(entries, pending.generation);
@@ -1188,36 +1132,22 @@ void NavigationController::handleRecentProjectionChanged()
     }
     const QVector<DirectoryEntry> entries = m_recentController->currentEntries();
     updateRemoteState(entries);
-    m_model->applyEntries(entries, m_generation);
+    m_model->applyEntries(entries, generation());
 }
 
 void NavigationController::handleBackendFailure(const BackendError &error)
 {
-    const auto visualIt = m_visualMetadataRequests.find(error.requestId);
-    if (visualIt != m_visualMetadataRequests.end()) {
-        const VisualMetadataRequest pending = visualIt.value();
-        m_visualMetadataRequests.erase(visualIt);
-        for (const QString &path : pending.paths) {
-            m_pendingVisualMetadataPaths.remove(path);
-        }
-        if (pending.generation == m_generation && !m_queuedVisualMetadataPaths.isEmpty()) {
+    if (const auto visualGeneration = explorer_nav_metadata_finish(m_requests.get(), error.requestId);
+        visualGeneration != 0) {
+        if (visualGeneration == generation() && explorer_nav_metadata_can_dispatch(m_requests.get()))
             m_visualMetadataTimer.start();
-        }
         return;
     }
 
-    const auto pendingIt = m_pendingRequests.find(error.requestId);
-    if (pendingIt == m_pendingRequests.end()) {
+    const auto pending = completeRequest(error.requestId, EXPLORER_NAV_REQUEST_FAILURE);
+    if (pending.generation == 0)
         return;
-    }
-    const PendingRequest pending = pendingIt.value();
-    m_pendingRequests.erase(pendingIt);
-    if (error.requestId != m_activeRequest || pending.generation != m_generation) {
-        return;
-    }
-
-    m_activeRequest = 0;
-    if (pending.kind == RequestKind::List) {
+    if (pending.kind == EXPLORER_NAV_REQUEST_LIST) {
         discardCachedDirectory(directoryCacheKey(pending.path));
     }
     explorer_listing_set_displayed(m_listingCache.get(), nullptr);
@@ -1231,24 +1161,19 @@ void NavigationController::handleUtilityReady(
     BackendRequestId requestId,
     const UtilityResult &result)
 {
-    const auto visualIt = m_visualMetadataRequests.find(requestId);
-    if (visualIt == m_visualMetadataRequests.end()) {
+    const auto visualGeneration = explorer_nav_metadata_finish(m_requests.get(), requestId);
+    if (visualGeneration == 0)
         return;
-    }
-    const VisualMetadataRequest pending = visualIt.value();
-    m_visualMetadataRequests.erase(visualIt);
-    for (const QString &path : pending.paths) {
-        m_pendingVisualMetadataPaths.remove(path);
-    }
 
-    if (pending.generation == m_generation && result.ok
+    const QPointer<NavigationController> self(this);
+    if (visualGeneration == generation() && result.ok
         && result.operation == QStringLiteral("file-visual-metadata")) {
         const QJsonValue items = result.data.value(QStringLiteral("items"));
         if (items.isArray()) {
-            m_model->updateMetadata(items.toArray().toVariantList(), pending.generation);
+            m_model->updateMetadata(items.toArray().toVariantList(), visualGeneration);
             Astrea::Explorer::Native::Runtime::StartupTrace::mark(
                 QStringLiteral("nav.metadata_applied"),
-                QStringLiteral("gen=%1 items=%2").arg(pending.generation).arg(items.toArray().size()));
+                QStringLiteral("gen=%1 items=%2").arg(visualGeneration).arg(items.toArray().size()));
             if (!items.toArray().isEmpty()) {
                 Astrea::Explorer::Native::Runtime::StartupTrace::markFirst(
                     QStringLiteral("visual_metadata.first_applied"),
@@ -1257,7 +1182,7 @@ void NavigationController::handleUtilityReady(
         }
     }
 
-    if (pending.generation == m_generation && !m_queuedVisualMetadataPaths.isEmpty()) {
+    if (self && visualGeneration == generation() && explorer_nav_metadata_can_dispatch(m_requests.get())) {
         m_visualMetadataTimer.start();
     }
 }

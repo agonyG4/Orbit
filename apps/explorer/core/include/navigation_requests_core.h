@@ -1,0 +1,56 @@
+#ifndef ASTREA_EXPLORER_NAVIGATION_REQUESTS_CORE_H
+#define ASTREA_EXPLORER_NAVIGATION_REQUESTS_CORE_H
+#include "directory_index_core.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Calls are serialized on the Qt thread. Returned request and batch snapshots
+ * own their paths; borrowed views remain valid until the snapshot is freed. */
+typedef struct ExplorerNavRequests ExplorerNavRequests;
+typedef struct ExplorerNavContent ExplorerNavContent;
+typedef struct ExplorerNavMetadata ExplorerNavMetadata;
+enum ExplorerNavRequestKind {
+    EXPLORER_NAV_REQUEST_FAILURE = 0,
+    EXPLORER_NAV_REQUEST_LIST = 1,
+    EXPLORER_NAV_REQUEST_SEARCH = 2,
+    EXPLORER_NAV_REQUEST_RECENT = 3,
+};
+typedef struct ExplorerNavContentView {
+    uint64_t id;
+    uint64_t generation;
+    ExplorerDirectoryKey path;
+    uint8_t kind;
+} ExplorerNavContentView;
+
+ExplorerNavRequests *explorer_nav_requests_new(void);
+void explorer_nav_requests_free(ExplorerNavRequests *state);
+uint64_t explorer_nav_requests_generation(const ExplorerNavRequests *state);
+uint64_t explorer_nav_requests_begin(ExplorerNavRequests *state);
+bool explorer_nav_requests_bind(ExplorerNavRequests *state, uint64_t id, uint64_t generation,
+                                uint8_t kind, ExplorerDirectoryKey path);
+ExplorerNavContent *explorer_nav_requests_cancel(ExplorerNavRequests *state);
+ExplorerNavContent *explorer_nav_requests_complete(ExplorerNavRequests *state, uint64_t id,
+                                                    uint8_t kind, ExplorerDirectoryKey path,
+                                                    bool searching);
+ExplorerNavContentView explorer_nav_content_view(const ExplorerNavContent *content);
+void explorer_nav_content_free(ExplorerNavContent *content);
+
+void explorer_nav_metadata_clear_queue(ExplorerNavRequests *state);
+void explorer_nav_metadata_offer(ExplorerNavRequests *state, ExplorerDirectoryKey path, size_t bytes);
+bool explorer_nav_metadata_has_queue(const ExplorerNavRequests *state);
+bool explorer_nav_metadata_can_dispatch(const ExplorerNavRequests *state);
+ExplorerNavMetadata *explorer_nav_metadata_reserve(ExplorerNavRequests *state, bool remote);
+uint64_t explorer_nav_metadata_token(const ExplorerNavMetadata *batch);
+size_t explorer_nav_metadata_count(const ExplorerNavMetadata *batch);
+ExplorerDirectoryKey explorer_nav_metadata_path(const ExplorerNavMetadata *batch, size_t index);
+void explorer_nav_metadata_free(ExplorerNavMetadata *batch);
+bool explorer_nav_metadata_bind(ExplorerNavRequests *state, uint64_t token, uint64_t id);
+/* Generation zero means the response did not belong to this coordinator. */
+uint64_t explorer_nav_metadata_finish(ExplorerNavRequests *state, uint64_t id);
+uint64_t explorer_nav_metadata_cancel(ExplorerNavRequests *state);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,13 +1,13 @@
 #pragma once
 
 #include <QHash>
-#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 #include <QStringList>
 #include <memory>
 #include "directory_cache_core.h"
 #include "navigation_core.h"
+#include "navigation_requests_core.h"
 
 #include "backend/rust_backend_client.h"
 #include "controllers/recent_controller.h"
@@ -139,25 +139,15 @@ private slots:
     void handleDirectoryChanged(const QString &path);
 
 private:
-    enum class RequestKind
-    {
-        List,
-        Search,
-        Recent,
-    };
-
     struct PendingRequest
     {
         quint64 generation = 0;
         QString path;
-        RequestKind kind = RequestKind::List;
+        uint8_t kind = EXPLORER_NAV_REQUEST_FAILURE;
     };
 
-    struct VisualMetadataRequest
-    {
-        quint64 generation = 0;
-        QStringList paths;
-    };
+    quint64 generation() const;
+    PendingRequest completeRequest(BackendRequestId id, uint8_t kind);
 
     // refreshing: the folder on screen is re-listed in place, so its rows stay until the new listing arrives.
     BackendRequestId startList(QString path, bool refreshing = false);
@@ -182,15 +172,9 @@ private:
     DirectoryModel *m_model = nullptr;
     DirectoryWatchService *m_watcher = nullptr;
     PreviewController *m_previewController = nullptr;
-    QHash<BackendRequestId, PendingRequest> m_pendingRequests;
-    QHash<BackendRequestId, VisualMetadataRequest> m_visualMetadataRequests;
-    QSet<QString> m_pendingVisualMetadataPaths;
-    QSet<QString> m_queuedVisualMetadataPaths;
-    QStringList m_queuedVisualMetadataOrder;
+    std::unique_ptr<ExplorerNavRequests, decltype(&explorer_nav_requests_free)> m_requests;
     QTimer m_visualMetadataTimer;
     bool m_initialContentReady = false;
-    BackendRequestId m_activeRequest = 0;
-    quint64 m_generation = 0;
     std::unique_ptr<ExplorerListingCache, decltype(&explorer_listing_cache_free)> m_listingCache;
     QHash<uint8_t, QVector<DirectoryEntry>> m_cachedRows;
     // Read-only Qt projections of Rust navigation state, updated by applyNavigation.

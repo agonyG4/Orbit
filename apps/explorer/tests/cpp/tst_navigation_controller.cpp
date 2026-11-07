@@ -46,6 +46,7 @@ class NavigationControllerTest final : public QObject
     void requestsVisibleVisualMetadataInBoundedBatches();
     void queuesVisualMetadataInModelOrder();
     void latestVisibleRangeReplacesQueuedWork();
+    void latestVisibleRangeWinsAfterInFlightBatch_data();
     void latestVisibleRangeWinsAfterInFlightBatch();
     void duplicateVisibleRangeSchedulingDoesNotDuplicateRequests();
     void ignoresStaleVisualMetadataAfterNavigation();
@@ -699,8 +700,16 @@ void NavigationControllerTest::latestVisibleRangeReplacesQueuedWork()
         expected);
 }
 
+void NavigationControllerTest::latestVisibleRangeWinsAfterInFlightBatch_data()
+{
+    QTest::addColumn<bool>("fails");
+    QTest::newRow("success") << false;
+    QTest::newRow("backend failure") << true;
+}
+
 void NavigationControllerTest::latestVisibleRangeWinsAfterInFlightBatch()
 {
+    QFETCH(bool, fails);
     FakeRustBackendClient client;
     DirectoryModel model;
     DirectoryWatchService watcher;
@@ -721,11 +730,17 @@ void NavigationControllerTest::latestVisibleRangeWinsAfterInFlightBatch()
     navigation.requestFileVisualMetadata(5, 7);
     navigation.requestFileVisualMetadata(9, 11);
 
-    UtilityResult result;
-    result.operation = QStringLiteral("file-visual-metadata");
-    result.ok = true;
-    result.data.insert(QStringLiteral("items"), QJsonArray {});
-    client.completeUtility(BackendRequestId(2), result);
+    if (fails) {
+        client.failRequest(BackendRequestId(2), QStringLiteral("metadata_failed"),
+                           QStringLiteral("Metadata failed"));
+        QVERIFY(navigation.loadError().isEmpty());
+    } else {
+        UtilityResult result;
+        result.operation = QStringLiteral("file-visual-metadata");
+        result.ok = true;
+        result.data.insert(QStringLiteral("items"), QJsonArray {});
+        client.completeUtility(BackendRequestId(2), result);
+    }
 
     QTRY_COMPARE_WITH_TIMEOUT(client.utilityRequests().size(), 2, 1000);
     const QStringList expected {

@@ -1,0 +1,225 @@
+//! Qt-thread interface; owned snapshots survive cancellation and reentrant calls.
+#![deny(unsafe_op_in_unsafe_fn)]
+use crate::directory_index_ffi::ExplorerDirectoryKey;
+use crate::navigation_requests::{ContentRequest, Kind, MetadataBatch, Requests};
+use std::ptr;
+
+#[repr(C)]
+pub struct ExplorerNavContentView {
+    id: u64,
+    generation: u64,
+    path: ExplorerDirectoryKey,
+    kind: u8,
+}
+
+fn view(path: &[u16]) -> ExplorerDirectoryKey {
+    ExplorerDirectoryKey {
+        data: path.as_ptr(),
+        len: path.len(),
+    }
+}
+
+fn kind(value: u8) -> Option<Kind> {
+    match value {
+        1 => Some(Kind::List),
+        2 => Some(Kind::Search),
+        3 => Some(Kind::Recent),
+        _ => None,
+    }
+}
+
+fn owned<T>(value: Option<T>) -> *mut T {
+    value.map_or(ptr::null_mut(), |value| Box::into_raw(Box::new(value)))
+}
+
+macro_rules! free {
+    ($name:ident, $type:ty) => {
+        /// # Safety
+        /// Pointer must be null or a live allocation returned by this interface, consumed once.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(value: *mut $type) {
+            if !value.is_null() {
+                drop(unsafe { Box::from_raw(value) });
+            }
+        }
+    };
+}
+
+free!(explorer_nav_requests_free, Requests);
+free!(explorer_nav_content_free, ContentRequest);
+free!(explorer_nav_metadata_free, MetadataBatch);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_nav_requests_new() -> *mut Requests {
+    Box::into_raw(Box::new(Requests::default()))
+}
+
+/// # Safety
+/// State must be live and readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_requests_generation(state: *const Requests) -> u64 {
+    unsafe { &*state }.generation
+}
+
+/// # Safety
+/// State must be live and exclusively accessible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_requests_begin(state: *mut Requests) -> u64 {
+    unsafe { &mut *state }.begin()
+}
+
+/// # Safety
+/// State must be live and exclusive; path must be readable and not alias state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_requests_bind(
+    state: *mut Requests,
+    id: u64,
+    generation: u64,
+    request_kind: u8,
+    path: ExplorerDirectoryKey,
+) -> bool {
+    let (Some(kind), Ok(path)) = (kind(request_kind), unsafe { path.units() }) else {
+        return false;
+    };
+    unsafe { &mut *state }.bind(id, generation, kind, path)
+}
+
+/// # Safety
+/// State must be live and exclusively accessible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_requests_cancel(state: *mut Requests) -> *mut ContentRequest {
+    owned(unsafe { &mut *state }.cancel())
+}
+
+/// # Safety
+/// State must be live and exclusive; path must be readable and not alias state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_requests_complete(
+    state: *mut Requests,
+    id: u64,
+    request_kind: u8,
+    path: ExplorerDirectoryKey,
+    searching: bool,
+) -> *mut ContentRequest {
+    let expected = kind(request_kind);
+    if request_kind != 0 && expected.is_none() {
+        return ptr::null_mut();
+    }
+    let Ok(path) = (unsafe { path.units() }) else {
+        return ptr::null_mut();
+    };
+    owned(unsafe { &mut *state }.complete(id, expected, path, searching))
+}
+
+/// # Safety
+/// Request must be live; the view borrows its path.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_content_view(
+    content: *const ContentRequest,
+) -> ExplorerNavContentView {
+    let content = unsafe { &*content };
+    ExplorerNavContentView {
+        id: content.id,
+        generation: content.generation,
+        kind: content.kind as u8,
+        path: view(&content.path),
+    }
+}
+
+/// # Safety
+/// State must be live and exclusively accessible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_clear_queue(state: *mut Requests) {
+    unsafe { &mut *state }.clear_queue();
+}
+
+/// # Safety
+/// State must be live and exclusive; path must be readable and not alias state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_offer(
+    state: *mut Requests,
+    path: ExplorerDirectoryKey,
+    bytes: usize,
+) {
+    if let Ok(path) = unsafe { path.units() } {
+        unsafe { &mut *state }.offer(path, bytes);
+    }
+}
+
+/// # Safety
+/// State must be live and readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_has_queue(state: *const Requests) -> bool {
+    unsafe { &*state }.has_queue()
+}
+
+/// # Safety
+/// State must be live and readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_can_dispatch(state: *const Requests) -> bool {
+    unsafe { &*state }.can_dispatch()
+}
+
+/// # Safety
+/// State must be live and exclusively accessible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_reserve(
+    state: *mut Requests,
+    remote: bool,
+) -> *mut MetadataBatch {
+    owned(unsafe { &mut *state }.reserve(remote))
+}
+
+/// # Safety
+/// Batch must be live and readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_token(batch: *const MetadataBatch) -> u64 {
+    unsafe { &*batch }.token
+}
+
+/// # Safety
+/// Batch must be live and readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_count(batch: *const MetadataBatch) -> usize {
+    unsafe { &*batch }.paths.len()
+}
+
+/// # Safety
+/// Batch must be live; the view borrows its path.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_path(
+    batch: *const MetadataBatch,
+    index: usize,
+) -> ExplorerDirectoryKey {
+    unsafe { &*batch }
+        .paths
+        .get(index)
+        .map_or(view(&[]), |path| view(path))
+}
+
+/// # Safety
+/// State must be live and exclusively accessible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_bind(
+    state: *mut Requests,
+    token: u64,
+    id: u64,
+) -> bool {
+    unsafe { &mut *state }.bind_metadata(token, id)
+}
+
+/// # Safety
+/// State must be live and exclusively accessible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_finish(state: *mut Requests, id: u64) -> u64 {
+    unsafe { &mut *state }
+        .finish_metadata(id)
+        .unwrap_or_default()
+}
+
+/// # Safety
+/// State must be live and exclusively accessible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_metadata_cancel(state: *mut Requests) -> u64 {
+    unsafe { &mut *state }.cancel_metadata()
+}

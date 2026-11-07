@@ -43,7 +43,11 @@ image.
   inactive closes preserve pending listings. The Rust listing cache owns exact
   path and listing-option keys, the displayed identity, LRU order and row
   limits. Qt holds the rows by slot, applies Rust evictions before reusing a
-  slot, and coordinates cached presentation, backend refresh and search.
+  slot, and handles cached presentation. Rust also tracks the active listing,
+  search or Recent request and rejects stale completions. It keeps the latest
+  visible metadata queue, deduplicates paths and reserves one bounded batch at
+  a time. Qt reads the model, runs timers, calls the backend and applies accepted
+  responses.
   Preview queues, selected-file priority, batch limits, in-flight generations,
   source-version suppression and retry deadlines belong to the Rust preview
   core. Qt supplies current rows and time, runs timers/backend requests and
