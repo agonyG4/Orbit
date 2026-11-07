@@ -1,15 +1,36 @@
 #include "services/windows_launch_controller.h"
 
 #include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonParseError>
+#include <QPointer>
+#include <QStringDecoder>
 
 namespace Astrea::Explorer::Native::Services {
 
+namespace {
+
+ExplorerCoreString rawBytes(const QByteArray &value)
+{
+    return {reinterpret_cast<const uint8_t *>(value.constData()), size_t(value.size())};
+}
+
+ExplorerDirectoryKey nativeString(const QString &value)
+{
+    return {value.utf16(), size_t(value.size())};
+}
+
+QString qtString(ExplorerCoreString value)
+{
+    if (value.len == 0)
+        return {};
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::ConvertInitialBom);
+    return decoder(QByteArrayView(reinterpret_cast<const char *>(value.data), qsizetype(value.len)));
+}
+
+} // namespace
+
 WindowsLaunchController::WindowsLaunchController(QObject *parent)
     : QObject(parent)
+    , m_launch(explorer_windows_launch_new(), &explorer_windows_launch_free)
 {
     connect(
         &m_process,
@@ -35,177 +56,87 @@ WindowsLaunchController::WindowsLaunchController(QObject *parent)
 
 bool WindowsLaunchController::launch(const LaunchSpec &spec)
 {
-    if (m_process.state() != QProcess::NotRunning || m_running) {
-        fail(QStringLiteral("windows_launch_already_running"));
+    const QFileInfo program(spec.program);
+    const auto mode = spec.arguments.value(0);
+    const auto target = spec.arguments.value(1);
+    if (!explorer_windows_launch_begin(
+            m_launch.get(), m_process.state() != QProcess::NotRunning, spec.isValid(),
+            program.isAbsolute() && !program.isExecutable(), size_t(spec.arguments.size()),
+            nativeString(mode), nativeString(target))) {
+        emit stateChanged();
         return false;
     }
-    if (!spec.isValid()) {
-        fail(QStringLiteral("invalid_launch_spec"));
-        return false;
-    }
-    if (spec.arguments.size() != 2
-        || spec.arguments.at(0) != QStringLiteral("--windows")
-        || spec.arguments.at(1).isEmpty()) {
-        fail(QStringLiteral("invalid_windows_launch_spec"));
-        return false;
-    }
-
-    const QFileInfo programInfo(spec.program);
-    if (programInfo.isAbsolute() && !programInfo.isExecutable()) {
-        fail(QStringLiteral("launcher_missing"));
-        return false;
-    }
-
-    m_standardOutput.clear();
-    m_standardError.clear();
-    m_requestedPath = spec.arguments.at(1);
-    m_status = QStringLiteral("Planning Windows launch...");
-    m_error.clear();
-    m_runner.clear();
-    m_machine.clear();
-    m_warnings.clear();
-    m_running = true;
-    emit stateChanged();
 
     m_process.setProgram(spec.program);
     m_process.setArguments(spec.arguments);
     m_process.setProcessChannelMode(QProcess::SeparateChannels);
+    const QPointer<WindowsLaunchController> self(this);
+    emit stateChanged();
+    if (!self)
+        return false;
     m_process.start();
     return true;
 }
 
 bool WindowsLaunchController::running() const
 {
-    return m_running;
+    return explorer_windows_launch_view(m_launch.get()).running;
 }
 
 QString WindowsLaunchController::status() const
 {
-    return m_status;
+    return qtString(explorer_windows_launch_view(m_launch.get()).status);
 }
 
 QString WindowsLaunchController::error() const
 {
-    return m_error;
+    return qtString(explorer_windows_launch_view(m_launch.get()).error);
 }
 
 QString WindowsLaunchController::runner() const
 {
-    return m_runner;
+    return qtString(explorer_windows_launch_view(m_launch.get()).runner);
 }
 
 QString WindowsLaunchController::machine() const
 {
-    return m_machine;
+    return qtString(explorer_windows_launch_view(m_launch.get()).machine);
 }
 
 QStringList WindowsLaunchController::warnings() const
 {
-    return m_warnings;
+    const auto count = explorer_windows_launch_view(m_launch.get()).warning_count;
+    QStringList result;
+    result.reserve(qsizetype(count));
+    for (size_t i = 0; i < count; ++i)
+        result.append(qtString(explorer_windows_launch_warning(m_launch.get(), i)));
+    return result;
 }
 
 void WindowsLaunchController::readStandardOutput()
 {
-    appendBounded(m_standardOutput, m_process.readAllStandardOutput());
+    explorer_windows_launch_append(m_launch.get(), false, rawBytes(m_process.readAllStandardOutput()));
 }
 
 void WindowsLaunchController::readStandardError()
 {
-    appendBounded(m_standardError, m_process.readAllStandardError());
+    explorer_windows_launch_append(m_launch.get(), true, rawBytes(m_process.readAllStandardError()));
 }
 
 void WindowsLaunchController::handleFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
     readStandardOutput();
     readStandardError();
-    if (!m_running) {
-        return;
-    }
-    if (exitStatus != QProcess::NormalExit || exitCode != 0) {
-        const QString error = QString::fromUtf8(m_standardError).trimmed();
-        fail(error.isEmpty()
-                 ? QStringLiteral("astrea-launch exited with code %1").arg(exitCode)
-                 : error);
-        return;
-    }
-    consumeSuccessRecord();
+    if (explorer_windows_launch_finish(m_launch.get(), exitStatus == QProcess::NormalExit, exitCode))
+        emit stateChanged();
 }
 
 void WindowsLaunchController::handleProcessError(QProcess::ProcessError error)
 {
-    if (!m_running) {
-        return;
+    if (error == QProcess::FailedToStart
+        && explorer_windows_launch_failed_to_start(m_launch.get(), rawBytes(m_process.errorString().toUtf8()))) {
+        emit stateChanged();
     }
-    if (error == QProcess::FailedToStart) {
-        fail(m_process.errorString().isEmpty()
-                 ? QStringLiteral("launcher_start_failed")
-                 : m_process.errorString());
-    }
-}
-
-void WindowsLaunchController::appendBounded(QByteArray &destination, const QByteArray &chunk)
-{
-    const int remaining = kMaxOutputBytes - destination.size();
-    if (remaining > 0) {
-        destination.append(chunk.constData(), qMin(remaining, chunk.size()));
-    }
-}
-
-void WindowsLaunchController::fail(const QString &message)
-{
-    m_running = false;
-    m_status = QStringLiteral("Windows launch failed");
-    m_error = message.left(kMaxOutputBytes);
-    m_runner.clear();
-    m_machine.clear();
-    m_warnings.clear();
-    emit stateChanged();
-}
-
-void WindowsLaunchController::consumeSuccessRecord()
-{
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(m_standardOutput, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        fail(QStringLiteral("windows launcher protocol failure: malformed JSON"));
-        return;
-    }
-
-    const QJsonObject record = document.object();
-    const QJsonObject windows = record.value(QStringLiteral("windows")).toObject();
-    const QString kind = record.value(QStringLiteral("kind")).toString();
-    const QString target = record.value(QStringLiteral("target")).toString();
-    const QString recordStatus = record.value(QStringLiteral("status")).toString();
-    const QString runner = windows.value(QStringLiteral("runner")).toString();
-    const QString machine = windows.value(QStringLiteral("machine")).toString();
-    const QJsonValue warningValue = windows.value(QStringLiteral("warnings"));
-    if (kind != QStringLiteral("windows") || target != m_requestedPath
-        || recordStatus != QStringLiteral("ok") || runner.isEmpty() || machine.isEmpty()
-        || !warningValue.isArray()) {
-        fail(QStringLiteral("windows launcher protocol failure: unexpected LaunchRecord"));
-        return;
-    }
-
-    QStringList warnings;
-    for (const QJsonValue &warning : warningValue.toArray()) {
-        if (!warning.isString()) {
-            fail(QStringLiteral("windows launcher protocol failure: invalid warnings"));
-            return;
-        }
-        warnings.append(warning.toString());
-    }
-
-    m_running = false;
-    m_error.clear();
-    m_runner = runner;
-    m_machine = machine;
-    m_warnings = warnings;
-    m_status = runner == QStringLiteral("umu-proton")
-        ? QStringLiteral("Opening Windows application via UMU")
-        : runner == QStringLiteral("wine")
-        ? QStringLiteral("Opening Windows application via Wine")
-        : QStringLiteral("Opening Windows application via %1").arg(runner);
-    emit stateChanged();
 }
 
 } // namespace Astrea::Explorer::Native::Services

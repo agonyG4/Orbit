@@ -1,10 +1,12 @@
 #pragma once
 
-#include <QByteArray>
 #include <QObject>
 #include <QProcess>
 #include <QString>
 #include <QStringList>
+#include <memory>
+
+#include "windows_launch_core.h"
 
 #include "services/launch_service.h"
 
@@ -42,22 +44,8 @@ private slots:
     void handleProcessError(QProcess::ProcessError error);
 
 private:
-    static constexpr int kMaxOutputBytes = 64 * 1024;
-
-    void appendBounded(QByteArray &destination, const QByteArray &chunk);
-    void fail(const QString &message);
-    void consumeSuccessRecord();
-
+    std::unique_ptr<ExplorerWindowsLaunch, decltype(&explorer_windows_launch_free)> m_launch;
     QProcess m_process;
-    QByteArray m_standardOutput;
-    QByteArray m_standardError;
-    QString m_requestedPath;
-    bool m_running = false;
-    QString m_status;
-    QString m_error;
-    QString m_runner;
-    QString m_machine;
-    QStringList m_warnings;
 };
 
 } // namespace Astrea::Explorer::Native::Services

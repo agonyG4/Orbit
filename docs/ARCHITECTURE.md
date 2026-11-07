@@ -39,6 +39,9 @@ image.
   Open With keeps discovery epochs, candidate ordering, selection and launch
   feedback in Rust. Qt supplies case-folded display names, projects the
   catalog entries for QML and invokes the launch service.
+  Windows launch tracking, bounded launcher output and LaunchRecord validation
+  live in Rust. Qt checks native launcher availability, forwards process
+  events and exposes the resulting state to QML.
   Navigation paths, per-tab history, active tab selection and stable IDs belong
   to the Rust navigation core. Its atomic snapshots populate read-only Qt
   projections before ordered notifications. Content dispatch epochs discard

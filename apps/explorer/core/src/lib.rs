@@ -29,8 +29,10 @@ mod recent_ffi;
 mod selection;
 mod thumbnail_policy;
 mod thumbnail_policy_ffi;
+mod windows_launch;
 
 pub use thumbnail_policy_ffi::*;
+pub use windows_launch::*;
 
 pub use desktop_ffi::*;
 pub use facade_policy::*;

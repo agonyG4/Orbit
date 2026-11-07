@@ -296,10 +296,14 @@ add_library(astrea_explorer_native_launch STATIC
 
 target_include_directories(astrea_explorer_native_launch PUBLIC
     src
+    "${ASTREA_EXPLORER_CORE_ROOT}/include"
 )
 
+add_dependencies(astrea_explorer_native_launch astrea_explorer_core)
 target_link_libraries(astrea_explorer_native_launch PUBLIC
     Qt6::Core
+    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
+    ${CMAKE_DL_LIBS}
 )
 
 qt_add_executable(astrea-explorer

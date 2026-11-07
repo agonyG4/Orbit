@@ -17,6 +17,7 @@ class WindowsLaunchControllerTest final : public QObject
 
 private slots:
     void acceptsValidWindowsLaunchRecord();
+    void duplicateLaunchKeepsOriginalRequestActive();
     void exposesUmuFailure();
     void exposesWineFailure();
     void exposesInvalidPeFailure();
@@ -109,6 +110,25 @@ void WindowsLaunchControllerTest::acceptsValidWindowsLaunchRecord()
     QCOMPARE(controller.machine(), QStringLiteral("x86_64"));
     QCOMPARE(controller.warnings(), QStringList {QStringLiteral("GameMode unavailable")});
     QCOMPARE(controller.status(), QStringLiteral("Opening Windows application via UMU"));
+}
+
+void WindowsLaunchControllerTest::duplicateLaunchKeepsOriginalRequestActive()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto target = directory.filePath(QStringLiteral("game.exe"));
+    const auto json = successRecord(target, QStringLiteral("wine"));
+    const auto launcher = writeLauncher(directory.path(),
+        QStringLiteral("printf '%s\\n' '%1'").arg(json));
+
+    WindowsLaunchController controller;
+    QVERIFY(controller.launch(spec(launcher, target)));
+    QVERIFY(!controller.launch(spec(launcher, directory.filePath(QStringLiteral("other.exe")))));
+    QVERIFY(controller.running());
+    QCOMPARE(controller.error(), QStringLiteral("windows_launch_already_running"));
+    QTRY_VERIFY_WITH_TIMEOUT(!controller.running(), 5000);
+    QCOMPARE(controller.runner(), QStringLiteral("wine"));
+    QVERIFY(controller.error().isEmpty());
 }
 
 void WindowsLaunchControllerTest::exposesUmuFailure()
