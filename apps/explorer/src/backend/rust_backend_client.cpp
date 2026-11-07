@@ -1,6 +1,6 @@
 #include "backend/rust_backend_client.h"
 
-#include <cmath>
+#include "backend/backend_protocol_bridge.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -12,9 +12,13 @@ namespace Astrea::Explorer::Native::Backend {
 
 namespace {
 
-QString boolArg(bool value)
+template<typename Request>
+uint8_t listingFlags(const Request &request)
 {
-    return value ? QStringLiteral("1") : QStringLiteral("0");
+    return (request.showHidden ? EXPLORER_BACKEND_SHOW_HIDDEN : 0)
+        | (request.sortAscending ? EXPLORER_BACKEND_SORT_ASCENDING : 0)
+        | (request.foldersFirst ? EXPLORER_BACKEND_FOLDERS_FIRST : 0)
+        | (request.previews ? EXPLORER_BACKEND_PREVIEWS : 0);
 }
 
 QString jsonValueError(const QString &fieldName, const QString &expectedType)
@@ -22,16 +26,33 @@ QString jsonValueError(const QString &fieldName, const QString &expectedType)
     return QStringLiteral("field '%1' must be %2").arg(fieldName, expectedType);
 }
 
-bool validNonNegativeInteger(const QJsonValue &value)
+template<typename Target>
+void assignMetricsCounts(Target &target, ExplorerBackendMetricsCounts counts)
 {
-    if (!value.isDouble()) {
-        return false;
-    }
-    const double number = value.toDouble();
-    return std::isfinite(number)
-        && number >= 0
-        && number < 9223372036854775808.0
-        && std::floor(number) == number;
+    target.bytes = counts.bytes;
+    target.fileCount = counts.file_count;
+    target.directoryCount = counts.directory_count;
+    target.unreadableCount = counts.unreadable_count;
+    target.scannedEntryCount = counts.scanned_entry_count;
+}
+
+using MetricsDecoded = std::unique_ptr<ExplorerBackendMetrics, decltype(&explorer_backend_metrics_free)>;
+
+MetricsDecoded metrics(const QByteArray &payload, bool streaming)
+{
+    return MetricsDecoded(explorer_backend_metrics_decode(ProtocolBridge::bytes(payload), streaming),
+                          &explorer_backend_metrics_free);
+}
+
+DirectoryMetricsProgress metricsProgress(BackendRequestId id, const ExplorerBackendMetrics *decoded,
+                                         ExplorerBackendMetricsView view, size_t index)
+{
+    DirectoryMetricsProgress progress;
+    progress.requestId = id;
+    progress.operation = ProtocolBridge::string(view.operation);
+    progress.state = QStringLiteral("running");
+    assignMetricsCounts(progress, explorer_backend_metrics_progress(decoded, index));
+    return progress;
 }
 
 } // namespace
@@ -249,6 +270,19 @@ void RustBackendClient::handleStreamed(
         return;
     }
 
+    if (pending->kind == RequestKind::DirectoryMetrics) {
+        const auto decoded = metrics(payload, true);
+        const auto view = explorer_backend_metrics_view(decoded.get());
+        if (view.error.len != 0) {
+            m_pendingRequests.erase(pending);
+            emit failed(makeDecodeError(requestId, ProtocolBridge::string(view.error)));
+        } else if (view.progress_count != 0) {
+            ++pending->streamedProgressCount;
+            emit directoryMetricsProgress(requestId, metricsProgress(requestId, decoded.get(), view, 0));
+        }
+        return;
+    }
+
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(payload.trimmed(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
@@ -269,18 +303,6 @@ void RustBackendClient::handleStreamed(
         }
         ++pending->streamedProgressCount;
         emit fileOperationProgress(requestId, progress);
-        return;
-    }
-
-    if (pending->kind == RequestKind::DirectoryMetrics) {
-        DirectoryMetricsProgress progress;
-        if (!decodeDirectoryMetricsProgress(requestId, document.object(), &progress, &error)) {
-            m_pendingRequests.erase(pending);
-            emit failed(error);
-            return;
-        }
-        ++pending->streamedProgressCount;
-        emit directoryMetricsProgress(requestId, progress);
         return;
     }
 
@@ -310,7 +332,7 @@ BackendRequestId RustBackendClient::search(const SearchRequest &request)
 
 BackendRequestId RustBackendClient::devices()
 {
-    const BackendRequestId requestId = m_transport->start({QStringLiteral("devices")});
+    const BackendRequestId requestId = m_transport->start(ProtocolBridge::command(EXPLORER_BACKEND_DEVICES));
     m_pendingRequests.insert(requestId, PendingRequest {RequestKind::Devices});
     return requestId;
 }
@@ -318,7 +340,7 @@ BackendRequestId RustBackendClient::devices()
 BackendRequestId RustBackendClient::mount(const QString &devicePath)
 {
     const BackendRequestId requestId = m_transport->start(
-        {QStringLiteral("mount"), devicePath});
+        ProtocolBridge::command(EXPLORER_BACKEND_MOUNT, {devicePath}));
     m_pendingRequests.insert(requestId, PendingRequest {RequestKind::DeviceOperation});
     return requestId;
 }
@@ -326,7 +348,7 @@ BackendRequestId RustBackendClient::mount(const QString &devicePath)
 BackendRequestId RustBackendClient::unmount(const QString &devicePath)
 {
     const BackendRequestId requestId = m_transport->start(
-        {QStringLiteral("unmount"), devicePath});
+        ProtocolBridge::command(EXPLORER_BACKEND_UNMOUNT, {devicePath}));
     m_pendingRequests.insert(requestId, PendingRequest {RequestKind::DeviceOperation});
     return requestId;
 }
@@ -334,7 +356,7 @@ BackendRequestId RustBackendClient::unmount(const QString &devicePath)
 BackendRequestId RustBackendClient::remount(const QString &devicePath)
 {
     const BackendRequestId requestId = m_transport->start(
-        {QStringLiteral("remount"), devicePath});
+        ProtocolBridge::command(EXPLORER_BACKEND_REMOUNT, {devicePath}));
     m_pendingRequests.insert(requestId, PendingRequest {RequestKind::DeviceOperation});
     return requestId;
 }
@@ -379,95 +401,38 @@ void RustBackendClient::cancel(BackendRequestId requestId)
 
 QStringList RustBackendClient::listArguments(const ListRequest &request) const
 {
-    QStringList arguments {
-        QStringLiteral("list"),
-        request.path,
-        boolArg(request.showHidden),
-        request.sortField,
-        boolArg(request.sortAscending),
-        boolArg(request.foldersFirst),
-    };
-
-    arguments.append(QStringLiteral("--preview-mode"));
-    arguments.append(request.previews ? QStringLiteral("direct") : QStringLiteral("none"));
-
-    return arguments;
+    return ProtocolBridge::command(EXPLORER_BACKEND_LIST, {request.path, request.sortField}, {},
+                                   listingFlags(request));
 }
 
 QStringList RustBackendClient::searchArguments(const SearchRequest &request) const
 {
-    QStringList arguments {
-        QStringLiteral("search"),
-        request.rootPath,
-        request.query,
-        boolArg(request.showHidden),
-        request.sortField,
-        boolArg(request.sortAscending),
-        boolArg(request.foldersFirst),
-    };
-    arguments.append(QStringLiteral("--preview-mode"));
-    arguments.append(request.previews ? QStringLiteral("direct") : QStringLiteral("none"));
-    return arguments;
+    return ProtocolBridge::command(EXPLORER_BACKEND_SEARCH,
+        {request.rootPath, request.query, request.sortField}, {}, listingFlags(request));
 }
 
-QStringList RustBackendClient::fileOperationArguments(
-    const FileOperationRequest &request) const
+QStringList RustBackendClient::fileOperationArguments(const FileOperationRequest &request) const
 {
-    QStringList arguments {
-        QStringLiteral("file-op"),
-        QStringLiteral("--json-events"),
-        request.mode,
-        request.destination,
-        request.conflictPolicy,
-    };
-    if (!request.rename.isEmpty()) {
-        arguments.append(QStringLiteral("--rename"));
-        arguments.append(request.rename);
-    }
-    arguments.append(QStringLiteral("--progress"));
-    arguments.append(request.progressMode);
-    arguments.append(request.sources);
-    return arguments;
+    return ProtocolBridge::command(EXPLORER_BACKEND_FILE_OP,
+        {request.mode, request.destination, request.conflictPolicy, request.rename, request.progressMode},
+        request.sources);
 }
 
 QStringList RustBackendClient::utilityArguments(const UtilityRequest &request) const
 {
-    QStringList arguments {QStringLiteral("utility"), request.operation};
-    arguments.append(request.arguments);
-    return arguments;
+    return ProtocolBridge::command(EXPLORER_BACKEND_UTILITY, {request.operation}, request.arguments);
 }
 
-QStringList RustBackendClient::archiveOperationArguments(
-    const ArchiveOperationRequest &request) const
+QStringList RustBackendClient::archiveOperationArguments(const ArchiveOperationRequest &request) const
 {
-    QJsonObject object {
-        {QStringLiteral("kind"), request.kind},
-        {QStringLiteral("sources"), QJsonArray::fromStringList(request.sources)},
-        {QStringLiteral("archivePath"), request.archivePath},
-        {QStringLiteral("destination"), request.destination},
-        {QStringLiteral("destinationMode"), request.destinationMode},
-        {QStringLiteral("format"), request.format},
-        {QStringLiteral("profile"), request.profile},
-        {QStringLiteral("conflictPolicy"), request.conflictPolicy},
-    };
-    return {
-        QStringLiteral("archive-operation"),
-        QStringLiteral("--json"),
-        QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
-    };
+    return ProtocolBridge::command(EXPLORER_BACKEND_ARCHIVE,
+        {request.kind, request.archivePath, request.destination, request.destinationMode,
+         request.format, request.profile, request.conflictPolicy}, request.sources);
 }
 
-QStringList RustBackendClient::directoryMetricsArguments(
-    const DirectoryMetricsRequest &request) const
+QStringList RustBackendClient::directoryMetricsArguments(const DirectoryMetricsRequest &request) const
 {
-    const QJsonObject object {
-        {QStringLiteral("paths"), QJsonArray::fromStringList(request.paths)},
-    };
-    return {
-        QStringLiteral("directory-metrics"),
-        QStringLiteral("--json"),
-        QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
-    };
+    return ProtocolBridge::command(EXPLORER_BACKEND_METRICS, {}, request.paths);
 }
 
 QVector<DirectoryEntry> RustBackendClient::decodeEntries(
@@ -928,155 +893,31 @@ ArchiveOperationResult RustBackendClient::decodeArchiveOperation(
     return result;
 }
 
-bool RustBackendClient::decodeDirectoryMetricsProgress(
-    BackendRequestId requestId,
-    const QJsonObject &object,
-    DirectoryMetricsProgress *progress,
-    BackendError *error) const
-{
-    const QJsonValue operation = object.value(QStringLiteral("operation"));
-    const QJsonValue state = object.value(QStringLiteral("state"));
-    const QJsonValue bytes = object.value(QStringLiteral("bytes"));
-    const QJsonValue fileCount = object.value(QStringLiteral("fileCount"));
-    const QJsonValue directoryCount = object.value(QStringLiteral("directoryCount"));
-    const QJsonValue unreadableCount = object.value(QStringLiteral("unreadableCount"));
-    const QJsonValue scannedEntryCount = object.value(QStringLiteral("scannedEntryCount"));
-    if (!operation.isString()
-        || operation.toString() != QStringLiteral("directory-metrics")
-        || !state.isString()
-        || state.toString() != QStringLiteral("running")
-        || !validNonNegativeInteger(bytes)
-        || !validNonNegativeInteger(fileCount)
-        || !validNonNegativeInteger(directoryCount)
-        || !validNonNegativeInteger(unreadableCount)
-        || !validNonNegativeInteger(scannedEntryCount)) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                QStringLiteral("directory metrics progress fields have incompatible types"));
-        }
-        return false;
-    }
-    if (progress == nullptr) {
-        return true;
-    }
-    progress->requestId = requestId;
-    progress->operation = operation.toString();
-    progress->state = state.toString();
-    progress->bytes = bytes.toInteger();
-    progress->fileCount = fileCount.toInteger();
-    progress->directoryCount = directoryCount.toInteger();
-    progress->unreadableCount = unreadableCount.toInteger();
-    progress->scannedEntryCount = scannedEntryCount.toInteger();
-    return true;
-}
-
 DirectoryMetricsResult RustBackendClient::decodeDirectoryMetrics(
     BackendRequestId requestId,
     const QByteArray &payload,
     BackendError *error,
     QVector<DirectoryMetricsProgress> *progresses) const
 {
-    DirectoryMetricsResult result;
-    result.requestId = requestId;
-    bool terminal = false;
-    const QList<QByteArray> lines = payload.split('\n');
-    for (const QByteArray &line : lines) {
-        if (line.trimmed().isEmpty()) {
-            continue;
-        }
-        QJsonParseError parseError;
-        const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
-        if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-            if (error != nullptr) {
-                *error = makeDecodeError(
-                    requestId,
-                    parseError.error == QJsonParseError::NoError
-                        ? QStringLiteral("directory metrics event must be a JSON object")
-                        : QStringLiteral("JSON parse failed: %1").arg(parseError.errorString()));
-            }
-            return {};
-        }
-        const QJsonObject object = document.object();
-        const QString event = object.value(QStringLiteral("event")).toString();
-        if (terminal) {
-            if (error != nullptr) {
-                *error = makeDecodeError(
-                    requestId,
-                    QStringLiteral("directory metrics emitted data after its terminal result"));
-            }
-            return {};
-        }
-        if (event == QStringLiteral("progress")) {
-            DirectoryMetricsProgress progress;
-            if (!decodeDirectoryMetricsProgress(requestId, object, &progress, error)) {
-                return {};
-            }
-            if (progresses != nullptr) {
-                progresses->append(progress);
-            }
-            continue;
-        }
-        if (event != QStringLiteral("result")) {
-            if (error != nullptr) {
-                *error = makeDecodeError(
-                    requestId,
-                    QStringLiteral("directory metrics did not produce one terminal result"));
-            }
-            return {};
-        }
-        const QJsonValue ok = object.value(QStringLiteral("ok"));
-        const QJsonValue operation = object.value(QStringLiteral("operation"));
-        const QJsonValue state = object.value(QStringLiteral("state"));
-        const QJsonValue bytes = object.value(QStringLiteral("bytes"));
-        const QJsonValue fileCount = object.value(QStringLiteral("fileCount"));
-        const QJsonValue directoryCount = object.value(QStringLiteral("directoryCount"));
-        const QJsonValue unreadableCount = object.value(QStringLiteral("unreadableCount"));
-        const QJsonValue scannedEntryCount = object.value(QStringLiteral("scannedEntryCount"));
-        const QString stateText = state.toString();
-        if (!ok.isBool()
-            || !operation.isString()
-            || operation.toString() != QStringLiteral("directory-metrics")
-            || !state.isString()
-            || !QStringList {
-                QStringLiteral("success"),
-                QStringLiteral("partial"),
-                QStringLiteral("cancelled"),
-                QStringLiteral("failed")}
-                   .contains(stateText)
-            || (ok.toBool() != (stateText == QStringLiteral("success")
-                                || stateText == QStringLiteral("partial")))
-            || !validNonNegativeInteger(bytes)
-            || !validNonNegativeInteger(fileCount)
-            || !validNonNegativeInteger(directoryCount)
-            || !validNonNegativeInteger(unreadableCount)
-            || !validNonNegativeInteger(scannedEntryCount)) {
-            if (error != nullptr) {
-                *error = makeDecodeError(
-                    requestId,
-                    QStringLiteral("directory metrics result fields have incompatible types"));
-            }
-            return {};
-        }
-        result.operation = operation.toString();
-        result.state = stateText;
-        result.bytes = bytes.toInteger();
-        result.fileCount = fileCount.toInteger();
-        result.directoryCount = directoryCount.toInteger();
-        result.unreadableCount = unreadableCount.toInteger();
-        result.scannedEntryCount = scannedEntryCount.toInteger();
-        result.errorCode = object.value(QStringLiteral("errorCode")).toString();
-        result.errorMessage = object.value(QStringLiteral("errorMessage")).toString();
-        terminal = true;
-    }
-    if (!terminal) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                QStringLiteral("directory metrics did not produce a terminal result"));
-        }
+    const auto decoded = metrics(payload, false);
+    const auto view = explorer_backend_metrics_view(decoded.get());
+    if (view.error.len != 0) {
+        if (error)
+            *error = makeDecodeError(requestId, ProtocolBridge::string(view.error));
         return {};
     }
+    if (progresses) {
+        progresses->reserve(qsizetype(view.progress_count));
+        for (size_t i = 0; i < view.progress_count; ++i)
+            progresses->append(metricsProgress(requestId, decoded.get(), view, i));
+    }
+    DirectoryMetricsResult result;
+    result.requestId = requestId;
+    result.operation = ProtocolBridge::string(view.operation);
+    result.state = ProtocolBridge::string(view.state);
+    result.errorCode = ProtocolBridge::string(view.error_code);
+    result.errorMessage = ProtocolBridge::string(view.error_message);
+    assignMetricsCounts(result, view.counts);
     return result;
 }
 

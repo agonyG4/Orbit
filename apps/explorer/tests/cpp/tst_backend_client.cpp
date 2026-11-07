@@ -1,3 +1,4 @@
+#include <limits>
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QPointer>
@@ -121,6 +122,7 @@ private slots:
     void encodesArchiveRequestAndDecodesProgressAndResult();
     void encodesDirectoryMetricsRequestAndDecodesProgressAndResult();
     void rejectsMalformedDirectoryMetricsResult();
+    void decodesFullWidthDirectoryMetricsCounts();
     void rejectsMissingDirectoryMetricsTerminal();
     void directoryMetricsTransportFailureWinsOverStreamedTerminal();
     void transportsArchivePasswordOutsideOperationArguments();
@@ -593,6 +595,27 @@ void BackendClientTest::encodesDirectoryMetricsRequestAndDecodesProgressAndResul
     QCOMPARE(result.requestId, requestId);
     QCOMPARE(result.state, QStringLiteral("success"));
     QCOMPARE(result.fileCount, qint64(2));
+}
+
+void BackendClientTest::decodesFullWidthDirectoryMetricsCounts()
+{
+    InMemoryTransport transport;
+    RustBackendClient client(&transport);
+    QSignalSpy readySpy(&client, &IRustBackendClient::directoryMetricsReady);
+    QSignalSpy failedSpy(&client, &IRustBackendClient::failed);
+
+    DirectoryMetricsRequest request;
+    request.paths = {QStringLiteral("/tmp/one")};
+    const auto id = client.directoryMetrics(request);
+    transport.succeed(id, QByteArrayLiteral(
+        "{\"event\":\"result\",\"operation\":\"directory-metrics\","
+        "\"ok\":true,\"state\":\"success\",\"bytes\":9223372036854775807,"
+        "\"fileCount\":1,\"directoryCount\":0,\"unreadableCount\":0,\"scannedEntryCount\":1}"));
+
+    QTRY_COMPARE(readySpy.count(), 1);
+    QCOMPARE(failedSpy.count(), 0);
+    QCOMPARE(readySpy.at(0).at(1).value<DirectoryMetricsResult>().bytes,
+             std::numeric_limits<qint64>::max());
 }
 
 void BackendClientTest::rejectsMalformedDirectoryMetricsResult()

@@ -3,32 +3,31 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QPointer>
 
 #include <utility>
 
+#include "backend/backend_protocol_bridge.h"
 #include "runtime/startup_trace.h"
 
 namespace Astrea::Explorer::Native::Backend {
 
 namespace {
 
-void writeCancellation(QProcess *worker, BackendRequestId requestId)
+void writeRequest(QProcess *worker, BackendRequestId requestId,
+                  const QStringList &arguments = {}, const QByteArray &payload = {},
+                  bool cancel = false)
 {
-    if (worker == nullptr || worker->state() != QProcess::Running) {
+    if (worker == nullptr || worker->state() != QProcess::Running)
         return;
-    }
-    const QJsonObject request {
-        {QStringLiteral("version"), 1},
-        {QStringLiteral("id"), QStringLiteral("cancel-%1").arg(requestId)},
-        {QStringLiteral("arguments"), QJsonArray {
-            QStringLiteral("cancel"),
-            QString::number(requestId),
-        }},
-    };
-    worker->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+    const ProtocolBridge::Strings encoded(arguments);
+    const std::unique_ptr<ExplorerBackendBuffer, decltype(&explorer_backend_buffer_free)> buffer(
+        explorer_backend_worker_request(requestId, encoded.view(), ProtocolBridge::bytes(payload), cancel),
+        &explorer_backend_buffer_free);
+    if (!buffer)
+        qFatal("Invalid Explorer worker request");
+    const auto wire = explorer_backend_buffer_view(buffer.get());
+    worker->write(reinterpret_cast<const char *>(wire.data), qint64(wire.len));
 }
 
 } // namespace
@@ -39,6 +38,7 @@ PersistentWorkerTransport::PersistentWorkerTransport(
     : BackendTransport(parent)
     , m_options(options)
     , m_worker(new QProcess(this))
+    , m_protocol(explorer_backend_worker_new(), &explorer_backend_worker_free)
 {
     m_worker->setProcessChannelMode(QProcess::SeparateChannels);
     connect(m_worker, &QProcess::started, this, [this] {
@@ -75,8 +75,6 @@ BackendRequestId PersistentWorkerTransport::start(
     const BackendRequestId requestId = allocateRequestId();
     PendingRequest pending;
     pending.arguments = arguments;
-    pending.retainOnlyLastStreamedPayload =
-        arguments.value(0) == QStringLiteral("directory-metrics");
     if (stdinPayload.size() > m_options.maxStdinPayloadBytes) {
         BackendTransportError error;
         error.code = QStringLiteral("input_limit_exceeded");
@@ -92,6 +90,8 @@ BackendRequestId PersistentWorkerTransport::start(
         handleTimeout(requestId);
     });
     m_pending.insert(requestId, pending);
+    explorer_backend_worker_track(m_protocol.get(), requestId,
+                                  ProtocolBridge::bytes(arguments.value(0).toUtf8()));
     if (m_options.requestTimeoutMs > 0) {
         pending.timeout->start(m_options.requestTimeoutMs);
     }
@@ -117,13 +117,13 @@ void PersistentWorkerTransport::cancel(BackendRequestId requestId)
     error.code = QStringLiteral("cancelled");
     error.message = QStringLiteral("request cancelled");
     error.requestId = requestId;
-    writeCancellation(m_worker, requestId);
-    emitFailed(requestId, error);
+    explorer_backend_worker_forget(m_protocol.get(), requestId);
+    const auto pending = m_pending.take(requestId);
     m_waitingRequests.removeAll(requestId);
-    if (it->timeout != nullptr) {
-        it->timeout->deleteLater();
-    }
-    m_pending.erase(it);
+    if (pending.timeout)
+        pending.timeout->deleteLater();
+    writeRequest(m_worker, requestId, {}, {}, true);
+    emitFailed(requestId, error);
 }
 
 QString PersistentWorkerTransport::resolveBackendProgram() const
@@ -172,92 +172,50 @@ void PersistentWorkerTransport::sendRequest(BackendRequestId requestId)
         return;
     }
     const PendingRequest pending = m_pending.value(requestId);
-    QJsonArray encodedArguments;
-    for (const QString &argument : pending.arguments) {
-        encodedArguments.append(argument);
-    }
-    QJsonObject request {
-        {QStringLiteral("version"), 1},
-        {QStringLiteral("id"), QString::number(requestId)},
-        {QStringLiteral("arguments"), encodedArguments},
-    };
-    if (!pending.stdinPayload.isEmpty()) {
-        request.insert(
-            QStringLiteral("stdinPayload"),
-            QString::fromUtf8(pending.stdinPayload));
-    }
-    m_worker->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+    writeRequest(m_worker, requestId, pending.arguments, pending.stdinPayload);
 }
 
 void PersistentWorkerTransport::handleReadyRead()
 {
-    m_readBuffer.append(m_worker->readAllStandardOutput());
-
-    while (true) {
-        const qsizetype newline = m_readBuffer.indexOf('\n');
-        if (newline < 0) {
-            if (m_options.maxLineBytes > 0 && m_readBuffer.size() > m_options.maxLineBytes) {
-                failAll(QStringLiteral("output_limit_exceeded"), QStringLiteral("worker response exceeded line limit"));
+    explorer_backend_worker_push(m_protocol.get(), ProtocolBridge::bytes(m_worker->readAllStandardOutput()));
+    const auto limit = m_options.maxLineBytes > 0 ? size_t(m_options.maxLineBytes) : 0;
+    const QPointer<PersistentWorkerTransport> self(this);
+    while (self) {
+        auto *next = explorer_backend_worker_next(m_protocol.get(), limit);
+        if (!next)
+            return;
+        const std::unique_ptr<ExplorerBackendFrame, decltype(&explorer_backend_frame_free)> frame(
+            next, &explorer_backend_frame_free);
+        const auto response = explorer_backend_frame_view(frame.get());
+        if (response.kind == EXPLORER_BACKEND_LIMIT || response.kind == EXPLORER_BACKEND_PROTOCOL_ERROR) {
+            const bool limitExceeded = response.kind == EXPLORER_BACKEND_LIMIT;
+            failAll(limitExceeded ? QStringLiteral("output_limit_exceeded") : QStringLiteral("protocol_error"),
+                    limitExceeded ? QStringLiteral("worker response exceeded line limit")
+                                  : QStringLiteral("invalid persistent worker response"));
+            if (self)
                 m_worker->kill();
-            }
             return;
         }
-        if (m_options.maxLineBytes > 0 && newline > m_options.maxLineBytes) {
-            failAll(QStringLiteral("output_limit_exceeded"), QStringLiteral("worker response exceeded line limit"));
-            m_worker->kill();
-            return;
-        }
-        const QByteArray line = m_readBuffer.left(newline).trimmed();
-        m_readBuffer.remove(0, newline + 1);
-        if (line.isEmpty()) {
+        const auto id = response.id;
+        const auto payload = ProtocolBridge::byteArray(response.payload);
+        if (response.kind == EXPLORER_BACKEND_STREAM) {
+            emitStreamed(id, payload);
             continue;
         }
-        QJsonParseError parseError;
-        const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
-        if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-            failAll(QStringLiteral("protocol_error"), QStringLiteral("invalid persistent worker response"));
-            m_worker->kill();
-            return;
-        }
-        const QJsonObject response = document.object();
-        bool okId = false;
-        const BackendRequestId requestId = response.value(QStringLiteral("id")).toString().toULongLong(&okId);
-        if (!okId || !m_pending.contains(requestId)) {
-            continue;
-        }
-        if (response.value(QStringLiteral("stream")).toBool(false)) {
-            const QByteArray payload = response.value(QStringLiteral("payload")).toString().toUtf8();
-            auto pending = m_pending.find(requestId);
-            if (pending->retainOnlyLastStreamedPayload) {
-                pending->streamedPayload = payload;
-            } else {
-                pending->streamedPayload.append(payload);
-            }
-            emitStreamed(requestId, payload);
-            continue;
-        }
-        PendingRequest pending = m_pending.take(requestId);
-        if (pending.timeout != nullptr) {
+        const auto pending = m_pending.take(id);
+        if (pending.timeout) {
             pending.timeout->stop();
             pending.timeout->deleteLater();
         }
-        if (response.value(QStringLiteral("ok")).toBool(false)) {
-            const QByteArray payload = response.value(QStringLiteral("payload")).toString().toUtf8();
-            if (pending.retainOnlyLastStreamedPayload) {
-                emitCompleted(requestId, payload);
-                continue;
-            } else {
-                pending.streamedPayload.append(payload);
-            }
-            emitCompleted(requestId, pending.streamedPayload);
+        if (response.kind == EXPLORER_BACKEND_COMPLETED) {
+            emitCompleted(id, payload);
         } else {
             BackendTransportError error;
-            error.code = response.value(QStringLiteral("errorCode")).toString(QStringLiteral("worker_error"));
-            error.message = response.value(QStringLiteral("error")).toString(QStringLiteral("backend worker request failed"));
-            error.requestId = requestId;
-            error.stdoutData = pending.streamedPayload;
-            error.stdoutData.append(response.value(QStringLiteral("payload")).toString().toUtf8());
-            emitFailed(requestId, error);
+            error.requestId = id;
+            error.code = ProtocolBridge::string(response.code);
+            error.message = ProtocolBridge::string(response.error);
+            error.stdoutData = payload;
+            emitFailed(id, error);
         }
     }
 }
@@ -273,11 +231,11 @@ void PersistentWorkerTransport::handleWorkerFinished(int exitCode, QProcess::Exi
 {
     Q_UNUSED(exitCode)
     Q_UNUSED(status)
+    explorer_backend_worker_reset(m_protocol.get());
+    m_waitingRequests.clear();
     if (!m_pending.isEmpty()) {
         failAll(QStringLiteral("worker_crashed"), QStringLiteral("backend worker exited unexpectedly"));
     }
-    m_readBuffer.clear();
-    m_waitingRequests.clear();
 }
 
 void PersistentWorkerTransport::handleTimeout(BackendRequestId requestId)
@@ -290,17 +248,22 @@ void PersistentWorkerTransport::handleTimeout(BackendRequestId requestId)
     error.code = QStringLiteral("timeout");
     error.message = QStringLiteral("persistent backend request timed out");
     error.requestId = requestId;
-    writeCancellation(m_worker, requestId);
-    emitFailed(requestId, error);
+    explorer_backend_worker_forget(m_protocol.get(), requestId);
+    const auto pending = m_pending.take(requestId);
     m_waitingRequests.removeAll(requestId);
-    it->timeout->deleteLater();
-    m_pending.erase(it);
+    if (pending.timeout)
+        pending.timeout->deleteLater();
+    writeRequest(m_worker, requestId, {}, {}, true);
+    emitFailed(requestId, error);
 }
 
 void PersistentWorkerTransport::failAll(const QString &code, const QString &message)
 {
     const auto requests = m_pending.keys();
+    const QPointer<PersistentWorkerTransport> self(this);
     for (const BackendRequestId requestId : requests) {
+        if (!self)
+            return;
         auto it = m_pending.find(requestId);
         if (it == m_pending.end()) {
             continue;
@@ -309,12 +272,12 @@ void PersistentWorkerTransport::failAll(const QString &code, const QString &mess
         error.code = code;
         error.message = message;
         error.requestId = requestId;
-        emitFailed(requestId, error);
-        if (it->timeout != nullptr) {
-            it->timeout->deleteLater();
-        }
+        explorer_backend_worker_forget(m_protocol.get(), requestId);
+        const auto pending = m_pending.take(requestId);
+        if (pending.timeout)
+            pending.timeout->deleteLater();
         m_waitingRequests.removeAll(requestId);
-        m_pending.erase(it);
+        emitFailed(requestId, error);
     }
 }
 

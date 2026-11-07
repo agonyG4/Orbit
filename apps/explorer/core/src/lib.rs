@@ -2,6 +2,8 @@
 
 mod archive;
 mod archive_ffi;
+mod backend_metrics;
+mod backend_protocol;
 mod desktop;
 mod desktop_ffi;
 mod device;
@@ -46,6 +48,8 @@ pub use recent_ffi::*;
 pub use preview_ffi::*;
 
 pub use archive_ffi::*;
+pub use backend_metrics::*;
+pub use backend_protocol::*;
 
 pub use device_ffi::*;
 

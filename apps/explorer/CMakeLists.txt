@@ -151,6 +151,7 @@ target_link_libraries(astrea_explorer_native_icons PUBLIC
 
 add_library(astrea_explorer_native_backend STATIC
     src/backend/backend_types.h
+    src/backend/backend_protocol_bridge.h
     src/backend/backend_transport.h
     src/backend/persistent_worker_transport.h
     src/backend/persistent_worker_transport.cpp

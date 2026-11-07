@@ -3,6 +3,9 @@
 #include <QHash>
 #include <QProcess>
 #include <QTimer>
+#include <memory>
+
+#include "backend_protocol_core.h"
 
 #include "backend/backend_transport.h"
 
@@ -38,8 +41,6 @@ private:
         QStringList arguments;
         QByteArray stdinPayload;
         QTimer *timeout = nullptr;
-        QByteArray streamedPayload;
-        bool retainOnlyLastStreamedPayload = false;
     };
 
     QString resolveBackendProgram() const;
@@ -54,7 +55,7 @@ private:
 
     PersistentWorkerTransportOptions m_options;
     QProcess *m_worker = nullptr;
-    QByteArray m_readBuffer;
+    std::unique_ptr<ExplorerBackendWorker, decltype(&explorer_backend_worker_free)> m_protocol;
     QHash<BackendRequestId, PendingRequest> m_pending;
     QVector<BackendRequestId> m_waitingRequests;
 };

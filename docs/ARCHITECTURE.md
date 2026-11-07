@@ -42,6 +42,10 @@ image.
   Windows launch tracking, bounded launcher output and LaunchRecord validation
   live in Rust. Qt checks native launcher availability, forwards process
   events and exposes the resulting state to QML.
+  The Rust backend protocol core builds commands, frames persistent worker
+  messages, and aggregates streamed payloads by request. It also validates
+  directory metrics events and decodes counts without converting integers to
+  floating point. Qt owns process I/O, timeouts and typed UI signals.
   Navigation paths, per-tab history, active tab selection and stable IDs belong
   to the Rust navigation core. Its atomic snapshots populate read-only Qt
   projections before ordered notifications. Content dispatch epochs discard

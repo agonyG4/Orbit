@@ -140,11 +140,6 @@ private:
         const QByteArray &payload,
         BackendError *error,
         QVector<DirectoryMetricsProgress> *progresses) const;
-    bool decodeDirectoryMetricsProgress(
-        BackendRequestId requestId,
-        const QJsonObject &object,
-        DirectoryMetricsProgress *progress,
-        BackendError *error) const;
     bool decodeArchiveOperationProgress(
         BackendRequestId requestId,
         const QJsonObject &object,
