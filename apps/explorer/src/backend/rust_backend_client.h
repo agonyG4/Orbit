@@ -140,16 +140,6 @@ private:
         const QByteArray &payload,
         BackendError *error,
         QVector<DirectoryMetricsProgress> *progresses) const;
-    bool decodeArchiveOperationProgress(
-        BackendRequestId requestId,
-        const QJsonObject &object,
-        ArchiveOperationProgress *progress,
-        BackendError *error) const;
-    bool decodeFileOperationProgress(
-        BackendRequestId requestId,
-        const QJsonObject &object,
-        FileOperationProgress *progress,
-        BackendError *error) const;
     void handleStreamed(
         BackendRequestId requestId,
         const QByteArray &payload);
@@ -157,7 +147,6 @@ private:
         BackendRequestId requestId,
         const QByteArray &payload,
         BackendError *error) const;
-    DirectoryEntry decodeEntry(const QJsonObject &object, BackendError *error) const;
     BackendError makeDecodeError(
         BackendRequestId requestId,
         const QString &message) const;

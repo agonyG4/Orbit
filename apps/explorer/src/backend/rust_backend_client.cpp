@@ -1,11 +1,12 @@
 #include "backend/rust_backend_client.h"
 
 #include "backend/backend_protocol_bridge.h"
+#include "backend_rows_core.h"
+#include "backend_events_core.h"
+#include "backend_utility_core.h"
 
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 #include <QTimeZone>
 
 namespace Astrea::Explorer::Native::Backend {
@@ -21,9 +22,12 @@ uint8_t listingFlags(const Request &request)
         | (request.previews ? EXPLORER_BACKEND_PREVIEWS : 0);
 }
 
-QString jsonValueError(const QString &fieldName, const QString &expectedType)
+using DecodedRows = std::unique_ptr<ExplorerBackendRows, decltype(&explorer_backend_rows_free)>;
+
+DecodedRows rows(const QByteArray &payload, uint8_t kind)
 {
-    return QStringLiteral("field '%1' must be %2").arg(fieldName, expectedType);
+    return DecodedRows(explorer_backend_rows_decode(ProtocolBridge::bytes(payload), kind),
+                       &explorer_backend_rows_free);
 }
 
 template<typename Target>
@@ -53,6 +57,151 @@ DirectoryMetricsProgress metricsProgress(BackendRequestId id, const ExplorerBack
     progress.state = QStringLiteral("running");
     assignMetricsCounts(progress, explorer_backend_metrics_progress(decoded, index));
     return progress;
+}
+
+using DecodedEvents = std::unique_ptr<ExplorerBackendEvents, decltype(&explorer_backend_events_free)>;
+
+DecodedEvents events(const QByteArray &payload, bool archive, bool streaming)
+{
+    return DecodedEvents(explorer_backend_events_decode(ProtocolBridge::bytes(payload), archive, streaming),
+                         &explorer_backend_events_free);
+}
+
+FileOperationProgress projectFileProgress(const ExplorerBackendEvents *events, size_t index, BackendRequestId id)
+{
+    const auto row = explorer_backend_events__file_progress(events, index);
+    FileOperationProgress result;
+    result.requestId = id;
+    result.mode = ProtocolBridge::string(row.mode);
+    result.doneCount = row.done_count;
+    result.totalCount = row.total_count;
+    result.percent = row.percent;
+    result.path = ProtocolBridge::string(row.path);
+    result.fileName = ProtocolBridge::string(row.file_name);
+    result.doneBytes = row.done_bytes;
+    result.totalBytes = row.total_bytes;
+    return result;
+}
+
+ArchiveOperationProgress projectArchiveProgress(const ExplorerBackendEvents *events, size_t index, BackendRequestId id)
+{
+    const auto row = explorer_backend_events__archive_progress(events, index);
+    ArchiveOperationProgress result;
+    result.requestId = id;
+    result.operation = ProtocolBridge::string(row.operation);
+    result.phase = ProtocolBridge::string(row.phase);
+    result.doneCount = row.done_count;
+    result.totalCount = row.total_count;
+    result.bytesDone = row.bytes_done;
+    result.bytesTotal = row.bytes_total;
+    result.progress = row.progress;
+    result.percent = row.percent;
+    result.currentPath = ProtocolBridge::string(row.current_path);
+    result.currentName = ProtocolBridge::string(row.current_name);
+    result.statusText = ProtocolBridge::string(row.status_text);
+    return result;
+}
+
+FileOperationResult projectFileResult(const ExplorerBackendEvents *events, BackendRequestId id)
+{
+    const auto row = explorer_backend_events__file_result(events);
+    FileOperationResult result;
+    result.requestId = id;
+    result.ok = row.ok;
+    result.mode = ProtocolBridge::string(row.mode);
+    result.destination = ProtocolBridge::string(row.destination);
+    result.doneCount = row.done_count;
+    result.totalCount = row.total_count;
+    result.percent = row.percent;
+    result.state = ProtocolBridge::string(row.state);
+    result.errorCode = ProtocolBridge::string(row.error_code);
+    result.errorMessage = ProtocolBridge::string(row.error_message);
+    return result;
+}
+
+ArchiveOperationResult projectArchiveResult(const ExplorerBackendEvents *events, BackendRequestId id)
+{
+    const auto row = explorer_backend_events__archive_result(events);
+    ArchiveOperationResult result;
+    result.requestId = id;
+    result.operation = ProtocolBridge::string(row.operation);
+    result.state = ProtocolBridge::string(row.state);
+    result.errorCode = ProtocolBridge::string(row.error_code);
+    result.errorMessage = ProtocolBridge::string(row.error_message);
+    result.destination = ProtocolBridge::string(row.destination);
+    result.phase = ProtocolBridge::string(row.phase);
+    result.doneCount = row.done_count;
+    result.totalCount = row.total_count;
+    result.bytesDone = row.bytes_done;
+    result.bytesTotal = row.bytes_total;
+    result.progress = row.progress;
+    result.percent = row.percent;
+    return result;
+}
+
+FileOperationItemResult projectFileItem(const ExplorerBackendEvents *events, size_t index)
+{
+    const auto row = explorer_backend_events__file_item(events, index);
+    FileOperationItemResult result;
+    result.source = ProtocolBridge::string(row.source);
+    result.target = ProtocolBridge::string(row.target);
+    result.status = ProtocolBridge::string(row.status);
+    result.errorCode = ProtocolBridge::string(row.error_code);
+    result.errorMessage = ProtocolBridge::string(row.error_message);
+    return result;
+}
+
+ArchiveCapability projectCapability(const ExplorerBackendEvents *events, size_t index)
+{
+    const auto row = explorer_backend_events__capability(events, index);
+    ArchiveCapability result;
+    result.id = ProtocolBridge::string(row.id);
+    result.label = ProtocolBridge::string(row.label);
+    result.extension = ProtocolBridge::string(row.extension);
+    result.createSupported = row.create_supported;
+    result.extractSupported = row.extract_supported;
+    result.createProvider = ProtocolBridge::string(row.create_provider);
+    result.extractProvider = ProtocolBridge::string(row.extract_provider);
+    result.createPasswordSupported = row.create_password_supported;
+    result.extractPasswordSupported = row.extract_password_supported;
+    for (size_t i = 0; i < row.profiles; ++i)
+        result.profiles.append(ProtocolBridge::string(explorer_backend_events_profile(events, index, i)));
+    return result;
+}
+
+QJsonValue projectUtility(const ExplorerBackendUtility *decoded, size_t index,
+                          ExplorerBackendUtilityNode node)
+{
+    switch (node.kind) {
+    case EXPLORER_UTILITY_BOOL:
+        return bool(node.integer);
+    case EXPLORER_UTILITY_INTEGER:
+        return QJsonValue(qint64(node.integer));
+    case EXPLORER_UTILITY_NUMBER:
+        return node.number;
+    case EXPLORER_UTILITY_STRING:
+        return ProtocolBridge::string(node.string);
+    case EXPLORER_UTILITY_ARRAY: {
+        QJsonArray result;
+        for (size_t i = index + 1; i < node.end;) {
+            const auto child = explorer_backend_utility_node(decoded, i);
+            result.append(projectUtility(decoded, i, child));
+            i = child.end;
+        }
+        return result;
+    }
+    case EXPLORER_UTILITY_OBJECT: {
+        QJsonObject result;
+        for (size_t i = index + 1; i < node.end;) {
+            const auto child = explorer_backend_utility_node(decoded, i);
+            result.insert(ProtocolBridge::string(child.key), projectUtility(decoded, i, child));
+            i = child.end;
+        }
+        return result;
+    }
+    default:
+        return QJsonValue();
+    }
 }
 
 } // namespace
@@ -283,37 +432,19 @@ void RustBackendClient::handleStreamed(
         return;
     }
 
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(payload.trimmed(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        return;
-    }
-    if (document.object().value(QStringLiteral("event")).toString()
-        != QStringLiteral("progress")) {
-        return;
-    }
-
-    BackendError error;
-    if (pending->kind == RequestKind::FileOperation) {
-        FileOperationProgress progress;
-        if (!decodeFileOperationProgress(requestId, document.object(), &progress, &error)) {
-            m_pendingRequests.erase(pending);
-            emit failed(error);
-            return;
-        }
-        ++pending->streamedProgressCount;
-        emit fileOperationProgress(requestId, progress);
-        return;
-    }
-
-    ArchiveOperationProgress progress;
-    if (!decodeArchiveOperationProgress(requestId, document.object(), &progress, &error)) {
+    const bool archive = pending->kind == RequestKind::ArchiveOperation;
+    const auto decoded = events(payload, archive, true);
+    const auto view = explorer_backend_events_view(decoded.get());
+    if (view.error.len != 0) {
         m_pendingRequests.erase(pending);
-        emit failed(error);
-        return;
+        emit failed(makeDecodeError(requestId, ProtocolBridge::string(view.error)));
+    } else if (view.progress_count != 0) {
+        ++pending->streamedProgressCount;
+        if (archive)
+            emit archiveOperationProgress(requestId, projectArchiveProgress(decoded.get(), 0, requestId));
+        else
+            emit fileOperationProgress(requestId, projectFileProgress(decoded.get(), 0, requestId));
     }
-    ++pending->streamedProgressCount;
-    emit archiveOperationProgress(requestId, progress);
 }
 
 BackendRequestId RustBackendClient::list(const ListRequest &request)
@@ -436,460 +567,155 @@ QStringList RustBackendClient::directoryMetricsArguments(const DirectoryMetricsR
 }
 
 QVector<DirectoryEntry> RustBackendClient::decodeEntries(
-    BackendRequestId requestId,
-    const QByteArray &payload,
-    BackendError *error) const
+    BackendRequestId requestId, const QByteArray &payload, BackendError *error) const
 {
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
-    if (parseError.error != QJsonParseError::NoError) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                QStringLiteral("JSON parse failed: %1").arg(parseError.errorString()));
-        }
+    const auto decoded = rows(payload, EXPLORER_BACKEND_LISTING_ROWS);
+    const auto message = explorer_backend_rows_error(decoded.get());
+    if (message.len != 0) {
+        if (error)
+            *error = makeDecodeError(requestId, ProtocolBridge::string(message));
         return {};
     }
-
-    if (!document.isArray()) {
-        if (error != nullptr) {
-            *error = makeDecodeError(requestId, QStringLiteral("top-level JSON must be an array"));
-        }
-        return {};
+    QVector<DirectoryEntry> result;
+    const auto count = explorer_backend_rows_count(decoded.get());
+    result.reserve(qsizetype(count));
+    for (size_t i = 0; i < count; ++i) {
+        const auto row = explorer_backend__listing_row(decoded.get(), i);
+        DirectoryEntry entry;
+        entry.fileName = ProtocolBridge::string(row.file_name);
+        entry.filePath = ProtocolBridge::string(row.file_path);
+        entry.fileUrl = QUrl(ProtocolBridge::string(row.file_url));
+        entry.fileIsDir = row.file_is_dir;
+        entry.fileExecutable = row.file_executable;
+        entry.fileHidden = row.file_hidden;
+        entry.fileSize = row.file_size;
+        entry.fileModified = QDateTime::fromMSecsSinceEpoch(row.file_modified, QTimeZone::UTC);
+        entry.fileKind = ProtocolBridge::string(row.file_kind);
+        entry.filePreviewUrl = QUrl(ProtocolBridge::string(row.file_preview_url));
+        entry.fileRemote = row.file_remote;
+        entry.fileMetadataLimited = row.file_metadata_limited;
+        entry.fileFilesystem = ProtocolBridge::string(row.file_filesystem);
+        entry.filePreviewTier = ProtocolBridge::string(row.file_preview_tier);
+        for (size_t j = 0; j < row.file_icon_names; ++j)
+            entry.fileIconNames.append(ProtocolBridge::string(
+                explorer_backend_listing_name(decoded.get(), i, false, j)));
+        const auto icon = QUrl(ProtocolBridge::string(row.file_icon_file_url));
+        if (icon.isValid())
+            entry.fileIconFileUrl = icon;
+        entry.fileIconFileVersion = ProtocolBridge::string(row.file_icon_file_version);
+        for (size_t j = 0; j < row.file_emblem_names; ++j)
+            entry.fileEmblemNames.append(ProtocolBridge::string(
+                explorer_backend_listing_name(decoded.get(), i, true, j)));
+        entry.fileIconMetadataReady = row.file_icon_metadata_ready;
+        entry.fileIsSymlink = row.file_is_symlink;
+        entry.fileSymlinkBroken = row.file_symlink_broken;
+        entry.trashItemId = ProtocolBridge::string(row.trash_item_id);
+        entry.trashInfoPath = ProtocolBridge::string(row.trash_info_path);
+        entry.trashLocationId = ProtocolBridge::string(row.trash_location_id);
+        entry.trashOriginalPath = ProtocolBridge::string(row.trash_original_path);
+        entry.trashDeletionDate = QDateTime::fromString(ProtocolBridge::string(row.trash_deletion_date), Qt::ISODate);
+        entry.trashMountTopdir = ProtocolBridge::string(row.trash_mount_topdir);
+        entry.trashAvailable = row.trash_available;
+        entry.trashOrphanState = ProtocolBridge::string(row.trash_orphan_state);
+        result.append(std::move(entry));
     }
-
-    QVector<DirectoryEntry> entries;
-    const QJsonArray array = document.array();
-    entries.reserve(array.size());
-    for (const QJsonValue &value : array) {
-        if (!value.isObject()) {
-            if (error != nullptr) {
-                *error = makeDecodeError(requestId, QStringLiteral("array entries must be objects"));
-            }
-            return {};
-        }
-
-        BackendError decodeError;
-        decodeError.requestId = requestId;
-        const DirectoryEntry entry = decodeEntry(value.toObject(), &decodeError);
-        if (!decodeError.code.isEmpty()) {
-            if (error != nullptr) {
-                *error = decodeError;
-            }
-            return {};
-        }
-        entries.append(entry);
-    }
-
-    return entries;
-}
-
-QVector<DeviceEntry> RustBackendClient::decodeDevices(
-    BackendRequestId requestId,
-    const QByteArray &payload,
-    BackendError *error) const
-{
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                parseError.error == QJsonParseError::NoError
-                    ? QStringLiteral("top-level JSON must be an array")
-                    : QStringLiteral("JSON parse failed: %1").arg(parseError.errorString()));
-        }
-        return {};
-    }
-
-    QVector<DeviceEntry> devices;
-    devices.reserve(document.array().size());
-    for (const QJsonValue &value : document.array()) {
-        if (!value.isObject()) {
-            if (error != nullptr) {
-                *error = makeDecodeError(requestId, QStringLiteral("array entries must be objects"));
-            }
-            return {};
-        }
-
-        const QJsonObject object = value.toObject();
-        auto requireString = [&](const QString &key, QString *target) -> bool {
-            const QJsonValue field = object.value(key);
-            if (!field.isString()) {
-                if (error != nullptr) {
-                    *error = makeDecodeError(
-                        requestId,
-                        jsonValueError(key, QStringLiteral("a string")));
-                }
-                return false;
-            }
-            *target = field.toString();
-            return true;
-        };
-        auto requireBool = [&](const QString &key, bool *target) -> bool {
-            const QJsonValue field = object.value(key);
-            if (!field.isBool()) {
-                if (error != nullptr) {
-                    *error = makeDecodeError(
-                        requestId,
-                        jsonValueError(key, QStringLiteral("a boolean")));
-                }
-                return false;
-            }
-            *target = field.toBool();
-            return true;
-        };
-
-        DeviceEntry device;
-        if (!requireString(QStringLiteral("id"), &device.id)
-            || !requireString(QStringLiteral("devicePath"), &device.devicePath)
-            || !requireString(QStringLiteral("title"), &device.title)
-            || !requireString(QStringLiteral("subtitle"), &device.subtitle)
-            || !requireString(QStringLiteral("mountPath"), &device.mountPath)
-            || !requireString(QStringLiteral("desiredMountPath"), &device.desiredMountPath)
-            || !requireBool(QStringLiteral("mounted"), &device.mounted)
-            || !requireBool(QStringLiteral("canMount"), &device.canMount)
-            || !requireBool(QStringLiteral("canUnmount"), &device.canUnmount)
-            || !requireBool(QStringLiteral("canRemount"), &device.canRemount)
-            || !requireBool(QStringLiteral("removable"), &device.removable)
-            || !requireString(QStringLiteral("icon"), &device.icon)) {
-            return {};
-        }
-        devices.append(device);
-    }
-    return devices;
-}
-
-DeviceOperationResult RustBackendClient::decodeDeviceOperation(
-    BackendRequestId requestId,
-    const QByteArray &payload,
-    BackendError *error) const
-{
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                parseError.error == QJsonParseError::NoError
-                    ? QStringLiteral("top-level JSON must be an object")
-                    : QStringLiteral("JSON parse failed: %1").arg(parseError.errorString()));
-        }
-        return {};
-    }
-
-    const QJsonObject object = document.object();
-    const QJsonValue okValue = object.value(QStringLiteral("ok"));
-    const QJsonValue mountPathValue = object.value(QStringLiteral("mountPath"));
-    const QJsonValue messageValue = object.value(QStringLiteral("message"));
-    if (!okValue.isBool() || !mountPathValue.isString() || !messageValue.isString()) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                QStringLiteral("device operation fields have incompatible types"));
-        }
-        return {};
-    }
-
-    DeviceOperationResult result;
-    result.ok = okValue.toBool();
-    result.mountPath = mountPathValue.toString();
-    result.message = messageValue.toString();
     return result;
 }
 
-bool RustBackendClient::decodeFileOperationProgress(
-    BackendRequestId requestId,
-    const QJsonObject &object,
-    FileOperationProgress *progress,
-    BackendError *error) const
+QVector<DeviceEntry> RustBackendClient::decodeDevices(
+    BackendRequestId requestId, const QByteArray &payload, BackendError *error) const
 {
-    const QJsonValue done = object.value(QStringLiteral("done"));
-    const QJsonValue total = object.value(QStringLiteral("total"));
-    const QJsonValue percent = object.value(QStringLiteral("percent"));
-    const QJsonValue path = object.value(QStringLiteral("path"));
-    const QJsonValue name = object.value(QStringLiteral("name"));
-    if (!done.isDouble() || !total.isDouble() || !percent.isDouble()
-        || !path.isString() || !name.isString()) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                QStringLiteral("file operation progress fields have incompatible types"));
-        }
-        return false;
+    const auto decoded = rows(payload, EXPLORER_BACKEND_DEVICE_ROWS);
+    const auto message = explorer_backend_rows_error(decoded.get());
+    if (message.len != 0) {
+        if (error)
+            *error = makeDecodeError(requestId, ProtocolBridge::string(message));
+        return {};
     }
-
-    if (progress == nullptr) {
-        return true;
+    QVector<DeviceEntry> result;
+    const auto count = explorer_backend_rows_count(decoded.get());
+    result.reserve(qsizetype(count));
+    for (size_t i = 0; i < count; ++i) {
+        const auto row = explorer_backend__device_row(decoded.get(), i);
+        DeviceEntry entry;
+        entry.id = ProtocolBridge::string(row.id);
+        entry.devicePath = ProtocolBridge::string(row.device_path);
+        entry.title = ProtocolBridge::string(row.title);
+        entry.subtitle = ProtocolBridge::string(row.subtitle);
+        entry.mountPath = ProtocolBridge::string(row.mount_path);
+        entry.desiredMountPath = ProtocolBridge::string(row.desired_mount_path);
+        entry.mounted = row.mounted;
+        entry.canMount = row.can_mount;
+        entry.canUnmount = row.can_unmount;
+        entry.canRemount = row.can_remount;
+        entry.removable = row.removable;
+        entry.icon = ProtocolBridge::string(row.icon);
+        result.append(std::move(entry));
     }
-    progress->requestId = requestId;
-    progress->mode = object.value(QStringLiteral("mode")).toString();
-    progress->doneCount = done.toInt();
-    progress->totalCount = total.toInt();
-    progress->percent = percent.toInt();
-    progress->path = path.toString();
-    progress->fileName = name.toString();
-    progress->doneBytes = object.value(QStringLiteral("bytesDone")).toInteger();
-    progress->totalBytes = object.value(QStringLiteral("bytesTotal")).toInteger();
-    return true;
+    return result;
 }
 
-bool RustBackendClient::decodeArchiveOperationProgress(
-    BackendRequestId requestId,
-    const QJsonObject &object,
-    ArchiveOperationProgress *progress,
-    BackendError *error) const
+DeviceOperationResult RustBackendClient::decodeDeviceOperation(
+    BackendRequestId requestId, const QByteArray &payload, BackendError *error) const
 {
-    const QJsonValue done = object.value(QStringLiteral("doneCount"));
-    const QJsonValue total = object.value(QStringLiteral("totalCount"));
-    const QJsonValue progressValue = object.value(QStringLiteral("progress"));
-    const QJsonValue percent = object.value(QStringLiteral("percent"));
-    if (!object.value(QStringLiteral("event")).isString()
-        || !object.value(QStringLiteral("operation")).isString()
-        || !object.value(QStringLiteral("phase")).isString()
-        || !done.isDouble()
-        || !total.isDouble()
-        || !progressValue.isDouble()
-        || !percent.isDouble()) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                QStringLiteral("archive operation progress fields have incompatible types"));
-        }
-        return false;
+    const auto decoded = rows(payload, EXPLORER_BACKEND_DEVICE_OPERATION);
+    const auto message = explorer_backend_rows_error(decoded.get());
+    if (message.len != 0) {
+        if (error)
+            *error = makeDecodeError(requestId, ProtocolBridge::string(message));
+        return {};
     }
-
-    if (progress == nullptr) {
-        return true;
-    }
-    progress->requestId = requestId;
-    progress->operation = object.value(QStringLiteral("operation")).toString();
-    progress->phase = object.value(QStringLiteral("phase")).toString();
-    progress->doneCount = done.toInt();
-    progress->totalCount = total.toInt();
-    progress->bytesDone = object.value(QStringLiteral("bytesDone")).isDouble()
-        ? object.value(QStringLiteral("bytesDone")).toInteger()
-        : -1;
-    progress->bytesTotal = object.value(QStringLiteral("bytesTotal")).isDouble()
-        ? object.value(QStringLiteral("bytesTotal")).toInteger()
-        : -1;
-    progress->progress = progressValue.toDouble();
-    progress->percent = percent.toInt();
-    progress->currentPath = object.value(QStringLiteral("currentPath")).toString();
-    progress->currentName = object.value(QStringLiteral("currentName")).toString();
-    progress->statusText = object.value(QStringLiteral("statusText")).toString();
-    return true;
+    const auto row = explorer_backend__device_operation_row(decoded.get(), 0);
+    DeviceOperationResult entry;
+    entry.ok = row.ok;
+    entry.mountPath = ProtocolBridge::string(row.mount_path);
+    entry.message = ProtocolBridge::string(row.message);
+    return entry;
 }
 
 FileOperationResult RustBackendClient::decodeFileOperation(
-    BackendRequestId requestId,
-    const QByteArray &payload,
-    BackendError *error,
+    BackendRequestId requestId, const QByteArray &payload, BackendError *error,
     QVector<FileOperationProgress> *progresses) const
 {
-    FileOperationResult result;
-    result.requestId = requestId;
-    bool terminal = false;
-    const QList<QByteArray> lines = payload.split('\n');
-    for (const QByteArray &line : lines) {
-        if (line.trimmed().isEmpty()) {
-            continue;
-        }
-
-        QJsonParseError parseError;
-        const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
-        if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-            if (error != nullptr) {
-                *error = makeDecodeError(
-                    requestId,
-                    parseError.error == QJsonParseError::NoError
-                        ? QStringLiteral("file operation event must be a JSON object")
-                        : QStringLiteral("JSON parse failed: %1").arg(parseError.errorString()));
-            }
-            return {};
-        }
-
-        const QJsonObject object = document.object();
-        const QString event = object.value(QStringLiteral("event")).toString();
-        if (event == QStringLiteral("progress")) {
-            FileOperationProgress progress;
-            if (!decodeFileOperationProgress(requestId, object, &progress, error)) {
-                if (error != nullptr) {
-                    return {};
-                }
-                return {};
-            }
-            if (progresses != nullptr) {
-                progresses->append(progress);
-            }
-            continue;
-        }
-
-        if (event == QStringLiteral("item")) {
-            FileOperationItemResult item;
-            item.source = object.value(QStringLiteral("source")).toString();
-            item.target = object.value(QStringLiteral("target")).toString();
-            item.status = object.value(QStringLiteral("status")).toString();
-            item.errorCode = object.value(QStringLiteral("errorCode")).toString();
-            item.errorMessage = object.value(QStringLiteral("message")).toString();
-            if (item.source.isEmpty() || item.target.isEmpty() || item.status.isEmpty()) {
-                if (error != nullptr) {
-                    *error = makeDecodeError(
-                        requestId,
-                        QStringLiteral("file operation item fields are incomplete"));
-                }
-                return {};
-            }
-            result.items.append(item);
-            continue;
-        }
-
-        if (event == QStringLiteral("done")) {
-            result.ok = true;
-            result.mode = object.value(QStringLiteral("mode")).toString();
-            result.destination = object.value(QStringLiteral("destination")).toString();
-            result.doneCount = object.value(QStringLiteral("done")).toInt();
-            result.totalCount = object.value(QStringLiteral("total")).toInt();
-            result.percent = object.value(QStringLiteral("percent")).toInt();
-            result.state = object.value(QStringLiteral("state")).toString();
-            terminal = true;
-            continue;
-        }
-
-        if (event == QStringLiteral("error")) {
-            result.ok = false;
-            result.mode = object.value(QStringLiteral("mode")).toString();
-            result.errorCode = object.value(QStringLiteral("code")).toString();
-            result.errorMessage = object.value(QStringLiteral("message")).toString();
-            terminal = true;
-            continue;
-        }
-
-        if (event != QStringLiteral("start")) {
-            if (error != nullptr) {
-                *error = makeDecodeError(
-                    requestId,
-                    QStringLiteral("unknown file operation event '%1'").arg(event));
-            }
-            return {};
-        }
-    }
-
-    if (!terminal) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                QStringLiteral("file operation did not produce a terminal event"));
-        }
+    const auto decoded = events(payload, false, false);
+    const auto view = explorer_backend_events_view(decoded.get());
+    if (view.error.len != 0) {
+        if (error)
+            *error = makeDecodeError(requestId, ProtocolBridge::string(view.error));
         return {};
     }
+    if (progresses) {
+        progresses->reserve(qsizetype(view.progress_count));
+        for (size_t i = 0; i < view.progress_count; ++i)
+            progresses->append(projectFileProgress(decoded.get(), i, requestId));
+    }
+    auto result = projectFileResult(decoded.get(), requestId);
+    result.items.reserve(qsizetype(view.item_count));
+    for (size_t i = 0; i < view.item_count; ++i)
+        result.items.append(projectFileItem(decoded.get(), i));
     return result;
 }
 
 ArchiveOperationResult RustBackendClient::decodeArchiveOperation(
-    BackendRequestId requestId,
-    const QByteArray &payload,
-    BackendError *error,
+    BackendRequestId requestId, const QByteArray &payload, BackendError *error,
     QVector<ArchiveOperationProgress> *progresses) const
 {
-    ArchiveOperationResult result;
-    result.requestId = requestId;
-    bool terminal = false;
-    const QList<QByteArray> lines = payload.split('\n');
-    for (const QByteArray &line : lines) {
-        if (line.trimmed().isEmpty()) {
-            continue;
-        }
-
-        QJsonParseError parseError;
-        const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
-        if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-            if (error != nullptr) {
-                *error = makeDecodeError(
-                    requestId,
-                    parseError.error == QJsonParseError::NoError
-                        ? QStringLiteral("archive operation event must be a JSON object")
-                        : QStringLiteral("JSON parse failed: %1").arg(parseError.errorString()));
-            }
-            return {};
-        }
-
-        const QJsonObject object = document.object();
-        const QString event = object.value(QStringLiteral("event")).toString();
-        if (event == QStringLiteral("progress")) {
-            ArchiveOperationProgress progress;
-            if (!decodeArchiveOperationProgress(requestId, object, &progress, error)) {
-                return {};
-            }
-            if (progresses != nullptr) {
-                progresses->append(progress);
-            }
-            continue;
-        }
-
-        if (event == QStringLiteral("result")) {
-            result.operation = object.value(QStringLiteral("operation")).toString();
-            result.state = object.value(QStringLiteral("state")).toString();
-            result.errorCode = object.value(QStringLiteral("errorCode")).toString();
-            result.errorMessage = object.value(QStringLiteral("errorMessage")).toString();
-            result.destination = object.value(QStringLiteral("destination")).toString();
-            result.phase = object.value(QStringLiteral("phase")).toString();
-            result.doneCount = object.value(QStringLiteral("doneCount")).toInt();
-            result.totalCount = object.value(QStringLiteral("totalCount")).toInt();
-            result.bytesDone = object.value(QStringLiteral("bytesDone")).isDouble()
-                ? object.value(QStringLiteral("bytesDone")).toInteger()
-                : -1;
-            result.bytesTotal = object.value(QStringLiteral("bytesTotal")).isDouble()
-                ? object.value(QStringLiteral("bytesTotal")).toInteger()
-                : -1;
-            result.progress = object.value(QStringLiteral("progress")).toDouble();
-            result.percent = object.value(QStringLiteral("percent")).toInt();
-            result.capabilities.clear();
-            for (const QJsonValue &value :
-                 object.value(QStringLiteral("capabilities")).toArray()) {
-                const QJsonObject capability = value.toObject();
-                ArchiveCapability item;
-                item.id = capability.value(QStringLiteral("id")).toString();
-                item.label = capability.value(QStringLiteral("label")).toString();
-                item.extension = capability.value(QStringLiteral("extension")).toString();
-                item.createSupported = capability.value(QStringLiteral("createSupported")).toBool();
-                item.extractSupported = capability.value(QStringLiteral("extractSupported")).toBool();
-                item.createProvider = capability.value(QStringLiteral("createProvider")).toString();
-                item.extractProvider = capability.value(QStringLiteral("extractProvider")).toString();
-                item.createPasswordSupported = capability.value(
-                    QStringLiteral("createPasswordSupported")).toBool();
-                item.extractPasswordSupported = capability.value(
-                    QStringLiteral("extractPasswordSupported")).toBool();
-                for (const QJsonValue &profile :
-                     capability.value(QStringLiteral("profiles")).toArray()) {
-                    if (profile.isString()) {
-                        item.profiles.append(profile.toString());
-                    }
-                }
-                result.capabilities.append(item);
-            }
-            terminal = true;
-            continue;
-        }
-
-        if (event != QStringLiteral("start")) {
-            if (error != nullptr) {
-                *error = makeDecodeError(
-                    requestId,
-                    QStringLiteral("unknown archive operation event '%1'").arg(event));
-            }
-            return {};
-        }
-    }
-
-    if (!terminal) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                QStringLiteral("archive operation did not produce a terminal event"));
-        }
+    const auto decoded = events(payload, true, false);
+    const auto view = explorer_backend_events_view(decoded.get());
+    if (view.error.len != 0) {
+        if (error)
+            *error = makeDecodeError(requestId, ProtocolBridge::string(view.error));
         return {};
     }
+    if (progresses) {
+        progresses->reserve(qsizetype(view.progress_count));
+        for (size_t i = 0; i < view.progress_count; ++i)
+            progresses->append(projectArchiveProgress(decoded.get(), i, requestId));
+    }
+    auto result = projectArchiveResult(decoded.get(), requestId);
+    result.capabilities.reserve(qsizetype(view.capability_count));
+    for (size_t i = 0; i < view.capability_count; ++i)
+        result.capabilities.append(projectCapability(decoded.get(), i));
     return result;
 }
 
@@ -926,155 +752,24 @@ UtilityResult RustBackendClient::decodeUtility(
     const QByteArray &payload,
     BackendError *error) const
 {
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                parseError.error == QJsonParseError::NoError
-                    ? QStringLiteral("utility result must be a JSON object")
-                    : QStringLiteral("JSON parse failed: %1").arg(parseError.errorString()));
-        }
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> decoded(
+        explorer_backend_utility_decode(ProtocolBridge::bytes(payload)), &explorer_backend_utility_free);
+    const auto message = explorer_backend_utility_error(decoded.get());
+    if (message.len != 0) {
+        if (error)
+            *error = makeDecodeError(requestId, ProtocolBridge::string(message));
         return {};
     }
-
-    const QJsonObject object = document.object();
-    const QJsonValue okValue = object.value(QStringLiteral("ok"));
-    const QJsonValue operationValue = object.value(QStringLiteral("operation"));
-    if (!okValue.isBool() || !operationValue.isString()) {
-        if (error != nullptr) {
-            *error = makeDecodeError(
-                requestId,
-                QStringLiteral("utility result has incompatible fields"));
-        }
-        return {};
-    }
-
+    const auto root = explorer_backend_utility_node(decoded.get(), 0);
+    const auto object = projectUtility(decoded.get(), 0, root).toObject();
     UtilityResult result;
     result.requestId = requestId;
-    result.operation = operationValue.toString();
-    result.ok = okValue.toBool();
+    result.operation = object.value(QStringLiteral("operation")).toString();
+    result.ok = object.value(QStringLiteral("ok")).toBool();
     result.data = object;
     result.errorCode = object.value(QStringLiteral("errorCode")).toString();
     result.errorMessage = object.value(QStringLiteral("error")).toString();
     return result;
-}
-
-DirectoryEntry RustBackendClient::decodeEntry(
-    const QJsonObject &object,
-    BackendError *error) const
-{
-    auto fail = [error](const QString &message) {
-        if (error != nullptr) {
-            error->code = QStringLiteral("decode_error");
-            error->message = message;
-        }
-    };
-
-    auto requireString = [&](const QString &key, QString *target) -> bool {
-        const QJsonValue value = object.value(key);
-        if (!value.isString()) {
-            fail(jsonValueError(key, QStringLiteral("a string")));
-            return false;
-        }
-        *target = value.toString();
-        return true;
-    };
-    auto requireBool = [&](const QString &key, bool *target) -> bool {
-        const QJsonValue value = object.value(key);
-        if (!value.isBool()) {
-            fail(jsonValueError(key, QStringLiteral("a boolean")));
-            return false;
-        }
-        *target = value.toBool();
-        return true;
-    };
-    auto requireInteger = [&](const QString &key, qint64 *target) -> bool {
-        const QJsonValue value = object.value(key);
-        if (!value.isDouble()) {
-            fail(jsonValueError(key, QStringLiteral("an integer-like number")));
-            return false;
-        }
-        *target = value.toInteger();
-        return true;
-    };
-    auto optionalString = [&](const QString &key, QString *target) {
-        const QJsonValue value = object.value(key);
-        if (!value.isUndefined() && value.isString()) {
-            *target = value.toString();
-        }
-    };
-    auto optionalStringList = [&](const QString &key, QStringList *target) {
-        const QJsonValue value = object.value(key);
-        if (!value.isArray()) {
-            return;
-        }
-        QStringList values;
-        for (const QJsonValue &item : value.toArray()) {
-            if (!item.isString()) {
-                return;
-            }
-            values.append(item.toString());
-        }
-        *target = values;
-    };
-    auto optionalBool = [&](const QString &key, bool *target) {
-        const QJsonValue value = object.value(key);
-        if (value.isBool()) {
-            *target = value.toBool();
-        }
-    };
-
-    DirectoryEntry entry;
-    QString fileUrl;
-    QString previewUrl;
-    qint64 modifiedMs = 0;
-
-    if (!requireString(QStringLiteral("fileName"), &entry.fileName)
-        || !requireString(QStringLiteral("filePath"), &entry.filePath)
-        || !requireString(QStringLiteral("fileUrl"), &fileUrl)
-        || !requireBool(QStringLiteral("fileIsDir"), &entry.fileIsDir)
-        || !requireBool(QStringLiteral("fileExecutable"), &entry.fileExecutable)
-        || !requireBool(QStringLiteral("fileHidden"), &entry.fileHidden)
-        || !requireInteger(QStringLiteral("fileSize"), &entry.fileSize)
-        || !requireInteger(QStringLiteral("fileModified"), &modifiedMs)
-        || !requireString(QStringLiteral("fileKind"), &entry.fileKind)
-        || !requireString(QStringLiteral("filePreviewUrl"), &previewUrl)
-        || !requireBool(QStringLiteral("fileRemote"), &entry.fileRemote)
-        || !requireBool(QStringLiteral("fileMetadataLimited"), &entry.fileMetadataLimited)
-        || !requireString(QStringLiteral("fileFilesystem"), &entry.fileFilesystem)) {
-        return {};
-    }
-
-    entry.fileUrl = QUrl(fileUrl);
-    entry.filePreviewUrl = QUrl(previewUrl);
-    optionalString(QStringLiteral("filePreviewTier"), &entry.filePreviewTier);
-    entry.fileModified = QDateTime::fromMSecsSinceEpoch(modifiedMs, QTimeZone::UTC);
-    optionalStringList(QStringLiteral("fileIconNames"), &entry.fileIconNames);
-    QString fileIconFileUrl;
-    optionalString(QStringLiteral("fileIconFileUrl"), &fileIconFileUrl);
-    if (!fileIconFileUrl.isEmpty()) {
-        const QUrl iconUrl(fileIconFileUrl);
-        if (iconUrl.isValid()) {
-            entry.fileIconFileUrl = iconUrl;
-        }
-    }
-    optionalString(QStringLiteral("fileIconFileVersion"), &entry.fileIconFileVersion);
-    optionalStringList(QStringLiteral("fileEmblemNames"), &entry.fileEmblemNames);
-    optionalBool(QStringLiteral("fileIconMetadataReady"), &entry.fileIconMetadataReady);
-    optionalBool(QStringLiteral("fileIsSymlink"), &entry.fileIsSymlink);
-    optionalBool(QStringLiteral("fileSymlinkBroken"), &entry.fileSymlinkBroken);
-    entry.trashItemId = object.value(QStringLiteral("trashItemId")).toString();
-    entry.trashInfoPath = object.value(QStringLiteral("trashInfoPath")).toString();
-    entry.trashLocationId = object.value(QStringLiteral("trashLocationId")).toString();
-    entry.trashOriginalPath = object.value(QStringLiteral("trashOriginalPath")).toString();
-    entry.trashDeletionDate = QDateTime::fromString(
-        object.value(QStringLiteral("trashDeletionDate")).toString(), Qt::ISODate);
-    entry.trashMountTopdir = object.value(QStringLiteral("trashMountTopdir")).toString();
-    entry.trashAvailable = object.value(QStringLiteral("trashAvailable")).toBool(false);
-    entry.trashOrphanState = object.value(QStringLiteral("trashOrphanState")).toString();
-    return entry;
 }
 
 BackendError RustBackendClient::makeDecodeError(

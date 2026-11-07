@@ -115,6 +115,7 @@ private slots:
     void decodesOptionalVisualMetadataFields();
     void decodesListingIconNames();
     void rejectsMalformedJsonPayload();
+    void projectsDynamicUtilityDataWithoutLosingIntegerPrecision();
     void forwardsLegacyCliArgumentsForListAndSearch();
     void decodesDevicesAndForwardsDeviceOperations();
     void decodesFileOperationProgressAndResult();
@@ -242,6 +243,32 @@ void BackendClientTest::decodesOptionalVisualMetadataFields()
     QCOMPARE(entry.fileIconMetadataReady, true);
     QCOMPARE(entry.fileIsSymlink, true);
     QCOMPARE(entry.fileSymlinkBroken, false);
+}
+
+void BackendClientTest::projectsDynamicUtilityDataWithoutLosingIntegerPrecision()
+{
+    InMemoryTransport transport;
+    RustBackendClient client(&transport);
+    QSignalSpy ready(&client, &IRustBackendClient::utilityReady);
+    QSignalSpy failed(&client, &IRustBackendClient::failed);
+
+    UtilityRequest request;
+    request.operation = QStringLiteral("properties");
+    const auto id = client.utility(request);
+    transport.succeed(id, QByteArrayLiteral(
+        "{\"ok\":true,\"operation\":\"properties\",\"items\":[null,"
+        "{\"size\":9223372036854775807,\"tags\":[true,1.5,\"folder\"]}]}"));
+    QTRY_COMPARE(ready.count(), 1);
+    QCOMPARE(failed.count(), 0);
+    const auto result = ready.at(0).at(1).value<UtilityResult>();
+    QVERIFY(result.ok);
+    QCOMPARE(result.operation, request.operation);
+    const auto items = result.data.value(QStringLiteral("items")).toArray();
+    QCOMPARE(items.size(), 2);
+    QVERIFY(items.at(0).isNull());
+    const auto item = items.at(1).toObject();
+    QCOMPARE(item.value(QStringLiteral("size")).toInteger(), std::numeric_limits<qint64>::max());
+    QCOMPARE(item.value(QStringLiteral("tags")).toArray(), (QJsonArray{true, 1.5, QStringLiteral("folder")}));
 }
 
 void BackendClientTest::rejectsMalformedJsonPayload()
