@@ -3,6 +3,9 @@
 #include <QObject>
 #include <QStringList>
 #include <QMetaType>
+#include <memory>
+
+#include "portal_core.h"
 
 namespace Astrea::Explorer::Native::Backend {
 
@@ -55,10 +58,9 @@ signals:
     void completed(const Astrea::Explorer::Native::Backend::PortalResult &result);
 
 private:
-    void finish(bool accepted, const QString &reason);
+    void publish(ExplorerPortalDecision decision);
 
-    bool m_active = false;
-    bool m_terminal = false;
+    std::unique_ptr<ExplorerPortal, decltype(&explorer_portal_free)> m_portal;
     PortalOptions m_options;
     QStringList m_selectedPaths;
 };

@@ -69,6 +69,8 @@ image.
   Rust also selects the runtime root, validates the resource layout and
   determines which launch modes are available. Qt supplies normalized paths
   and native filesystem probes, then uses the selected QML import paths.
+  Rust owns the portal chooser's request lifetime and selection rules. Qt
+  projects the dialog state and checks the selected paths on the filesystem.
   Preview queues, selected-file priority, batch limits, in-flight generations,
   source-version suppression and retry deadlines belong to the Rust preview
   core. Qt supplies current rows and time, runs timers/backend requests and

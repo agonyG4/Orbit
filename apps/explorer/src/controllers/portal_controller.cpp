@@ -1,17 +1,19 @@
 #include "controllers/portal_controller.h"
 
 #include <QFileInfo>
+#include <QPointer>
 
 namespace Astrea::Explorer::Native::Backend {
 
 PortalController::PortalController(QObject *parent)
     : QObject(parent)
+    , m_portal(explorer_portal_new(), &explorer_portal_free)
 {
 }
 
 bool PortalController::active() const
 {
-    return m_active;
+    return explorer_portal_active(m_portal.get());
 }
 
 QString PortalController::selectionMode() const
@@ -43,15 +45,16 @@ void PortalController::begin(const PortalOptions &options)
 {
     m_options = options;
     m_selectedPaths.clear();
-    m_active = true;
-    m_terminal = false;
+    explorer_portal_begin(m_portal.get(), options.multiple, options.directoryOnly);
+    const QPointer<PortalController> self(this);
     emit stateChanged();
-    emit selectedPathsChanged();
+    if (self)
+        emit selectedPathsChanged();
 }
 
 void PortalController::setSelectedPaths(const QStringList &paths)
 {
-    if (!m_active || m_selectedPaths == paths) {
+    if (!active() || m_selectedPaths == paths) {
         return;
     }
     m_selectedPaths = paths;
@@ -60,62 +63,51 @@ void PortalController::setSelectedPaths(const QStringList &paths)
 
 void PortalController::accept()
 {
-    if (!m_active || m_terminal) {
-        return;
-    }
-    if (m_selectedPaths.isEmpty()) {
-        finish(false, QStringLiteral("selection_required"));
-        return;
-    }
-    QStringList paths = m_selectedPaths;
-    if (!m_options.multiple && paths.size() > 1) {
-        paths = {paths.constFirst()};
-    }
-    if (m_options.directoryOnly) {
-        for (const QString &path : paths) {
-            if (!QFileInfo(path).isDir()) {
-                finish(false, QStringLiteral("directory_required"));
-                return;
-            }
-        }
-    }
-    m_selectedPaths = paths;
-    finish(true, QStringLiteral("accepted"));
+    const auto isDirectory = [](void *context, size_t index) {
+        const auto &paths = *static_cast<const QStringList *>(context);
+        return QFileInfo(paths.at(qsizetype(index))).isDir();
+    };
+    publish(explorer_portal_accept(m_portal.get(), size_t(m_selectedPaths.size()),
+                                   isDirectory, &m_selectedPaths));
 }
 
 void PortalController::reject()
 {
-    finish(false, QStringLiteral("rejected"));
+    publish(explorer_portal_cancel(m_portal.get(), EXPLORER_PORTAL_REJECT));
 }
 
 void PortalController::close()
 {
-    finish(false, QStringLiteral("closed"));
+    publish(explorer_portal_cancel(m_portal.get(), EXPLORER_PORTAL_CLOSE));
 }
 
 void PortalController::consumerDied()
 {
-    finish(false, QStringLiteral("consumer_died"));
+    publish(explorer_portal_cancel(m_portal.get(), EXPLORER_PORTAL_CONSUMER_DIED));
 }
 
 void PortalController::timeout()
 {
-    finish(false, QStringLiteral("timeout"));
+    publish(explorer_portal_cancel(m_portal.get(), EXPLORER_PORTAL_TIMEOUT));
 }
 
-void PortalController::finish(bool accepted, const QString &reason)
+void PortalController::publish(ExplorerPortalDecision decision)
 {
-    if (!m_active || m_terminal) {
+    if (decision.reason.len == 0)
         return;
-    }
-    m_terminal = true;
-    m_active = false;
+
     PortalResult result;
-    result.accepted = accepted;
-    result.paths = accepted ? m_selectedPaths : QStringList();
-    result.reason = reason;
+    result.accepted = decision.accepted_count != 0;
+    if (result.accepted) {
+        m_selectedPaths.resize(qsizetype(decision.accepted_count));
+        result.paths = m_selectedPaths;
+    }
+    result.reason = QString::fromLatin1(reinterpret_cast<const char *>(decision.reason.data),
+                                        qsizetype(decision.reason.len));
+    const QPointer<PortalController> self(this);
     emit stateChanged();
-    emit completed(result);
+    if (self)
+        emit completed(result);
 }
 
 } // namespace Astrea::Explorer::Native::Backend
