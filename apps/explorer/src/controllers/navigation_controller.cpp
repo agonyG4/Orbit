@@ -3,7 +3,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QPointer>
 #include <QScopeGuard>
 #include <QStringDecoder>
@@ -92,6 +91,7 @@ bool hasLocalCachedPreview(const QUrl &url)
 NavigationController::NavigationController(IRustBackendClient *client, DirectoryModel *model,
                                            DirectoryWatchService *watcher, QObject *parent)
     : QObject(parent), m_client(client), m_model(model), m_watcher(watcher),
+      m_listingCache(explorer_listing_cache_new(), &explorer_listing_cache_free),
       m_navigation(explorer_navigation_new(), &explorer_navigation_free)
 {
     if (!m_navigation)
@@ -580,44 +580,33 @@ int NavigationController::removePathsFromFileModel(const QStringList &paths)
     return m_model->removePaths(paths, m_generation);
 }
 
-QString NavigationController::directoryCacheKey(const QString &path) const
+NavigationController::ListingKey NavigationController::directoryCacheKey(const QString &path) const
 {
-    if (!QDir::isAbsolutePath(path) || isRemotePath(path)) {
-        return {};
-    }
-    const QJsonArray key {path, m_showHidden, m_sortField, m_sortAscending,
-                          m_foldersFirst, m_previews};
-    return QString::fromUtf8(QJsonDocument(key).toJson(QJsonDocument::Compact));
+    const auto nativeString = [](const QString &value) -> ExplorerDirectoryKey {
+        return {value.utf16(), size_t(value.size())};
+    };
+    return ListingKey(explorer_listing_key_new(nativeString(path), nativeString(m_sortField),
+                                               QDir::isAbsolutePath(path), isRemotePath(path),
+                                               m_showHidden, m_sortAscending, m_foldersFirst, m_previews),
+                      &explorer_listing_key_free);
 }
 
-void NavigationController::discardCachedDirectory(const QString &key)
+void NavigationController::discardCachedDirectory(const ListingKey &key)
 {
-    m_directoryCache.remove(key);
-    m_directoryCacheOrder.removeAll(key);
+    const auto slot = explorer_listing_discard(m_listingCache.get(), key.get());
+    if (slot != 0)
+        m_cachedRows.remove(slot);
 }
 
 void NavigationController::rememberDisplayedDirectory()
 {
-    if (m_displayedDirectoryKey.isEmpty()) {
-        return;
+    const auto change = explorer_listing_remember(m_listingCache.get(), size_t(m_model->count()));
+    for (unsigned mask = change.evicted, slot = 1; mask != 0; mask >>= 1, ++slot) {
+        if (mask & 1)
+            m_cachedRows.remove(uint8_t(slot));
     }
-    const auto entries = m_model->entries();
-    discardCachedDirectory(m_displayedDirectoryKey);
-    // Bound both the number of directories and the total number of cached rows.
-    if (entries.size() > 5000) {
-        return;
-    }
-    m_directoryCache.insert(m_displayedDirectoryKey, entries);
-    m_directoryCacheOrder.append(m_displayedDirectoryKey);
-    qsizetype totalEntries = 0;
-    for (auto it = m_directoryCache.cbegin(); it != m_directoryCache.cend(); ++it) {
-        totalEntries += it.value().size();
-    }
-    while (m_directoryCacheOrder.size() > 8 || totalEntries > 20000) {
-        const QString oldest = m_directoryCacheOrder.constFirst();
-        totalEntries -= m_directoryCache.value(oldest).size();
-        discardCachedDirectory(oldest);
-    }
+    if (change.slot != 0)
+        m_cachedRows.insert(change.slot, m_model->entries());
 }
 
 BackendRequestId NavigationController::startList(QString path, bool refreshing)
@@ -629,13 +618,22 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
     // the view.
     refreshing = refreshing && m_model->count() > 0 && !m_searchActive;
     rememberDisplayedDirectory();
-    m_displayedDirectoryKey.clear();
+    explorer_listing_set_displayed(m_listingCache.get(), nullptr);
     cancelVisualMetadata();
     if (superseded())
         return 0;
     const quint64 generation = ++m_generation;
-    const QString cacheKey = directoryCacheKey(path);
-    const bool cached = !cacheKey.isEmpty() && m_directoryCache.contains(cacheKey);
+    const auto cacheKey = directoryCacheKey(path);
+    const auto slot = explorer_listing_peek(m_listingCache.get(), cacheKey.get());
+    const bool cached = slot != 0;
+    // Keep a Qt snapshot across signals; a slot can be reused after eviction.
+    QVector<DirectoryEntry> cachedRows;
+    if (cached) {
+        const auto rows = m_cachedRows.constFind(slot);
+        if (rows == m_cachedRows.cend())
+            qFatal("Explorer listing cache slot missing its Qt rows");
+        cachedRows = *rows;
+    }
     // Readiness is per navigation: a cold folder must earn its first screen again, a cached or
     // refreshed one already has its rows on screen.
     setInitialContentReady(cached || refreshing, cached       ? QStringLiteral("cached")
@@ -703,10 +701,9 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
         QStringLiteral("nav.start"),
         QStringLiteral("gen=%1 cached=%2 path=%3").arg(generation).arg(cached ? 1 : 0).arg(path));
     if (cached) {
-        m_directoryCacheOrder.removeAll(cacheKey);
-        m_directoryCacheOrder.append(cacheKey);
-        m_displayedDirectoryKey = cacheKey;
-        m_model->applyEntries(m_directoryCache.value(cacheKey), generation);
+        explorer_listing_touch(m_listingCache.get(), cacheKey.get());
+        explorer_listing_set_displayed(m_listingCache.get(), cacheKey.get());
+        m_model->applyEntries(std::move(cachedRows), generation);
         if (superseded())
             return 0;
         setLoading(false);
@@ -751,7 +748,7 @@ BackendRequestId NavigationController::startSearch(QString root, QString query)
     const QPointer<NavigationController> self(this);
     const auto superseded = [&] { return !self || epoch != m_navigationEpoch; };
     rememberDisplayedDirectory();
-    m_displayedDirectoryKey.clear();
+    explorer_listing_set_displayed(m_listingCache.get(), nullptr);
     cancelVisualMetadata();
     if (superseded())
         return 0;
@@ -1031,8 +1028,9 @@ void NavigationController::handleListReady(
     if (m_remoteDirectoryActive) {
         discardCachedDirectory(directoryCacheKey(pending.path));
     }
-    const QString cacheKey = m_remoteDirectoryActive ? QString() : directoryCacheKey(pending.path);
-    if (!cacheKey.isEmpty() && m_displayedDirectoryKey == cacheKey) {
+    const auto cacheKey = directoryCacheKey(pending.path);
+    const auto *displayedKey = m_remoteDirectoryActive ? nullptr : cacheKey.get();
+    if (explorer_listing_is_displayed(m_listingCache.get(), displayedKey)) {
         QHash<QString, DirectoryEntry> previous;
         for (const auto &entry : m_model->entries()) {
             if (!entry.filePreviewUrl.isEmpty()) {
@@ -1057,7 +1055,7 @@ void NavigationController::handleListReady(
             }
         }
     }
-    m_displayedDirectoryKey = cacheKey;
+    explorer_listing_set_displayed(m_listingCache.get(), displayedKey);
     m_model->applyEntries(std::move(refreshed), pending.generation);
     Astrea::Explorer::Native::Runtime::StartupTrace::mark(
         QStringLiteral("nav.listing_applied"),
@@ -1087,8 +1085,8 @@ bool NavigationController::navigationNeedsCover(const QString &path) const
     if (path.isEmpty() || path == m_currentPath || path == QStringLiteral("recent://")) {
         return false;
     }
-    const QString cacheKey = directoryCacheKey(path);
-    if (cacheKey.isEmpty() || m_directoryCache.contains(cacheKey)) {
+    const auto cacheKey = directoryCacheKey(path);
+    if (!cacheKey || explorer_listing_peek(m_listingCache.get(), cacheKey.get()) != 0) {
         return false;
     }
     return QDir(path).exists();
@@ -1222,7 +1220,7 @@ void NavigationController::handleBackendFailure(const BackendError &error)
     if (pending.kind == RequestKind::List) {
         discardCachedDirectory(directoryCacheKey(pending.path));
     }
-    m_displayedDirectoryKey.clear();
+    explorer_listing_set_displayed(m_listingCache.get(), nullptr);
     m_model->applyEntries({}, pending.generation);
     setLoading(false);
     setLoadError(error.message);

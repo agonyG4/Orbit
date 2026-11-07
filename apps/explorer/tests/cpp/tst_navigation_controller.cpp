@@ -54,6 +54,7 @@ class NavigationControllerTest final : public QObject
     void initialContentIsReadyForEmptyListing();
     void coldNavigationRestartsReadinessForEachFolder();
     void cachedNavigationIsReadyWithoutCover();
+    void cachedEmptyListingIsReadyWhileRevalidating();
     void supersededColdListingDoesNotCompleteNewNavigation();
     void navigationNeedsCoverOnlyForUncachedExistingFolders();
     void refreshKeepsRowsUntilTheNewListingArrives();
@@ -1150,6 +1151,33 @@ void NavigationControllerTest::cachedNavigationIsReadyWithoutCover()
     QVERIFY(!navigation.navigationNeedsCover(folderA));
     navigation.navigateTo(folderA);
     QVERIFY(navigation.initialContentReady());
+}
+
+void NavigationControllerTest::cachedEmptyListingIsReadyWhileRevalidating()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    const QString empty = QStringLiteral("/empty");
+    const auto initial = navigation.navigateTo(empty);
+    client.completeList(initial, {});
+    QTRY_VERIFY(!navigation.loading());
+
+    client.completeList(navigation.navigateTo(QStringLiteral("/B")),
+                        {navigationEntry(QStringLiteral("b.txt"), QStringLiteral("/B/b.txt"))});
+    QTRY_COMPARE(model.count(), 1);
+
+    const auto refresh = navigation.navigateTo(empty);
+    QVERIFY(refresh != 0 && refresh != initial);
+    QCOMPARE(model.count(), 0);
+    QVERIFY(navigation.initialContentReady());
+    QVERIFY(!navigation.loading());
+
+    client.completeList(refresh,
+                        {navigationEntry(QStringLiteral("new.txt"), QStringLiteral("/empty/new.txt"))});
+    QTRY_COMPARE(model.paths(), QVector<QString>({QStringLiteral("/empty/new.txt")}));
 }
 
 void NavigationControllerTest::supersededColdListingDoesNotCompleteNewNavigation()

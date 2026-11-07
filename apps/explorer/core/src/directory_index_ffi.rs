@@ -11,6 +11,12 @@ pub struct ExplorerDirectoryKey {
     data: *const u16,
     len: usize,
 }
+impl ExplorerDirectoryKey {
+    /// The descriptor must reference readable, aligned UTF-16 for the call.
+    pub(crate) unsafe fn units(&self) -> Result<&[u16], i32> {
+        unsafe { array(self.data, self.len) }
+    }
+}
 #[repr(C)]
 pub struct ExplorerDirectoryRowsView {
     rows: *const isize,
@@ -45,7 +51,7 @@ unsafe fn keys<'a>(
     // SAFETY: caller supplies readable descriptors and nested UTF-16 ranges.
     unsafe { array(paths, count)? }
         .iter()
-        .map(|p| unsafe { array(p.data, p.len) })
+        .map(|p| unsafe { p.units() })
         .collect()
 }
 #[unsafe(no_mangle)]

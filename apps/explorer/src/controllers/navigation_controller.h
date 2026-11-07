@@ -6,6 +6,7 @@
 #include <QVariantList>
 #include <QStringList>
 #include <memory>
+#include "directory_cache_core.h"
 #include "navigation_core.h"
 
 #include "backend/rust_backend_client.h"
@@ -172,9 +173,10 @@ private:
     static bool isRemotePath(const QString &path);
     void setLoading(bool loading);
     void setLoadError(const QString &error);
-    QString directoryCacheKey(const QString &path) const;
+    using ListingKey = std::unique_ptr<ExplorerListingKey, decltype(&explorer_listing_key_free)>;
+    ListingKey directoryCacheKey(const QString &path) const;
     void rememberDisplayedDirectory();
-    void discardCachedDirectory(const QString &key);
+    void discardCachedDirectory(const ListingKey &key);
 
     IRustBackendClient *m_client = nullptr;
     DirectoryModel *m_model = nullptr;
@@ -189,9 +191,8 @@ private:
     bool m_initialContentReady = false;
     BackendRequestId m_activeRequest = 0;
     quint64 m_generation = 0;
-    QHash<QString, QVector<DirectoryEntry>> m_directoryCache;
-    QStringList m_directoryCacheOrder;
-    QString m_displayedDirectoryKey;
+    std::unique_ptr<ExplorerListingCache, decltype(&explorer_listing_cache_free)> m_listingCache;
+    QHash<uint8_t, QVector<DirectoryEntry>> m_cachedRows;
     // Read-only Qt projections of Rust navigation state, updated by applyNavigation.
     QString m_currentPath;
     QStringList m_history;

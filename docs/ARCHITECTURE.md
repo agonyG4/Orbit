@@ -40,8 +40,10 @@ image.
   to the Rust navigation core. Its atomic snapshots populate read-only Qt
   projections before ordered notifications. Content dispatch epochs discard
   superseded continuations during reentrant Qt callbacks, while tab moves and
-  inactive closes preserve pending listings. Backend/cache/search coordination
-  and presentation readiness remain in the Qt navigation adapter.
+  inactive closes preserve pending listings. The Rust listing cache owns exact
+  path and listing-option keys, the displayed identity, LRU order and row
+  limits. Qt holds the rows by slot, applies Rust evictions before reusing a
+  slot, and coordinates cached presentation, backend refresh and search.
   Preview queues, selected-file priority, batch limits, in-flight generations,
   source-version suppression and retry deadlines belong to the Rust preview
   core. Qt supplies current rows and time, runs timers/backend requests and
