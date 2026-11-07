@@ -7,6 +7,7 @@ mod backend_metrics;
 mod backend_protocol;
 mod backend_rows;
 mod backend_utility;
+mod clipboard;
 mod desktop;
 mod desktop_ffi;
 mod device;
@@ -62,6 +63,7 @@ pub use backend_metrics::*;
 pub use backend_protocol::*;
 pub use backend_rows::*;
 pub use backend_utility::*;
+pub use clipboard::*;
 
 pub use device_ffi::*;
 

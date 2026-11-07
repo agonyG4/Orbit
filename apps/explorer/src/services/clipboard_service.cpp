@@ -1,5 +1,6 @@
 #include "services/clipboard_service.h"
 #include "services/file_uri_list.h"
+#include "clipboard_core.h"
 
 #include <QBuffer>
 #include <QClipboard>
@@ -119,17 +120,27 @@ QString ClipboardService::pasteImage(const QString &directory, QString *error) c
         }
         return {};
     }
-    const QDir destination(directory);
+    QDir destination(directory);
     if (!destination.exists() && !QDir().mkpath(directory)) {
         if (error != nullptr) {
             *error = QStringLiteral("could not create image destination");
         }
         return {};
     }
-    QString target = destination.filePath(QStringLiteral("pasted-image.png"));
-    for (int index = 2; QFileInfo::exists(target); ++index) {
-        target = destination.filePath(QStringLiteral("pasted-image %1.png").arg(index));
+    const auto exists = [](void *context, ExplorerCoreString name) {
+        const auto &dir = *static_cast<const QDir *>(context);
+        return QFileInfo::exists(dir.filePath(QString::fromLatin1(
+            reinterpret_cast<const char *>(name.data), qsizetype(name.len))));
+    };
+    const auto name = explorer_clipboard_image_name(exists, &destination);
+    if (name.len == 0) {
+        if (error != nullptr)
+            *error = QStringLiteral("could not choose a clipboard image filename");
+        return {};
     }
+    const QString target = destination.filePath(QString::fromLatin1(
+        reinterpret_cast<const char *>(name.data), qsizetype(name.len)));
+    explorer_core_bytes_free(name);
     QSaveFile output(target);
     if (!output.open(QIODevice::WriteOnly) || !clipboardImage.save(&output, "PNG")
         || !output.commit()) {
