@@ -1,5 +1,7 @@
 #include "controllers/navigation_controller.h"
 
+#include "navigation_location_core.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -871,14 +873,10 @@ void NavigationController::syncPreviewGeneration()
 
 void NavigationController::updateWatcher()
 {
-    if (m_remoteDirectoryActive
-        || m_searchActive
-        || m_currentPath.isEmpty()
-        || m_currentPath == QStringLiteral("recent://")) {
+    if (explorer_location_should_watch(nativeString(m_currentPath), m_remoteDirectoryActive, m_searchActive))
+        m_watcher->watchLocalDirectory(m_currentPath);
+    else
         m_watcher->clear();
-        return;
-    }
-    m_watcher->watchLocalDirectory(m_currentPath);
 }
 
 void NavigationController::updateRemoteState(const QVector<DirectoryEntry> &entries)
@@ -902,68 +900,18 @@ void NavigationController::updateRemoteState(const QVector<DirectoryEntry> &entr
 
 bool NavigationController::isRemotePath(const QString &path)
 {
-    const QString cleanPath = [&path]() {
-        QString result = path;
-        while (result.size() > 1 && result.endsWith(QLatin1Char('/'))) {
-            result.chop(1);
-        }
-        return result;
-    }();
-
-    if (cleanPath == QStringLiteral("recent://")
-        || cleanPath == QStringLiteral("trash://")) {
-        return false;
-    }
-
-    const auto hasPathPrefix = [&cleanPath](const QString &prefix) {
-        QString cleanPrefix = prefix.trimmed();
-        while (cleanPrefix.size() > 1 && cleanPrefix.endsWith(QLatin1Char('/'))) {
-            cleanPrefix.chop(1);
-        }
-        if (cleanPrefix.isEmpty()) {
-            return false;
-        }
-        return cleanPrefix == QStringLiteral("/")
-            ? cleanPath.startsWith(QLatin1Char('/'))
-            : cleanPath == cleanPrefix || cleanPath.startsWith(cleanPrefix + QLatin1Char('/'));
-    };
-
-    const QUrl url(cleanPath);
-    if (!url.scheme().isEmpty() && url.scheme() != QStringLiteral("file")) {
-        return true;
-    }
-    if (cleanPath.contains(QStringLiteral("/gvfs/"), Qt::CaseInsensitive)) {
-        return true;
-    }
-
+    const QString scheme = QUrl(path).scheme();
+    const QString folded = path.toCaseFolded();
     const QString runtimeDirectory = qEnvironmentVariable("XDG_RUNTIME_DIR");
     const QString networkRoot = QDir(
         runtimeDirectory.isEmpty()
             ? QStringLiteral("/run/user/%1").arg(qEnvironmentVariable("UID"))
             : runtimeDirectory)
         .filePath(QStringLiteral("gvfs"));
-    if (hasPathPrefix(networkRoot)) {
-        return true;
-    }
-
-    const QStringList remotePrefixes = qEnvironmentVariable(
-        "ASTREA_EXPLORER_REMOTE_PREFIXES")
-        .split(QLatin1Char(':'), Qt::SkipEmptyParts);
-    for (const QString &prefix : remotePrefixes) {
-        if (hasPathPrefix(prefix)) {
-            return true;
-        }
-    }
-
-    const QStringList components = cleanPath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-    for (const QString &component : components) {
-        if (component.compare(QStringLiteral("rclone"), Qt::CaseInsensitive) == 0
-            || component.startsWith(QStringLiteral("rclone-"), Qt::CaseInsensitive)
-            || component.startsWith(QStringLiteral("rclone_"), Qt::CaseInsensitive)) {
-            return true;
-        }
-    }
-    return false;
+    const QString prefixes = qEnvironmentVariable("ASTREA_EXPLORER_REMOTE_PREFIXES");
+    return explorer_location_remote(nativeString(path), nativeString(folded),
+                                    !scheme.isEmpty() && scheme != QStringLiteral("file"),
+                                    nativeString(networkRoot), nativeString(prefixes));
 }
 
 void NavigationController::setLoading(bool loading)

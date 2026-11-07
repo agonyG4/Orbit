@@ -58,7 +58,9 @@ image.
   search or Recent request and rejects stale completions. It keeps the latest
   visible metadata queue, deduplicates paths and reserves one bounded batch at
   a time. Qt reads the model, runs timers, calls the backend and applies accepted
-  responses.
+  responses. Rust also classifies remote and virtual locations and decides
+  whether the directory watcher should run. Qt parses URL schemes and operates
+  the native watcher.
   The facade uses Rust for directory metrics state and stale event filtering,
   and for trash view recognition, operation routing and completion policy. Qt
   reads native paths and selected rows, dispatches service calls and emits

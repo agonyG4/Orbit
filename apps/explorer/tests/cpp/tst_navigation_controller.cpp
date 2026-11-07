@@ -38,6 +38,7 @@ class NavigationControllerTest final : public QObject
     void reportsInaccessiblePath();
     void debouncesLocalWatcherChanges();
     void suppressesWatcherForRemotePath();
+    void virtualFoldersAreNotRemoteOrWatched();
     void loadsRecentPathWithoutBackendListingAndPreservesHistory();
     void ignoresRecentCompletionAfterNavigationAway();
     void honorsConfiguredRemotePrefixesAtPathBoundaries();
@@ -914,6 +915,31 @@ void NavigationControllerTest::suppressesWatcherForRemotePath()
     QCOMPARE(watcher.watchedPath(), QString());
     client.completeList(requestId, {});
     QCOMPARE(watcher.watchedPath(), QString());
+}
+
+void NavigationControllerTest::virtualFoldersAreNotRemoteOrWatched()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    navigation.navigateTo(directory.path());
+    QCOMPARE(watcher.watchedPath(), directory.path());
+
+    navigation.navigateTo(QStringLiteral("recent://"));
+    QVERIFY(!navigation.remoteDirectoryActive());
+    QVERIFY(watcher.watchedPath().isEmpty());
+
+    const auto trash = navigation.navigateTo(QStringLiteral("trash://"));
+    QVERIFY(trash != 0);
+    QVERIFY(!navigation.remoteDirectoryActive());
+    QVERIFY(watcher.watchedPath().isEmpty());
+    client.completeList(trash, {});
+    QTRY_VERIFY(!navigation.loading());
+    QVERIFY(!navigation.remoteDirectoryActive());
 }
 
 void NavigationControllerTest::loadsRecentPathWithoutBackendListingAndPreservesHistory()
