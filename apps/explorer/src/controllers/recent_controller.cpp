@@ -1,6 +1,5 @@
 #include "controllers/recent_controller.h"
 
-#include <algorithm>
 #include <utility>
 
 #include <QDateTime>
@@ -82,40 +81,15 @@ QVector<DirectoryEntry> RecentController::merge(
     const QVector<RecentRecord> &records,
     int limit) const
 {
-    if (limit <= 0) {
-        return {};
-    }
-
-    QVector<RecentRecord> unique;
-    QHash<QString, int> indexes;
-    for (const RecentRecord &record : records) {
-        const QString path = record.entry.filePath;
-        if (path.isEmpty()) {
-            continue;
-        }
-
-        const auto existing = indexes.constFind(path);
-        if (existing == indexes.constEnd()) {
-            indexes.insert(path, unique.size());
-            unique.append(record);
-        } else if (record.lastAccessed >= unique.at(existing.value()).lastAccessed) {
-            unique[existing.value()] = record;
-        }
-    }
-
-    std::stable_sort(unique.begin(), unique.end(), [](const RecentRecord &left, const RecentRecord &right) {
-        return left.lastAccessed > right.lastAccessed;
-    });
-
+    const auto selected = RecentStore::mergeRecords(records, limit);
     QVector<DirectoryEntry> result;
-    result.reserve(qMin(limit, unique.size()));
-    for (int i = 0; i < unique.size() && i < limit; ++i) {
-        DirectoryEntry entry = unique.at(i).entry;
-        entry.lastAccessed = unique.at(i).lastAccessed;
-        if (entry.lastAccessed > 0) {
+    result.reserve(selected.size());
+    for (const auto &record : selected) {
+        DirectoryEntry entry = record.entry;
+        entry.lastAccessed = record.lastAccessed;
+        if (entry.lastAccessed > 0)
             entry.fileModified = QDateTime::fromMSecsSinceEpoch(entry.lastAccessed);
-        }
-        entry.recentSource = unique.at(i).source;
+        entry.recentSource = record.source;
         result.append(std::move(entry));
     }
     return result;

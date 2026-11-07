@@ -6,6 +6,11 @@ namespace Astrea::Explorer::Native::Backend {
 
 namespace {
 
+ExplorerDirectoryKey nativeString(const QString &path)
+{
+    return {path.utf16(), size_t(path.size())};
+}
+
 QString normalizedPath(const QString &path)
 {
     return path.startsWith(QLatin1Char('/')) ? QDir::cleanPath(path) : path;
@@ -15,6 +20,7 @@ QString normalizedPath(const QString &path)
 
 SidebarFavoritesModel::SidebarFavoritesModel(QObject *parent)
     : QAbstractListModel(parent)
+    , m_drag(explorer_favorite_drag_new(), &explorer_favorite_drag_free)
 {
 }
 
@@ -61,69 +67,61 @@ QVariantList SidebarFavoritesModel::items() const
 
 void SidebarFavoritesModel::setItems(const QVariantList &items)
 {
-    if (m_items == items && !m_dragActive) {
+    if (m_items == items && !dragActive()) {
         return;
     }
     beginResetModel();
     m_items = items;
     m_dragOriginalItems.clear();
-    m_draggedPath.clear();
     endResetModel();
-    setDragActive(false);
+    endDrag();
 }
 
 int SidebarFavoritesModel::indexOfPath(const QString &path) const
 {
     const QString normalized = normalizedPath(path);
     for (int index = 0; index < m_items.size(); ++index) {
-        if (normalizedPath(m_items.at(index).toMap().value(QStringLiteral("path")).toString())
-            == normalized) {
+        if (normalizedPath(m_items.at(index).toMap().value(QStringLiteral("path")).toString()) == normalized)
             return index;
-        }
     }
     return -1;
 }
 
 bool SidebarFavoritesModel::dragActive() const
 {
-    return m_dragActive;
+    return explorer_favorite_drag_active(m_drag.get());
 }
 
 bool SidebarFavoritesModel::beginDrag(const QString &path)
 {
-    if (m_dragActive || indexOfPath(path) < 0) {
+    const auto normalized = normalizedPath(path);
+    if (!explorer_favorite_drag_begin(m_drag.get(), nativeString(normalized), indexOfPath(path)))
         return false;
-    }
     m_dragOriginalItems = m_items;
-    m_draggedPath = normalizedPath(path);
-    setDragActive(true);
+    emit dragActiveChanged();
     return true;
 }
 
 bool SidebarFavoritesModel::moveFavorite(const QString &path, int finalIndex)
 {
-    if (!m_dragActive || normalizedPath(path) != m_draggedPath) {
-        return false;
-    }
-    const int sourceIndex = indexOfPath(path);
-    if (sourceIndex < 0 || m_items.isEmpty()) {
-        return false;
-    }
-    return moveRow(sourceIndex, qBound(0, finalIndex, m_items.size() - 1));
+    const auto normalized = normalizedPath(path);
+    const auto source = indexOfPath(path);
+    const auto target = explorer_favorite_drag_target(m_drag.get(), nativeString(normalized),
+                                                       source, finalIndex, m_items.size());
+    return target >= 0 && moveRow(source, int(target));
 }
 
 QVariantList SidebarFavoritesModel::commitDrag()
 {
     const QVariantList result = m_items;
     m_dragOriginalItems.clear();
-    m_draggedPath.clear();
-    setDragActive(false);
+    endDrag();
     return result;
 }
 
 void SidebarFavoritesModel::cancelDrag()
 {
-    if (!m_dragActive) {
+    if (!dragActive()) {
         return;
     }
     const QVariantList original = m_dragOriginalItems;
@@ -147,13 +145,10 @@ bool SidebarFavoritesModel::moveRow(int sourceIndex, int targetIndex)
     return true;
 }
 
-void SidebarFavoritesModel::setDragActive(bool active)
+void SidebarFavoritesModel::endDrag()
 {
-    if (m_dragActive == active) {
-        return;
-    }
-    m_dragActive = active;
-    emit dragActiveChanged();
+    if (explorer_favorite_drag_end(m_drag.get()))
+        emit dragActiveChanged();
 }
 
 } // namespace Astrea::Explorer::Native::Backend

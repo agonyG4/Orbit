@@ -1,3 +1,4 @@
+#include "thumbnail_work_core.h"
 #include "controllers/thumbnail_preparation_controller.h"
 #include "controllers/preview_controller.h"
 #include <QDateTime>
@@ -18,6 +19,11 @@ namespace Astrea::Explorer::Native::Backend
 {
 namespace
 {
+ExplorerCoreString bytes(const QByteArray &value)
+{
+    return {reinterpret_cast<const uint8_t *>(value.constData()), size_t(value.size())};
+}
+
 bool under(const QString &path, const QString &root)
 {
     return !root.isEmpty() && (path == root || path.startsWith(root + QLatin1Char('/')));
@@ -25,10 +31,8 @@ bool under(const QString &path, const QString &root)
 bool localFixedStorage(const QString &path)
 {
     const QStorageInfo storage(path);
-    static const QList<QByteArray> localTypes{"ext4", "ext3",  "ext2",     "btrfs", "xfs",
-                                              "zfs",  "f2fs",  "bcachefs", "tmpfs", "overlay",
-                                              "ntfs", "ntfs3", "vfat",     "exfat"};
-    if (!storage.isValid() || !storage.isReady() || !localTypes.contains(storage.fileSystemType()))
+    if (!storage.isValid() || !storage.isReady()
+        || !explorer_thumbnail_supported(bytes(storage.fileSystemType()), true))
     {
         return false;
     }
@@ -60,12 +64,7 @@ bool localFixedStorage(const QString &path)
 }
 bool supported(const QString &path)
 {
-    static const QStringList suffixes =
-        QStringLiteral("jpg jpeg png gif bmp webp svg avif heic heif tiff tif tga ico psd jxl exr "
-                       "dds ppm pbm pgm pdf mp4 mkv avi mov webm flv wmv m4v ts 3gp ogv rm rmvb vob "
-                       "divx f4v m2ts mts mpg mpeg asf m2v h264 h265 hevc")
-            .split(QLatin1Char(' '));
-    return suffixes.contains(QFileInfo(path).suffix().toLower());
+    return explorer_thumbnail_supported(bytes(QFileInfo(path).suffix().toLower().toUtf8()), false);
 }
 } // namespace
 ThumbnailPreparationController::ThumbnailPreparationController(
@@ -243,25 +242,26 @@ void ThumbnailPreparationController::tick()
         return;
     }
     const auto today = QDateTime::currentDateTimeUtc().date();
+    const auto limits = explorer_thumbnail_limits();
     if (!m_candidates.isEmpty())
     {
         UtilityRequest request;
         request.operation = QStringLiteral("thumbnail-batch");
         request.arguments.append(QStringLiteral("256"));
-        int bytes = 0;
-        while (!m_candidates.isEmpty() && request.arguments.size() < 5)
+        size_t used = 0;
+        while (!m_candidates.isEmpty() && size_t(request.arguments.size() - 1) < limits.batch)
         {
             const auto file = m_candidates.takeFirst();
             if (!m_policy->shouldPrepare(file.path, today))
             {
                 continue;
             }
-            const int cost = file.path.toUtf8().size() + 8;
-            if (bytes + cost > 262144)
+            const auto cost = explorer_thumbnail_batch_cost(used, size_t(file.path.toUtf8().size()));
+            if (!explorer_thumbnail_batch_fits(cost))
             {
                 continue;
             }
-            bytes += cost;
+            used = cost;
             request.arguments.append(file.path);
         }
         if (request.arguments.size() > 1)
@@ -272,15 +272,13 @@ void ThumbnailPreparationController::tick()
     }
     const auto roots = m_policy->preparedRoots(today);
     const auto now = QDateTime::currentMSecsSinceEpoch();
-    QString chosen;
+    QList<int64_t> deadlines;
+    deadlines.reserve(roots.size());
     for (const auto &root : roots)
-    {
-        if (m_nextScan.value(root, 0) <= now &&
-            (chosen.isEmpty() || m_nextScan.value(root, 0) < m_nextScan.value(chosen, 0)))
-        {
-            chosen = root;
-        }
-    }
+        deadlines.append(m_nextScan.value(root, 0));
+    const auto plan = explorer_thumbnail_schedule(deadlines.constData(), size_t(deadlines.size()),
+                                                  now, m_options.rescanMs);
+    const QString chosen = plan.index < size_t(roots.size()) ? roots.at(qsizetype(plan.index)) : QString();
     // Policy state may age out; keep scheduling without growing a tombstone map forever.
     for (auto it = m_nextScan.begin(); it != m_nextScan.end();)
     {
@@ -296,12 +294,7 @@ void ThumbnailPreparationController::tick()
     }
     if (chosen.isEmpty())
     {
-        qint64 delay = qMax(100, qMin(60000, m_options.rescanMs));
-        for (auto it = m_nextScan.cbegin(); it != m_nextScan.cend(); ++it)
-        {
-            delay = qMin(delay, qMax<qint64>(10, it.value() - now));
-        }
-        m_timer.start(int(delay));
+        m_timer.start(plan.delay);
         return;
     }
     m_policy->save();
@@ -363,6 +356,7 @@ ThumbnailPreparationController::scanRoot(const QString &root,
     };
     QVector<Directory> pending{{root, 0}};
     int visited = 0;
+    const auto limits = explorer_thumbnail_limits();
     const auto today = QDateTime::currentDateTimeUtc().date();
     const auto preparedRoots = policy.preparedRoots(today);
     const auto prepared = [&policy, &preparedRoots](const QString &path)
@@ -380,7 +374,7 @@ ThumbnailPreparationController::scanRoot(const QString &root,
                            [&path](const QString &preparedRoot)
                            { return under(path, preparedRoot); });
     };
-    while (!pending.isEmpty() && visited < 4096 && !cancelled->load())
+    while (!pending.isEmpty() && visited < limits.visited && !cancelled->load())
     {
         const auto directory = pending.takeFirst();
         if (directory.path != root && !prepared(directory.path))
@@ -393,7 +387,7 @@ ThumbnailPreparationController::scanRoot(const QString &root,
         }
         QDirIterator it(directory.path,
                         QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
-        while (it.hasNext() && visited++ < 4096 && !cancelled->load())
+        while (it.hasNext() && visited++ < limits.visited && !cancelled->load())
         {
             it.next();
             const auto info = it.fileInfo();
@@ -403,7 +397,7 @@ ThumbnailPreparationController::scanRoot(const QString &root,
             }
             if (info.isDir())
             {
-                if (directory.depth < 4 && pending.size() < 256)
+                if (directory.depth < limits.depth && size_t(pending.size()) < limits.pending)
                 {
                     pending.append({info.absoluteFilePath(), directory.depth + 1});
                 }
@@ -416,20 +410,19 @@ ThumbnailPreparationController::scanRoot(const QString &root,
             }
         }
     }
-    std::sort(result.files.begin(), result.files.end(), [](const Candidate &a, const Candidate &b)
-              { return a.modified == b.modified ? a.path < b.path : a.modified > b.modified; });
-    if (result.files.size() > 512)
-    {
-        const int start = qBound(0, offset, int(result.files.size()) - 1);
-        result.nextOffset = (start + 512) % result.files.size();
-        QVector<Candidate> window;
-        window.reserve(512);
-        for (int i = 0; i < 512; ++i)
-        {
-            window.append(result.files.at((start + i) % result.files.size()));
-        }
-        result.files = std::move(window);
-    }
+    QList<ExplorerThumbnailCandidate> candidates;
+    candidates.reserve(result.files.size());
+    for (const auto &file : std::as_const(result.files))
+        candidates.append({{file.path.utf16(), size_t(file.path.size())}, file.modified});
+    QList<size_t> indices(candidates.size());
+    const auto window = explorer_thumbnail_window(candidates.constData(), size_t(candidates.size()),
+                                                  size_t(qMax(0, offset)), indices.data());
+    result.nextOffset = int(window.next);
+    QVector<Candidate> selected;
+    selected.reserve(qsizetype(window.count));
+    for (size_t i = 0; i < window.count; ++i)
+        selected.append(std::move(result.files[qsizetype(indices[qsizetype(i)])]));
+    result.files = std::move(selected);
     return result;
 }
 } // namespace Astrea::Explorer::Native::Backend

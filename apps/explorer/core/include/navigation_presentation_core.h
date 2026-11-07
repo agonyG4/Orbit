@@ -1,0 +1,49 @@
+#ifndef ASTREA_EXPLORER_NAVIGATION_PRESENTATION_CORE_H
+#define ASTREA_EXPLORER_NAVIGATION_PRESENTATION_CORE_H
+#include "directory_index_core.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct ExplorerNavigationPresentation ExplorerNavigationPresentation;
+typedef struct ExplorerNavigationPresentationView {
+    ExplorerDirectoryKey query;
+    ExplorerDirectoryKey root;
+    bool active;
+    bool visible;
+    bool ready;
+} ExplorerNavigationPresentationView;
+enum ExplorerNavigationSearchOperation {
+    EXPLORER_SEARCH_QUERY = 1,
+    EXPLORER_SEARCH_OPEN,
+    EXPLORER_SEARCH_BEGIN,
+    EXPLORER_SEARCH_CLEAR,
+    EXPLORER_SEARCH_HIDE,
+};
+enum ExplorerNavigationReadiness {
+    EXPLORER_NAV_COLD,
+    EXPLORER_NAV_REFRESHING,
+    EXPLORER_NAV_CACHED,
+};
+ExplorerNavigationPresentation *explorer_nav_presentation_new(void);
+void explorer_nav_presentation_free(ExplorerNavigationPresentation *state);
+ExplorerNavigationPresentationView explorer_nav_presentation_view(const ExplorerNavigationPresentation *state);
+uint8_t explorer_nav_search_apply(ExplorerNavigationPresentation *state, uint8_t operation,
+                                  ExplorerDirectoryKey root, ExplorerDirectoryKey query);
+bool explorer_nav_set_ready(ExplorerNavigationPresentation *state, bool ready);
+uint8_t explorer_nav_listing_readiness(bool cached, bool refreshing);
+int32_t explorer_nav_first_screen_rows(bool ready, int32_t rows);
+
+typedef struct ExplorerSearchPlan {
+    ExplorerDirectoryKey root;
+    ExplorerDirectoryKey query;
+    uint8_t action;
+} ExplorerSearchPlan;
+enum ExplorerSearchAction { EXPLORER_SEARCH_IGNORE, EXPLORER_SEARCH_RELIST, EXPLORER_SEARCH_DISPATCH };
+ExplorerSearchPlan explorer_nav_search_plan(ExplorerDirectoryKey current, ExplorerDirectoryKey root,
+                                             ExplorerDirectoryKey query);
+bool explorer_nav_cover_candidate(bool empty, bool current, bool cacheable, bool cached);
+#ifdef __cplusplus
+}
+#endif
+#endif

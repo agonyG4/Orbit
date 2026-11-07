@@ -223,8 +223,8 @@ fn worker_request(id: u64, arguments: &[&str], payload: &[u8], cancel: bool) -> 
     bytes
 }
 
-pub struct Buffer(Vec<u8>);
-pub struct Arguments(Vec<String>);
+pub struct Buffer(pub(crate) Vec<u8>);
+pub struct Arguments(pub(crate) Vec<String>);
 
 #[repr(C)]
 pub struct FrameView {
@@ -252,7 +252,7 @@ pub(crate) unsafe fn array<'a, T>(data: *const T, len: usize) -> Option<&'a [T]>
     }
 }
 
-unsafe fn strings(input: &ExplorerCoreStringList) -> Option<Vec<&str>> {
+pub(crate) unsafe fn strings(input: &ExplorerCoreStringList) -> Option<Vec<&str>> {
     unsafe { array(input.items, input.len) }?
         .iter()
         .map(|item| str::from_utf8(unsafe { array(item.data, item.len) }?).ok())

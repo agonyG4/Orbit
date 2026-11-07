@@ -1,5 +1,8 @@
 #pragma once
 
+#include <memory>
+#include "favorite_drag_core.h"
+
 #include <QAbstractListModel>
 #include <QVariantList>
 
@@ -40,12 +43,11 @@ signals:
 
 private:
     bool moveRow(int sourceIndex, int targetIndex);
-    void setDragActive(bool active);
+    void endDrag();
 
     QVariantList m_items;
     QVariantList m_dragOriginalItems;
-    QString m_draggedPath;
-    bool m_dragActive = false;
+    std::unique_ptr<ExplorerFavoriteDrag, decltype(&explorer_favorite_drag_free)> m_drag;
 };
 
 } // namespace Astrea::Explorer::Native::Backend

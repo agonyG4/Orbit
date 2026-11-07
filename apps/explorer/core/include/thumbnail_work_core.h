@@ -1,0 +1,49 @@
+#ifndef ASTREA_EXPLORER_THUMBNAIL_WORK_CORE_H
+#define ASTREA_EXPLORER_THUMBNAIL_WORK_CORE_H
+#include "directory_index_core.h"
+#include "backend_protocol_core.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct ExplorerThumbnailLimits {
+    int32_t visited;
+    int32_t depth;
+    size_t pending;
+    size_t batch;
+} ExplorerThumbnailLimits;
+typedef struct ExplorerThumbnailCandidate {
+    ExplorerDirectoryKey path;
+    int64_t modified;
+} ExplorerThumbnailCandidate;
+typedef struct ExplorerThumbnailWindow {
+    size_t count;
+    size_t next;
+} ExplorerThumbnailWindow;
+typedef struct ExplorerThumbnailSchedule {
+    size_t index;
+    int32_t delay;
+} ExplorerThumbnailSchedule;
+ExplorerThumbnailLimits explorer_thumbnail_limits(void);
+bool explorer_thumbnail_supported(ExplorerCoreString value, bool filesystem);
+/* Output must hold min(count, 512) indices. */
+ExplorerThumbnailWindow explorer_thumbnail_window(const ExplorerThumbnailCandidate *candidates,
+                                                   size_t count, size_t offset, size_t *output);
+ExplorerThumbnailSchedule explorer_thumbnail_schedule(const int64_t *deadlines, size_t count,
+                                                        int64_t now, int32_t rescan);
+size_t explorer_thumbnail_batch_cost(size_t used, size_t path_bytes);
+bool explorer_thumbnail_batch_fits(size_t cost);
+uint16_t explorer_thumbnail_tier(ExplorerCoreString tier);
+bool explorer_thumbnail_sync_candidate(uint16_t tier, int64_t bytes);
+bool explorer_thumbnail_sync_image(bool png, int32_t width, int32_t height);
+int64_t explorer_thumbnail_decoded_cost(int64_t bytes);
+bool explorer_thumbnail_preserve(bool same_source, bool missing, uint16_t previous,
+                                 uint16_t incoming, bool previous_cached);
+bool explorer_thumbnail_preview_allowed(bool remote, bool directory, bool broken);
+ExplorerBackendBuffer *explorer_thumbnail_decoded_key(ExplorerCoreString url, int64_t bytes,
+                                                       int64_t modified, int32_t width, int32_t height);
+int32_t explorer_thumbnail_cache_budget(int32_t kib);
+bool explorer_thumbnail_cache_admit(int64_t cost, int64_t budget);
+#ifdef __cplusplus
+}
+#endif
+#endif

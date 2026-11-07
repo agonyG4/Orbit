@@ -7,6 +7,7 @@
 #include <memory>
 #include "directory_cache_core.h"
 #include "navigation_core.h"
+#include "navigation_presentation_core.h"
 #include "navigation_requests_core.h"
 
 #include "backend/rust_backend_client.h"
@@ -156,6 +157,7 @@ private:
     void cancelVisualMetadata();
     void dispatchVisualMetadata();
     void clearSearchState();
+    void applySearchState(uint8_t operation, const QString &root = {}, const QString &query = {});
     BackendRequestId applyNavigation(int operation, const QString &path = {}, int first = 0, int second = 0);
     void updateWatcher();
     void updateRemoteState(const QVector<DirectoryEntry> &entries);
@@ -174,7 +176,7 @@ private:
     PreviewController *m_previewController = nullptr;
     std::unique_ptr<ExplorerNavRequests, decltype(&explorer_nav_requests_free)> m_requests;
     QTimer m_visualMetadataTimer;
-    bool m_initialContentReady = false;
+    std::unique_ptr<ExplorerNavigationPresentation, decltype(&explorer_nav_presentation_free)> m_presentation;
     std::unique_ptr<ExplorerListingCache, decltype(&explorer_listing_cache_free)> m_listingCache;
     QHash<uint8_t, QVector<DirectoryEntry>> m_cachedRows;
     // Read-only Qt projections of Rust navigation state, updated by applyNavigation.
@@ -187,10 +189,6 @@ private:
     quint64 m_navigationEpoch = 0;
     bool m_loading = false;
     QString m_loadError;
-    bool m_searchActive = false;
-    bool m_searchVisible = false;
-    QString m_searchQuery;
-    QString m_searchRoot;
     bool m_remoteDirectoryActive = false;
     bool m_showHidden = false;
     QString m_sortField {QStringLiteral("name")};

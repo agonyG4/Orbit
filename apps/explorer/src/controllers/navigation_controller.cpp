@@ -1,6 +1,7 @@
 #include "controllers/navigation_controller.h"
 
 #include "navigation_location_core.h"
+#include "thumbnail_work_core.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -62,19 +63,7 @@ void requireNavigation(int32_t status)
 
 int previewTierRank(const QString &tier)
 {
-    if (tier == QStringLiteral("normal")) {
-        return 128;
-    }
-    if (tier == QStringLiteral("large")) {
-        return 256;
-    }
-    if (tier == QStringLiteral("x-large")) {
-        return 512;
-    }
-    if (tier == QStringLiteral("xx-large")) {
-        return 1024;
-    }
-    return 0;
+    return explorer_thumbnail_tier(coreString(tier.toUtf8()));
 }
 
 QString previewTier(const QUrl &url, const QString &fallback)
@@ -107,6 +96,7 @@ NavigationController::NavigationController(IRustBackendClient *client, Directory
                                            DirectoryWatchService *watcher, QObject *parent)
     : QObject(parent), m_client(client), m_model(model), m_watcher(watcher),
       m_requests(explorer_nav_requests_new(), &explorer_nav_requests_free),
+      m_presentation(explorer_nav_presentation_new(), &explorer_nav_presentation_free),
       m_listingCache(explorer_listing_cache_new(), &explorer_listing_cache_free),
       m_navigation(explorer_navigation_new(), &explorer_navigation_free)
 {
@@ -265,17 +255,17 @@ QString NavigationController::loadError() const
 
 bool NavigationController::searchActive() const
 {
-    return m_searchActive;
+    return explorer_nav_presentation_view(m_presentation.get()).active;
 }
 
 bool NavigationController::searchVisible() const
 {
-    return m_searchVisible;
+    return explorer_nav_presentation_view(m_presentation.get()).visible;
 }
 
 QString NavigationController::searchQuery() const
 {
-    return m_searchQuery;
+    return qtString(explorer_nav_presentation_view(m_presentation.get()).query);
 }
 
 bool NavigationController::remoteDirectoryActive() const
@@ -310,11 +300,7 @@ bool NavigationController::previews() const
 
 void NavigationController::setSearchQuery(const QString &query)
 {
-    if (m_searchQuery == query) {
-        return;
-    }
-    m_searchQuery = query;
-    emit searchStateChanged();
+    applySearchState(EXPLORER_SEARCH_QUERY, {}, query);
 }
 
 void NavigationController::setShowHidden(bool showHiddenValue)
@@ -419,27 +405,24 @@ BackendRequestId NavigationController::navigateTo(const QString &path)
 
 BackendRequestId NavigationController::submitSearch(const QString &root, const QString &query)
 {
-    const QString searchRoot = query.isEmpty() ? m_currentPath : root;
-    const QString queryText = query.isEmpty() ? root : query;
-    const QString trimmedQuery = queryText.trimmed();
-    if (trimmedQuery.isEmpty()) {
+    const auto plan = explorer_nav_search_plan(nativeString(m_currentPath), nativeString(root), nativeString(query));
+    if (plan.action == EXPLORER_SEARCH_RELIST) {
         applyNavigation(EXPLORER_NAV_INVALIDATE_DISPATCH);
         const auto epoch = m_navigationEpoch;
         const QPointer<NavigationController> self(this);
         clearSearchState();
         if (!self || epoch != m_navigationEpoch)
             return 0;
-        m_searchVisible = false;
         emit searchStateChanged();
         if (!self || epoch != m_navigationEpoch)
             return 0;
         return startList(m_currentPath);
     }
 
-    const QString effectiveRoot = searchRoot.isEmpty() ? m_currentPath : searchRoot;
-    if (effectiveRoot.isEmpty()) {
+    if (plan.action != EXPLORER_SEARCH_DISPATCH)
         return 0;
-    }
+    const QString effectiveRoot = qtString(plan.root);
+    const QString trimmedQuery = qtString(plan.query);
 
     applyNavigation(EXPLORER_NAV_INVALIDATE_DISPATCH);
     const auto epoch = m_navigationEpoch;
@@ -447,11 +430,7 @@ BackendRequestId NavigationController::submitSearch(const QString &root, const Q
     cancelActiveRequest();
     if (!self || epoch != m_navigationEpoch)
         return 0;
-    m_searchVisible = true;
-    m_searchActive = true;
-    m_searchQuery = trimmedQuery;
-    m_searchRoot = effectiveRoot;
-    emit searchStateChanged();
+    applySearchState(EXPLORER_SEARCH_BEGIN, effectiveRoot, trimmedQuery);
     if (!self || epoch != m_navigationEpoch)
         return 0;
     return startSearch(effectiveRoot, trimmedQuery);
@@ -459,21 +438,12 @@ BackendRequestId NavigationController::submitSearch(const QString &root, const Q
 
 void NavigationController::startSearch()
 {
-    if (m_searchVisible) {
-        return;
-    }
-    m_searchVisible = true;
-    emit searchStateChanged();
+    applySearchState(EXPLORER_SEARCH_OPEN);
 }
 
 void NavigationController::hideSearch()
 {
-    if (!m_searchVisible && !m_searchActive) {
-        return;
-    }
-    m_searchVisible = false;
-    clearSearchState();
-    emit searchStateChanged();
+    applySearchState(EXPLORER_SEARCH_HIDE);
 }
 
 void NavigationController::clearSearch() { hideSearch(); }
@@ -522,9 +492,9 @@ BackendRequestId NavigationController::refreshCurrentFolder()
     cancelActiveRequest();
     if (!self || epoch != m_navigationEpoch)
         return 0;
-    if (m_searchActive) {
-        return startSearch(m_searchRoot, m_searchQuery);
-    }
+    const auto search = explorer_nav_presentation_view(m_presentation.get());
+    if (search.active)
+        return startSearch(qtString(search.root), qtString(search.query));
     return startList(m_currentPath, true);
 }
 
@@ -573,7 +543,7 @@ void NavigationController::requestFileVisualMetadata(int firstIndex, int lastInd
     if (explorer_nav_metadata_can_dispatch(m_requests.get())) {
         // Before the first screen is complete, dispatch immediately: the 50 ms debounce only exists to
         // coalesce scrolling and would otherwise sit on the startup critical path.
-        m_visualMetadataTimer.setInterval(m_initialContentReady ? 50 : 0);
+        m_visualMetadataTimer.setInterval(initialContentReady() ? 50 : 0);
         m_visualMetadataTimer.start();
     }
 }
@@ -616,7 +586,7 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
     const auto superseded = [&] { return !self || epoch != m_navigationEpoch; };
     // Refreshing the folder on screen keeps its rows until the new listing arrives; it never blanks
     // the view.
-    refreshing = refreshing && m_model->count() > 0 && !m_searchActive;
+    refreshing = refreshing && m_model->count() > 0 && !searchActive();
     rememberDisplayedDirectory();
     explorer_listing_set_displayed(m_listingCache.get(), nullptr);
     cancelVisualMetadata();
@@ -636,9 +606,11 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
     }
     // Readiness is per navigation: a cold folder must earn its first screen again, a cached or
     // refreshed one already has its rows on screen.
-    setInitialContentReady(cached || refreshing, cached       ? QStringLiteral("cached")
-                                                 : refreshing ? QStringLiteral("refresh")
-                                                              : QStringLiteral("cold"));
+    const auto readiness = explorer_nav_listing_readiness(cached, refreshing);
+    setInitialContentReady(readiness != EXPLORER_NAV_COLD,
+                           readiness == EXPLORER_NAV_CACHED ? QStringLiteral("cached")
+                         : readiness == EXPLORER_NAV_REFRESHING ? QStringLiteral("refresh")
+                                                                : QStringLiteral("cold"));
     if (superseded())
         return 0;
     if (!cached) {
@@ -799,9 +771,10 @@ quint64 NavigationController::generation() const
 
 NavigationController::PendingRequest NavigationController::completeRequest(BackendRequestId id, uint8_t kind)
 {
-    const auto &context = kind == EXPLORER_NAV_REQUEST_SEARCH ? m_searchRoot : m_currentPath;
+    const auto search = explorer_nav_presentation_view(m_presentation.get());
+    const auto context = kind == EXPLORER_NAV_REQUEST_SEARCH ? search.root : nativeString(m_currentPath);
     auto *request = explorer_nav_requests_complete(
-        m_requests.get(), id, kind, nativeString(context), m_searchActive);
+        m_requests.get(), id, kind, context, search.active);
     if (!request)
         return {};
     const auto view = explorer_nav_content_view(request);
@@ -851,15 +824,16 @@ void NavigationController::dispatchVisualMetadata()
 
 void NavigationController::clearSearchState()
 {
-    if (!m_searchActive && m_searchQuery.isEmpty() && m_searchRoot.isEmpty()) {
-        m_searchVisible = false;
-        return;
-    }
-    m_searchVisible = false;
-    m_searchActive = false;
-    m_searchQuery.clear();
-    m_searchRoot.clear();
-    emit searchStateChanged();
+    applySearchState(EXPLORER_SEARCH_CLEAR);
+}
+
+void NavigationController::applySearchState(uint8_t operation, const QString &root, const QString &query)
+{
+    const auto count = explorer_nav_search_apply(m_presentation.get(), operation,
+                                                nativeString(root), nativeString(query));
+    const QPointer<NavigationController> self(this);
+    for (uint8_t i = 0; i < count && self; ++i)
+        emit searchStateChanged();
 }
 
 void NavigationController::syncPreviewGeneration()
@@ -873,7 +847,7 @@ void NavigationController::syncPreviewGeneration()
 
 void NavigationController::updateWatcher()
 {
-    if (explorer_location_should_watch(nativeString(m_currentPath), m_remoteDirectoryActive, m_searchActive))
+    if (explorer_location_should_watch(nativeString(m_currentPath), m_remoteDirectoryActive, searchActive()))
         m_watcher->watchLocalDirectory(m_currentPath);
     else
         m_watcher->clear();
@@ -963,12 +937,11 @@ void NavigationController::handleListReady(
                 && entry.fileIsSymlink == old->fileIsSymlink
                 && entry.fileSymlinkBroken == old->fileSymlinkBroken
                 && entry.fileModified == old->fileModified && entry.fileSize == old->fileSize;
-            const bool missingFreshPreview = entry.filePreviewUrl.isEmpty();
-            const bool wouldDowngrade = sourceUnchanged && !missingFreshPreview
-                && previewTierRank(old->filePreviewUrl, old->filePreviewTier)
-                    > previewTierRank(entry.filePreviewUrl, entry.filePreviewTier)
-                && hasLocalCachedPreview(old->filePreviewUrl);
-            if (sourceUnchanged && (missingFreshPreview || wouldDowngrade)) {
+            const bool missing = entry.filePreviewUrl.isEmpty();
+            const auto oldTier = sourceUnchanged ? previewTierRank(old->filePreviewUrl, old->filePreviewTier) : 0;
+            const auto newTier = sourceUnchanged && !missing ? previewTierRank(entry.filePreviewUrl, entry.filePreviewTier) : 0;
+            const bool cached = oldTier > newTier && !missing && hasLocalCachedPreview(old->filePreviewUrl);
+            if (explorer_thumbnail_preserve(sourceUnchanged, missing, oldTier, newTier, cached)) {
                 entry.filePreviewUrl = old->filePreviewUrl;
                 entry.filePreviewTier = previewTier(old->filePreviewUrl, old->filePreviewTier);
             }
@@ -981,12 +954,11 @@ void NavigationController::handleListReady(
         QStringLiteral("gen=%1 entries=%2").arg(pending.generation).arg(m_model->count()));
     setLoading(false);
     setLoadError(QString());
-    if (!m_initialContentReady) {
+    if (!initialContentReady()) {
         // The listing already names every entry's icon, so the first screen is complete as soon as it is applied.
         // The first-screen metadata pass follows as a silent refinement (custom icons, emblems, access flags),
         // requested now rather than after the view's debounced scheduling.
-        constexpr int firstScreenRows = 64;
-        const int rows = qMin(m_model->count(), firstScreenRows);
+        const int rows = explorer_nav_first_screen_rows(false, m_model->count());
         if (rows > 0) {
             requestFileVisualMetadata(0, rows - 1);
         }
@@ -996,27 +968,22 @@ void NavigationController::handleListReady(
 
 bool NavigationController::initialContentReady() const
 {
-    return m_initialContentReady;
+    return explorer_nav_presentation_view(m_presentation.get()).ready;
 }
 
 bool NavigationController::navigationNeedsCover(const QString &path) const
 {
-    if (path.isEmpty() || path == m_currentPath || path == QStringLiteral("recent://")) {
+    if (!explorer_nav_cover_candidate(path.isEmpty(), path == m_currentPath, true, false))
         return false;
-    }
     const auto cacheKey = directoryCacheKey(path);
-    if (!cacheKey || explorer_listing_peek(m_listingCache.get(), cacheKey.get()) != 0) {
-        return false;
-    }
-    return QDir(path).exists();
+    const bool cached = cacheKey && explorer_listing_peek(m_listingCache.get(), cacheKey.get()) != 0;
+    return explorer_nav_cover_candidate(false, false, bool(cacheKey), cached) && QDir(path).exists();
 }
 
 void NavigationController::setInitialContentReady(bool ready, const QString &reason)
 {
-    if (m_initialContentReady == ready) {
+    if (!explorer_nav_set_ready(m_presentation.get(), ready))
         return;
-    }
-    m_initialContentReady = ready;
     Astrea::Explorer::Native::Runtime::StartupTrace::mark(
         QStringLiteral("nav.content_ready_state"),
         QStringLiteral("ready=%1 reason=%2").arg(ready ? 1 : 0).arg(reason));
@@ -1137,7 +1104,7 @@ void NavigationController::handleUtilityReady(
 
 void NavigationController::handleDirectoryChanged(const QString &path)
 {
-    if (path != m_currentPath || m_searchActive || m_remoteDirectoryActive) {
+    if (path != m_currentPath || searchActive() || m_remoteDirectoryActive) {
         return;
     }
     refreshCurrentFolder();

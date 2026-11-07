@@ -1,3 +1,4 @@
+#include "thumbnail_work_core.h"
 #include "controllers/preview_controller.h"
 #include <QDateTime>
 #include <QJsonArray>
@@ -137,7 +138,8 @@ QVector<DirectoryEntry> PreviewController::entriesForPaths(ExplorerCoreStringLis
 }
 QUrl PreviewController::previewUrl(const DirectoryEntry& entry, bool remoteDirectoryActive) const
 {
-    if (remoteDirectoryActive || entry.fileRemote || entry.fileIsDir || entry.fileSymlinkBroken)
+    if (!explorer_thumbnail_preview_allowed(remoteDirectoryActive || entry.fileRemote,
+                                            entry.fileIsDir, entry.fileSymlinkBroken))
         return { };
     if (!entry.filePreviewUrl.isEmpty())
         return entry.filePreviewUrl;

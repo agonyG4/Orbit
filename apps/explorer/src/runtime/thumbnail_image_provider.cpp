@@ -1,5 +1,8 @@
 #include "thumbnail_image_provider.h"
 
+#include "backend/backend_protocol_bridge.h"
+#include "thumbnail_work_core.h"
+
 #include <QCache>
 #include <QDateTime>
 #include <QFileInfo>
@@ -35,10 +38,13 @@ bool resolveLocalSource(const QUrl &source, QFileInfo *file)
 
 QString cacheKey(const QUrl &source, const QFileInfo &file, const QSize &requestedSize)
 {
-    return source.toString(QUrl::FullyEncoded)
-        + QStringLiteral("|%1:%2|%3x%4")
-              .arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch())
-              .arg(requestedSize.width()).arg(requestedSize.height());
+    namespace Bridge = Backend::ProtocolBridge;
+    const auto encoded = source.toEncoded(QUrl::FullyEncoded);
+    const std::unique_ptr<ExplorerBackendBuffer, decltype(&explorer_backend_buffer_free)> key(
+        explorer_thumbnail_decoded_key(Bridge::bytes(encoded), file.size(),
+            file.lastModified().toMSecsSinceEpoch(), requestedSize.width(), requestedSize.height()),
+        &explorer_backend_buffer_free);
+    return Bridge::string(explorer_backend_buffer_view(key.get()));
 }
 
 } // namespace
@@ -49,7 +55,7 @@ ThumbnailImageProvider::ThumbnailImageProvider(int cacheKilobytes)
 {
     auto &cache = decodedCache();
     QMutexLocker lock(&cache.mutex);
-    cache.images.setMaxCost(qMax(0, cacheKilobytes));
+    cache.images.setMaxCost(explorer_thumbnail_cache_budget(cacheKilobytes));
 }
 
 bool ThumbnailImageProvider::contains(const QUrl &source, const QSize &requestedSize)
@@ -66,19 +72,16 @@ bool ThumbnailImageProvider::canLoadSynchronously(const QUrl &source, const QSiz
 {
     if (contains(source, requestedSize))
         return true;
-    const QString tier = QUrlQuery(source).queryItemValue(QStringLiteral("cacheTier"));
-    if (tier != QStringLiteral("normal") && tier != QStringLiteral("large")
-        && tier != QStringLiteral("x-large") && tier != QStringLiteral("xx-large"))
-        return false;
+    const auto tier = QUrlQuery(source).queryItemValue(QStringLiteral("cacheTier")).toUtf8();
+    const auto rank = explorer_thumbnail_tier(
+        {reinterpret_cast<const uint8_t *>(tier.constData()), size_t(tier.size())});
     QFileInfo file;
-    // Only bounded cached PNGs may use the immediate path. Original photos and
-    // unusually large/corrupt cache entries keep decoding on the loader thread.
-    if (!resolveLocalSource(source, &file) || file.size() <= 0 || file.size() > 1024 * 1024)
+    if (rank == 0 || !resolveLocalSource(source, &file)
+        || !explorer_thumbnail_sync_candidate(rank, file.size()))
         return false;
     QImageReader reader(file.absoluteFilePath());
     const QSize extent = reader.size();
-    return reader.format() == "png" && extent.width() > 0 && extent.height() > 0
-        && extent.width() <= 1024 && extent.height() <= 1024;
+    return explorer_thumbnail_sync_image(reader.format() == "png", extent.width(), extent.height());
 }
 
 QImage ThumbnailImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
@@ -115,8 +118,8 @@ QImage ThumbnailImageProvider::requestImage(const QString &id, QSize *size, cons
         if (const QImage *cached = cache.images.object(key)) {
             decoded = *cached;
         } else {
-            const qint64 cost = qMax<qint64>(1, (decoded.sizeInBytes() + 1023) / 1024);
-            if (cost <= cache.images.maxCost())
+            const qint64 cost = explorer_thumbnail_decoded_cost(decoded.sizeInBytes());
+            if (explorer_thumbnail_cache_admit(cost, cache.images.maxCost()))
                 cache.images.insert(key, new QImage(decoded), int(cost));
         }
     }

@@ -53,6 +53,10 @@ public:
     int limit() const;
     quint64 persistenceGeneration() const;
 
+    static QVector<RecentRecord> mergeRecords(
+        const QVector<RecentRecord> &records,
+        int limit);
+
 signals:
     void loadReady(
         quint64 requestId,
@@ -76,9 +80,6 @@ private:
     static QVector<RecentRecord> loadSources(
         const RecentSourcePaths &paths,
         const Services::DesktopApplicationCatalog::Snapshot &catalog);
-    static QVector<RecentRecord> mergeRecords(
-        const QVector<RecentRecord> &records,
-        int limit);
     static QVector<RecentRecord> persistedRecords(
         const QVector<RecentRecord> &records,
         int limit);
