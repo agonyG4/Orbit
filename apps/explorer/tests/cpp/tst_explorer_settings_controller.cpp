@@ -1,3 +1,4 @@
+#include <limits>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -28,6 +29,7 @@ private slots:
     void navigationChangesPersist();
     void controllerSettingsWritesPersist();
     void zoomLevelIsClamped();
+    void repairsInvalidZoomAtStartup();
     void currentPathChangesPersist();
     void runtimeAutoMountChangesPersist();
     void compatibilityJsonUpdatesRuntimeAndCanonicalizesInvalidInput();
@@ -185,6 +187,23 @@ void ExplorerSettingsControllerTest::zoomLevelIsClamped()
     QCOMPARE(controller.zoomLevel(), 0.75);
     controller.setZoomLevel(3.0);
     QCOMPARE(controller.zoomLevel(), 2.0);
+}
+
+void ExplorerSettingsControllerTest::repairsInvalidZoomAtStartup()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettings invalid;
+    invalid.zoomLevel = 9.0;
+    QVERIFY(settings.save(invalid));
+
+    ExplorerSettingsController controller(&settings);
+    QCOMPARE(controller.zoomLevel(), 2.0);
+    QCOMPARE(settings.load().zoomLevel, 2.0);
+    controller.setZoomLevel(std::numeric_limits<double>::quiet_NaN());
+    QCOMPARE(controller.zoomLevel(), 1.0);
+    QCOMPARE(settings.load().zoomLevel, 1.0);
 }
 
 void ExplorerSettingsControllerTest::currentPathChangesPersist()

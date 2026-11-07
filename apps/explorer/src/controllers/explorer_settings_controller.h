@@ -67,6 +67,7 @@ private slots:
     void handleAutoMountChanged();
 
 private:
+    void applySettings(Services::ExplorerSettings next, bool notify = true);
     void persist();
 
     Services::SettingsService *m_settingsService = nullptr;

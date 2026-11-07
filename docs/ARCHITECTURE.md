@@ -62,6 +62,9 @@ image.
   and for trash view recognition, operation routing and completion policy. Qt
   reads native paths and selected rows, dispatches service calls and emits
   property notifications.
+  Explorer settings defaults, zoom normalization and change detection live
+  in Rust. Qt keeps the settings projection, existing INI storage, signals
+  and bindings to navigation and device controllers.
   Preview queues, selected-file priority, batch limits, in-flight generations,
   source-version suppression and retry deadlines belong to the Rust preview
   core. Qt supplies current rows and time, runs timers/backend requests and

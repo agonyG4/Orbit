@@ -29,6 +29,7 @@ mod preview_ffi;
 mod recent;
 mod recent_ffi;
 mod selection;
+mod settings;
 mod thumbnail_policy;
 mod thumbnail_policy_ffi;
 mod windows_launch;
@@ -44,6 +45,7 @@ pub use navigation_ffi::*;
 pub use navigation_requests_ffi::*;
 pub use open_with::*;
 pub use recent_ffi::*;
+pub use settings::*;
 
 pub use preview_ffi::*;
 

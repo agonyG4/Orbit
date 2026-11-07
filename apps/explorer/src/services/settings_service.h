@@ -6,19 +6,21 @@ namespace Astrea::Explorer::Native::Services {
 
 struct ExplorerSettings
 {
+    ExplorerSettings();
+
     QString currentPath;
-    bool showPreview = false;
-    bool previewsEnabled = true;
-    QString viewMode {QStringLiteral("list")};
-    QString sortField {QStringLiteral("name")};
-    bool sortAscending = true;
-    bool showHidden = false;
-    bool foldersFirst = true;
-    bool groupingEnabled = true;
-    double zoomLevel = 1.0;
-    QString autoMountDeviceIdsJson {QStringLiteral("[]")};
-    QString sidebarFavoritesJson {QStringLiteral("[]")};
-    QString sidebarHiddenDefaultFavoritesJson {QStringLiteral("[]")};
+    bool showPreview;
+    bool previewsEnabled;
+    QString viewMode;
+    QString sortField;
+    bool sortAscending;
+    bool showHidden;
+    bool foldersFirst;
+    bool groupingEnabled;
+    double zoomLevel;
+    QString autoMountDeviceIdsJson;
+    QString sidebarFavoritesJson;
+    QString sidebarHiddenDefaultFavoritesJson;
 };
 
 class SettingsService final

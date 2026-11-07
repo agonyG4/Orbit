@@ -1,10 +1,44 @@
 #include "services/settings_service.h"
 
+#include <cstring>
 #include <utility>
+
+#include "settings_core.h"
 
 #include <QSettings>
 
 namespace Astrea::Explorer::Native::Services {
+
+namespace {
+
+QString qtString(ExplorerDirectoryKey value)
+{
+    if (value.len == 0)
+        return {};
+    QString result(qsizetype(value.len), Qt::Uninitialized);
+    std::memcpy(result.data(), value.data, value.len * sizeof(uint16_t));
+    return result;
+}
+
+} // namespace
+
+ExplorerSettings::ExplorerSettings()
+{
+    const auto defaults = explorer_settings_defaults();
+    currentPath = qtString(defaults.current_path);
+    showPreview = defaults.flags & EXPLORER_SETTINGS_SHOW_PREVIEW;
+    previewsEnabled = defaults.flags & EXPLORER_SETTINGS_PREVIEWS_ENABLED;
+    viewMode = qtString(defaults.view_mode);
+    sortField = qtString(defaults.sort_field);
+    sortAscending = defaults.flags & EXPLORER_SETTINGS_SORT_ASCENDING;
+    showHidden = defaults.flags & EXPLORER_SETTINGS_SHOW_HIDDEN;
+    foldersFirst = defaults.flags & EXPLORER_SETTINGS_FOLDERS_FIRST;
+    groupingEnabled = defaults.flags & EXPLORER_SETTINGS_GROUPING_ENABLED;
+    zoomLevel = defaults.zoom;
+    autoMountDeviceIdsJson = qtString(defaults.auto_mount);
+    sidebarFavoritesJson = qtString(defaults.favorites);
+    sidebarHiddenDefaultFavoritesJson = qtString(defaults.hidden_favorites);
+}
 
 SettingsService::SettingsService(QString filePath)
     : m_filePath(std::move(filePath))

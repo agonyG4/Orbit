@@ -1,0 +1,46 @@
+#ifndef ASTREA_EXPLORER_SETTINGS_CORE_H
+#define ASTREA_EXPLORER_SETTINGS_CORE_H
+#include "directory_index_core.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum ExplorerSettingsField {
+    EXPLORER_SETTINGS_SHOW_PREVIEW = 1 << 0,
+    EXPLORER_SETTINGS_PREVIEWS_ENABLED = 1 << 1,
+    EXPLORER_SETTINGS_SORT_ASCENDING = 1 << 2,
+    EXPLORER_SETTINGS_SHOW_HIDDEN = 1 << 3,
+    EXPLORER_SETTINGS_FOLDERS_FIRST = 1 << 4,
+    EXPLORER_SETTINGS_GROUPING_ENABLED = 1 << 5,
+    EXPLORER_SETTINGS_CURRENT_PATH = 1 << 6,
+    EXPLORER_SETTINGS_VIEW_MODE = 1 << 7,
+    EXPLORER_SETTINGS_SORT_FIELD = 1 << 8,
+    EXPLORER_SETTINGS_AUTO_MOUNT = 1 << 9,
+    EXPLORER_SETTINGS_FAVORITES = 1 << 10,
+    EXPLORER_SETTINGS_HIDDEN_FAVORITES = 1 << 11,
+    EXPLORER_SETTINGS_ZOOM = 1 << 12,
+};
+typedef struct ExplorerSettingsView {
+    ExplorerDirectoryKey current_path;
+    ExplorerDirectoryKey view_mode;
+    ExplorerDirectoryKey sort_field;
+    ExplorerDirectoryKey auto_mount;
+    ExplorerDirectoryKey favorites;
+    ExplorerDirectoryKey hidden_favorites;
+    double zoom;
+    uint32_t flags;
+} ExplorerSettingsView;
+typedef struct ExplorerSettingsChange {
+    double zoom;
+    uint32_t changed;
+} ExplorerSettingsChange;
+
+/* Defaults borrow static UTF-16. Compare borrows input ranges for the call;
+ * its result contains the normalized zoom and the fields that changed. */
+ExplorerSettingsView explorer_settings_defaults(void);
+ExplorerSettingsChange explorer_settings_compare(const ExplorerSettingsView *before,
+                                                 const ExplorerSettingsView *after);
+#ifdef __cplusplus
+}
+#endif
+#endif

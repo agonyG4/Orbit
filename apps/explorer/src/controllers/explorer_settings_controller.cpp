@@ -1,8 +1,11 @@
 #include "controllers/explorer_settings_controller.h"
 
+#include <QPointer>
 #include <QtGlobal>
+#include <utility>
 
 #include "device_core.h"
+#include "settings_core.h"
 
 #include "controllers/device_controller.h"
 #include "controllers/navigation_controller.h"
@@ -10,6 +13,22 @@
 namespace Astrea::Explorer::Native::Backend {
 
 namespace {
+
+ExplorerSettingsView coreView(const Services::ExplorerSettings &settings)
+{
+    const auto native = [](const QString &value) -> ExplorerDirectoryKey {
+        return {value.utf16(), size_t(value.size())};
+    };
+    const auto flags = (settings.showPreview ? EXPLORER_SETTINGS_SHOW_PREVIEW : 0)
+        | (settings.previewsEnabled ? EXPLORER_SETTINGS_PREVIEWS_ENABLED : 0)
+        | (settings.sortAscending ? EXPLORER_SETTINGS_SORT_ASCENDING : 0)
+        | (settings.showHidden ? EXPLORER_SETTINGS_SHOW_HIDDEN : 0)
+        | (settings.foldersFirst ? EXPLORER_SETTINGS_FOLDERS_FIRST : 0)
+        | (settings.groupingEnabled ? EXPLORER_SETTINGS_GROUPING_ENABLED : 0);
+    return {native(settings.currentPath), native(settings.viewMode), native(settings.sortField),
+            native(settings.autoMountDeviceIdsJson), native(settings.sidebarFavoritesJson),
+            native(settings.sidebarHiddenDefaultFavoritesJson), settings.zoomLevel, uint32_t(flags)};
+}
 
 QString canonicalAutoMountDeviceIdsJson(const QString &json)
 {
@@ -33,12 +52,9 @@ ExplorerSettingsController::ExplorerSettingsController(
 {
     if (m_settingsService != nullptr) {
         m_settings = m_settingsService->load();
-        const QString canonical = canonicalAutoMountDeviceIdsJson(
-            m_settings.autoMountDeviceIdsJson);
-        if (m_settings.autoMountDeviceIdsJson != canonical) {
-            m_settings.autoMountDeviceIdsJson = canonical;
-            m_settingsService->save(m_settings);
-        }
+        auto next = m_settings;
+        next.autoMountDeviceIdsJson = canonicalAutoMountDeviceIdsJson(next.autoMountDeviceIdsJson);
+        applySettings(std::move(next), false);
     }
 }
 
@@ -158,22 +174,16 @@ void ExplorerSettingsController::bindDeviceController(DeviceController *devices)
 
 void ExplorerSettingsController::setShowPreview(bool value)
 {
-    if (m_settings.showPreview == value) {
-        return;
-    }
-    m_settings.showPreview = value;
-    persist();
-    emit showPreviewChanged();
+    auto next = m_settings;
+    next.showPreview = value;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setViewMode(const QString &value)
 {
-    if (m_settings.viewMode == value) {
-        return;
-    }
-    m_settings.viewMode = value;
-    persist();
-    emit viewModeChanged();
+    auto next = m_settings;
+    next.viewMode = value;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setSortField(const QString &value)
@@ -182,12 +192,9 @@ void ExplorerSettingsController::setSortField(const QString &value)
         m_navigation->setSortField(value);
         return;
     }
-    if (m_settings.sortField == value) {
-        return;
-    }
-    m_settings.sortField = value;
-    persist();
-    emit sortFieldChanged();
+    auto next = m_settings;
+    next.sortField = value;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setSortAscending(bool value)
@@ -196,12 +203,9 @@ void ExplorerSettingsController::setSortAscending(bool value)
         m_navigation->setSortAscending(value);
         return;
     }
-    if (m_settings.sortAscending == value) {
-        return;
-    }
-    m_settings.sortAscending = value;
-    persist();
-    emit sortAscendingChanged();
+    auto next = m_settings;
+    next.sortAscending = value;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setShowHidden(bool value)
@@ -210,12 +214,9 @@ void ExplorerSettingsController::setShowHidden(bool value)
         m_navigation->setShowHidden(value);
         return;
     }
-    if (m_settings.showHidden == value) {
-        return;
-    }
-    m_settings.showHidden = value;
-    persist();
-    emit showHiddenChanged();
+    auto next = m_settings;
+    next.showHidden = value;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setFoldersFirst(bool value)
@@ -224,33 +225,23 @@ void ExplorerSettingsController::setFoldersFirst(bool value)
         m_navigation->setFoldersFirst(value);
         return;
     }
-    if (m_settings.foldersFirst == value) {
-        return;
-    }
-    m_settings.foldersFirst = value;
-    persist();
-    emit foldersFirstChanged();
+    auto next = m_settings;
+    next.foldersFirst = value;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setGroupingEnabled(bool value)
 {
-    if (m_settings.groupingEnabled == value) {
-        return;
-    }
-    m_settings.groupingEnabled = value;
-    persist();
-    emit groupingEnabledChanged();
+    auto next = m_settings;
+    next.groupingEnabled = value;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setZoomLevel(double value)
 {
-    const double clamped = qBound(0.75, value, 2.0);
-    if (qFuzzyCompare(m_settings.zoomLevel, clamped)) {
-        return;
-    }
-    m_settings.zoomLevel = clamped;
-    persist();
-    emit zoomLevelChanged();
+    auto next = m_settings;
+    next.zoomLevel = value;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setAutoMountDeviceIdsJson(const QString &json)
@@ -260,33 +251,23 @@ void ExplorerSettingsController::setAutoMountDeviceIdsJson(const QString &json)
         handleAutoMountChanged();
         return;
     }
-    const QString canonical = canonicalAutoMountDeviceIdsJson(json);
-    if (m_settings.autoMountDeviceIdsJson == canonical) {
-        return;
-    }
-    m_settings.autoMountDeviceIdsJson = canonical;
-    persist();
-    emit autoMountDeviceIdsJsonChanged();
+    auto next = m_settings;
+    next.autoMountDeviceIdsJson = canonicalAutoMountDeviceIdsJson(json);
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setSidebarFavoritesJson(const QString &json)
 {
-    if (m_settings.sidebarFavoritesJson == json) {
-        return;
-    }
-    m_settings.sidebarFavoritesJson = json;
-    persist();
-    emit sidebarFavoritesJsonChanged();
+    auto next = m_settings;
+    next.sidebarFavoritesJson = json;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::setSidebarHiddenDefaultFavoritesJson(const QString &json)
 {
-    if (m_settings.sidebarHiddenDefaultFavoritesJson == json) {
-        return;
-    }
-    m_settings.sidebarHiddenDefaultFavoritesJson = json;
-    persist();
-    emit sidebarHiddenDefaultFavoritesJsonChanged();
+    auto next = m_settings;
+    next.sidebarHiddenDefaultFavoritesJson = json;
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::handleListingOptionsChanged()
@@ -295,55 +276,69 @@ void ExplorerSettingsController::handleListingOptionsChanged()
         return;
     }
 
-    const bool previewsValueChanged = m_settings.previewsEnabled != m_navigation->previews();
-    const bool sortFieldValueChanged = m_settings.sortField != m_navigation->sortField();
-    const bool sortAscendingValueChanged = m_settings.sortAscending != m_navigation->sortAscending();
-    const bool showHiddenValueChanged = m_settings.showHidden != m_navigation->showHidden();
-    const bool foldersFirstValueChanged = m_settings.foldersFirst != m_navigation->foldersFirst();
-    if (!sortFieldValueChanged && !sortAscendingValueChanged
-        && !showHiddenValueChanged && !foldersFirstValueChanged && !previewsValueChanged) {
-        return;
-    }
-
-    m_settings.previewsEnabled = m_navigation->previews();
-    m_settings.sortField = m_navigation->sortField();
-    m_settings.sortAscending = m_navigation->sortAscending();
-    m_settings.showHidden = m_navigation->showHidden();
-    m_settings.foldersFirst = m_navigation->foldersFirst();
-    persist();
-    if (sortFieldValueChanged) {
-        emit sortFieldChanged();
-    }
-    if (sortAscendingValueChanged) {
-        emit sortAscendingChanged();
-    }
-    if (showHiddenValueChanged) {
-        emit showHiddenChanged();
-    }
-    if (foldersFirstValueChanged) {
-        emit foldersFirstChanged();
-    }
+    auto next = m_settings;
+    next.previewsEnabled = m_navigation->previews();
+    next.sortField = m_navigation->sortField();
+    next.sortAscending = m_navigation->sortAscending();
+    next.showHidden = m_navigation->showHidden();
+    next.foldersFirst = m_navigation->foldersFirst();
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::handleCurrentPathChanged()
 {
-    if (m_navigation == nullptr || m_settings.currentPath == m_navigation->currentPath()) {
+    if (!m_navigation)
         return;
-    }
-    m_settings.currentPath = m_navigation->currentPath();
-    persist();
-    emit currentPathChanged();
+    auto next = m_settings;
+    next.currentPath = m_navigation->currentPath();
+    applySettings(std::move(next));
 }
 
 void ExplorerSettingsController::handleAutoMountChanged()
 {
-    if (m_devices == nullptr
-        || m_settings.autoMountDeviceIdsJson == m_devices->autoMountDeviceIdsJson()) {
+    if (!m_devices)
         return;
-    }
-    m_settings.autoMountDeviceIdsJson = m_devices->autoMountDeviceIdsJson();
+    auto next = m_settings;
+    next.autoMountDeviceIdsJson = m_devices->autoMountDeviceIdsJson();
+    applySettings(std::move(next));
+}
+
+void ExplorerSettingsController::applySettings(Services::ExplorerSettings next, bool notify)
+{
+    const auto before = coreView(m_settings);
+    const auto after = coreView(next);
+    const auto change = explorer_settings_compare(&before, &after);
+    if (change.changed == 0)
+        return;
+
+    next.zoomLevel = change.zoom;
+    m_settings = std::move(next);
     persist();
-    emit autoMountDeviceIdsJsonChanged();
+    if (!notify)
+        return;
+
+    using Signal = void (ExplorerSettingsController::*)();
+    static constexpr std::pair<ExplorerSettingsField, Signal> signalsByField[] {
+        {EXPLORER_SETTINGS_SHOW_PREVIEW, &ExplorerSettingsController::showPreviewChanged},
+        {EXPLORER_SETTINGS_VIEW_MODE, &ExplorerSettingsController::viewModeChanged},
+        {EXPLORER_SETTINGS_SORT_FIELD, &ExplorerSettingsController::sortFieldChanged},
+        {EXPLORER_SETTINGS_SORT_ASCENDING, &ExplorerSettingsController::sortAscendingChanged},
+        {EXPLORER_SETTINGS_SHOW_HIDDEN, &ExplorerSettingsController::showHiddenChanged},
+        {EXPLORER_SETTINGS_FOLDERS_FIRST, &ExplorerSettingsController::foldersFirstChanged},
+        {EXPLORER_SETTINGS_GROUPING_ENABLED, &ExplorerSettingsController::groupingEnabledChanged},
+        {EXPLORER_SETTINGS_ZOOM, &ExplorerSettingsController::zoomLevelChanged},
+        {EXPLORER_SETTINGS_CURRENT_PATH, &ExplorerSettingsController::currentPathChanged},
+        {EXPLORER_SETTINGS_AUTO_MOUNT, &ExplorerSettingsController::autoMountDeviceIdsJsonChanged},
+        {EXPLORER_SETTINGS_FAVORITES, &ExplorerSettingsController::sidebarFavoritesJsonChanged},
+        {EXPLORER_SETTINGS_HIDDEN_FAVORITES, &ExplorerSettingsController::sidebarHiddenDefaultFavoritesJsonChanged},
+    };
+    const QPointer<ExplorerSettingsController> self(this);
+    for (const auto &[field, signal] : signalsByField) {
+        if (!self)
+            return;
+        if (change.changed & field)
+            (this->*signal)();
+    }
 }
 
 void ExplorerSettingsController::persist()

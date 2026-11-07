@@ -266,10 +266,14 @@ add_library(astrea_explorer_native_settings STATIC
 
 target_include_directories(astrea_explorer_native_settings PUBLIC
     src
+    "${ASTREA_EXPLORER_CORE_ROOT}/include"
 )
 
+add_dependencies(astrea_explorer_native_settings astrea_explorer_core)
 target_link_libraries(astrea_explorer_native_settings PUBLIC
     Qt6::Core
+    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
+    ${CMAKE_DL_LIBS}
 )
 
 add_library(astrea_explorer_native_clipboard STATIC
