@@ -49,6 +49,27 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_symlink_preserves_the_link_and_target_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = TempDir::new();
+        let target = dir.file("original.json", b"old");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        let link = dir.0.join("finder.json");
+        symlink("original.json", &link).unwrap();
+
+        save_finder(&link, &[], &[]).unwrap();
+
+        assert_eq!(fs::read_link(link).unwrap(), Path::new("original.json"));
+        assert_eq!(fs::read(&target).unwrap(), b"[]");
+        assert_eq!(
+            fs::metadata(target).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
     #[test]
     fn object_integer_matches_qt_integral_float_and_invalid_number_rules() {
         let object: Map<String, Value> = serde_json::from_str(
@@ -395,8 +416,8 @@ mod tests {
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::fs::{self, File, Metadata};
-use std::io::{Read, Seek, SeekFrom};
-use std::path::{Component, Path};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Component, Path, PathBuf};
 
 const CHUNK_SIZE: usize = 64 * 1024;
 const MAX_RECORD_BYTES: usize = 1024 * 1024;
@@ -482,6 +503,75 @@ pub fn merge_indices(inputs: &[(String, i64)], limit: i32) -> Vec<usize> {
 }
 
 /// Serialize the persisted Finder JSON schema. `modified_iso` is aligned by record index.
+fn save_parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn save_target(path: &Path) -> io::Result<PathBuf> {
+    let mut target = path.to_owned();
+    for _ in 0..40 {
+        match fs::read_link(&target) {
+            Ok(link) => target = save_parent(&target).join(link),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidInput | io::ErrorKind::NotFound
+                ) =>
+            {
+                return Ok(target);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "too many symbolic links in Recent storage path",
+    ))
+}
+
+pub fn save_finder(path: &Path, records: &[RecentRecord], dates: &[String]) -> io::Result<()> {
+    if path.file_name().is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Recent storage path",
+        ));
+    }
+    fs::create_dir_all(save_parent(path))?;
+    let target = save_target(path)?;
+    let existing_permissions = match fs::metadata(&target) {
+        Ok(metadata) if metadata.is_file() => {
+            // Opening without truncation checks write access before replacing the file.
+            File::options().write(true).truncate(false).open(&target)?;
+            Some(metadata.permissions())
+        }
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Recent storage target is not a regular file",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    if existing_permissions.is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut file = builder.tempfile_in(save_parent(&target))?;
+    file.write_all(serialize_records(records, dates).as_bytes())?;
+    if let Some(permissions) = existing_permissions {
+        file.as_file().set_permissions(permissions)?;
+    }
+    file.as_file().sync_all()?;
+    file.persist(target).map_err(|error| error.error)?;
+    Ok(())
+}
+
 pub fn serialize_records(records: &[RecentRecord], modified_iso: &[String]) -> String {
     let values: Vec<Value> = records
         .iter()

@@ -57,8 +57,10 @@ void explorer_recent_records_free(ExplorerRecentRecords *records);
 int32_t explorer_recent_merge(const ExplorerRecentKey *keys, size_t count, int32_t limit,
                               bool finder_only, ExplorerRecentIndices *out);
 void explorer_recent_indices_free(ExplorerRecentIndices indices);
-int32_t explorer_recent_serialize(const ExplorerRecentRecord *records, size_t count,
-                                  ExplorerCoreBytes *out);
+/* Successful calls return an empty buffer on save or an owned UTF-8 I/O error.
+ * Free the error buffer with explorer_core_bytes_free. */
+int32_t explorer_recent_save(ExplorerCoreString path, const ExplorerRecentRecord *records,
+                             size_t count, ExplorerCoreBytes *error);
 
 typedef struct ExplorerRecentState ExplorerRecentState;
 enum ExplorerRecentEvent {

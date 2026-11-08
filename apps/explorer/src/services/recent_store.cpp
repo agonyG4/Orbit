@@ -3,10 +3,8 @@
 #include "services/desktop_core_bridge.h"
 #include "services/desktop_file_id.h"
 
-#include <QDir>
 #include <QFileInfo>
 #include <QPointer>
-#include <QSaveFile>
 #include <QScopeGuard>
 #include <QStringDecoder>
 #include <QThread>
@@ -263,18 +261,6 @@ QVector<RecentRecord> RecentStore::persistedRecords(const QVector<RecentRecord> 
 
 bool RecentStore::saveFinderRecords(const QString &path, const QVector<RecentRecord> &records,
                                     QString *error) {
-    const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath())) {
-        if (error)
-            *error = QStringLiteral("cannot create Recent storage directory");
-        return false;
-    }
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        if (error)
-            *error = file.errorString();
-        return false;
-    }
     std::vector<EncodedRecord> encoded;
     encoded.reserve(size_t(records.size()));
     for (const auto &record : records)
@@ -283,18 +269,13 @@ bool RecentStore::saveFinderRecords(const QString &path, const QVector<RecentRec
     inputs.reserve(encoded.size());
     for (size_t index = 0; index < encoded.size(); ++index)
         inputs.push_back(encoded[index].view(records[qsizetype(index)]));
-    ExplorerCoreBytes bytes{};
-    requireSuccess(explorer_recent_serialize(inputs.data(), inputs.size(), &bytes));
-    const auto release = qScopeGuard([bytes] { explorer_core_bytes_free(bytes); });
-    if (file.write(reinterpret_cast<const char *>(bytes.data), qint64(bytes.len)) !=
-            qint64(bytes.len) ||
-        !file.commit()) {
-        if (error)
-            *error = file.errorString().isEmpty() ? QStringLiteral("atomic Recent save failed")
-                                                  : file.errorString();
-        return false;
-    }
-    return true;
+    ExplorerCoreBytes failure{};
+    requireSuccess(explorer_recent_save(coreString(path.toUtf8()), inputs.data(), inputs.size(),
+                                        &failure));
+    const auto release = qScopeGuard([failure] { explorer_core_bytes_free(failure); });
+    if (error)
+        *error = qtString({failure.data, failure.len});
+    return failure.len == 0;
 }
 
 void RecentStore::scheduleSave() {

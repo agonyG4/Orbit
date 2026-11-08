@@ -7,6 +7,7 @@ use crate::recent::{self, Platform, RecentRecord, SourcePaths};
 use crate::{ExplorerCoreBytes, ExplorerCoreString, ExplorerCoreStringList};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::{ptr, slice, str};
 
 const OK: i32 = 0;
@@ -340,7 +341,8 @@ pub unsafe extern "C" fn explorer_recent_indices_free(indices: ExplorerRecentInd
 /// # Safety
 /// Each record and string must be readable; output writable and not overlapping inputs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_recent_serialize(
+pub unsafe extern "C" fn explorer_recent_save(
+    path: ExplorerCoreString,
     records: *const ExplorerRecentRecord,
     count: usize,
     out: *mut ExplorerCoreBytes,
@@ -359,9 +361,19 @@ pub unsafe extern "C" fn explorer_recent_serialize(
             // SAFETY: modified_iso is part of the same input contract.
             dates.push(unsafe { text(&record.modified_iso) }?);
         }
-        let bytes = recent::serialize_records(&owned, &dates)
-            .into_bytes()
-            .into_boxed_slice();
+        // SAFETY: the path range is readable for this synchronous call.
+        let path = unsafe { text(&path) }?;
+        let Err(error) = recent::save_finder(Path::new(&path), &owned, &dates) else {
+            // SAFETY: output is writable and separate from the inputs.
+            unsafe {
+                *out = ExplorerCoreBytes {
+                    data: ptr::null_mut(),
+                    len: 0,
+                }
+            };
+            return Ok(());
+        };
+        let bytes = error.to_string().into_bytes().into_boxed_slice();
         let len = bytes.len();
         let data = Box::into_raw(bytes).cast::<u8>();
         // SAFETY: transfer ownership; release using explorer_core_bytes_free.
@@ -553,7 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn ffi_serialization_returns_independently_owned_utf8_and_exact_i64() {
+    fn ffi_save_persists_exact_i64_and_returns_owned_io_errors() {
         let record = RecentRecord {
             path: "/arquivo".into(),
             file_name: "arquivo".into(),
@@ -563,19 +575,32 @@ mod tests {
         };
         let mut input = record_view(&record);
         input.modified_iso = view("2026-11-05T10:00:00.123Z");
-        // SAFETY: record strings and input remain readable for the synchronous serialization.
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state/finder.json");
+        let path_text = path.to_str().unwrap();
+        // SAFETY: all inputs and outputs live through the synchronous calls.
         unsafe {
             let mut output = ExplorerCoreBytes {
                 data: ptr::null_mut(),
                 len: 0,
             };
-            assert_eq!(explorer_recent_serialize(&input, 1, &mut output), OK);
-            drop(record);
+            assert_eq!(
+                explorer_recent_save(view(path_text), &input, 1, &mut output),
+                OK
+            );
+            assert_eq!(output.len, 0);
             let json: serde_json::Value =
-                serde_json::from_slice(slice::from_raw_parts(output.data, output.len)).unwrap();
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert_eq!(json[0]["lastAccessed"].as_i64(), Some(i64::MAX));
             assert_eq!(json[0]["filePath"], "/arquivo");
             assert_eq!(json[0]["recentSource"], "finder");
+
+            let invalid = path.join("blocked.json");
+            assert_eq!(
+                explorer_recent_save(view(invalid.to_str().unwrap()), &input, 1, &mut output),
+                OK
+            );
+            assert!(output.len > 0);
             crate::explorer_core_bytes_free(output);
         }
     }
