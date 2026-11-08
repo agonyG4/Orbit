@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "facade_policy_core.h"
+#include "filesystem_requests_core.h"
 
 #include "backend/backend_types.h"
 #include "runtime/explorer_runtime_paths.h"
@@ -383,6 +384,7 @@ public:
     Q_INVOKABLE BackendRequestId createDesktopShortcut(const QString &path);
     Q_INVOKABLE BackendRequestId requestNetworkMountProbe(const QString &rootPath);
     Q_INVOKABLE BackendRequestId connectToNetwork(const QString &address);
+    Q_INVOKABLE QString normalizedNetworkAddress(const QString &address) const;
     Q_INVOKABLE void refreshDevices();
     Q_INVOKABLE void ensureAutoMountDevices();
     Q_INVOKABLE bool replaceFileModel(const QVariantList &items);
@@ -594,6 +596,9 @@ signals:
     void directoryMetricsSuperseded(
         Astrea::Explorer::Native::Backend::BackendRequestId requestId);
     void iconThemeChanged();
+    void networkConnectRequested();
+    void networkBrowseRequested();
+    void networkMountFinished(bool ok, const QString &error);
     void filesystemActionFinished(
         Astrea::Explorer::Native::Backend::BackendRequestId requestId,
         const QString &operation,
@@ -620,6 +625,7 @@ private:
     DeviceController *m_devices = nullptr;
     RecentController *m_recentController = nullptr;
     Services::FilesystemService *m_filesystemService = nullptr;
+    ExplorerNetworkRequests m_networkRequests {};
     Services::DirectoryMetricsService *m_directoryMetricsService = nullptr;
     bool m_appImageInstallRunning = false;
     bool m_wallpaperApplyRunning = false;

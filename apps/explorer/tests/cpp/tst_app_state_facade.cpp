@@ -54,6 +54,8 @@ private slots:
     void projectsArchiveCompletionThroughFilesystemActionFinished();
     void resetsArchivePresentationStateAcrossOperations();
     void retainsSelectionWhenDeleteFails();
+    void normalizesNetworkAddressBeforeDispatch();
+    void routesOnlyCurrentNetworkCompletions();
     void permanentDeletePreservesPositionalTrashMetadata();
     void routesWindowsExtensionsThroughAsyncController();
     void routesDirectoryMetricsThroughDedicatedService();
@@ -1104,6 +1106,74 @@ void AppStateFacadeTest::projectsArchiveCompletionThroughFilesystemActionFinishe
         arguments.at(3).toMap().value(QStringLiteral("destination")).toString(),
         QStringLiteral("/tmp/actual-first"));
     QCOMPARE(arguments.at(4).toString(), QString());
+}
+
+void AppStateFacadeTest::normalizesNetworkAddressBeforeDispatch()
+{
+    FacadeFixture fixture;
+    FilesystemService filesystem(&fixture.client);
+    auto dependencies = facadeDependencies(fixture);
+    dependencies.filesystem = &filesystem;
+    AppStateFacade facade(dependencies);
+
+    QCOMPARE(facade.connectToNetwork(QStringLiteral(" \t ")), quint64(0));
+    QVERIFY(fixture.client.utilityRequests().isEmpty());
+    QVERIFY(facade.connectToNetwork(QStringLiteral("  servidor/pasta  ")) != 0);
+    QCOMPARE(fixture.client.utilityRequests().constLast().arguments,
+             QStringList{QStringLiteral("smb://servidor/pasta")});
+    QCOMPARE(facade.normalizedNetworkAddress(QStringLiteral("\ufeff sftp://servidor \t")),
+             QStringLiteral("sftp://servidor"));
+}
+
+void AppStateFacadeTest::routesOnlyCurrentNetworkCompletions()
+{
+    FacadeFixture fixture;
+    FilesystemService filesystem(&fixture.client);
+    auto dependencies = facadeDependencies(fixture);
+    dependencies.filesystem = &filesystem;
+    AppStateFacade facade(dependencies);
+    QSignalSpy dialog(&facade, &AppStateFacade::networkConnectRequested);
+    QSignalSpy browse(&facade, &AppStateFacade::networkBrowseRequested);
+    QSignalSpy mount(&facade, &AppStateFacade::networkMountFinished);
+    QSignalSpy generic(&facade, &AppStateFacade::filesystemActionFinished);
+
+    const auto stale = facade.requestNetworkMountProbe(facade.networkRootPath());
+    const auto current = facade.requestNetworkMountProbe(facade.networkRootPath());
+    UtilityResult result;
+    result.operation = QStringLiteral("network-mount-probe");
+    result.ok = true;
+    fixture.client.completeUtility(stale, result);
+    QTRY_COMPARE(generic.count(), 1);
+    QCOMPARE(dialog.count(), 0);
+    QCOMPARE(browse.count(), 0);
+    fixture.client.completeUtility(current, result);
+    QTRY_COMPARE(dialog.count(), 1);
+
+    const auto mounted = facade.requestNetworkMountProbe(facade.networkRootPath());
+    result.data.insert(QStringLiteral("mountCount"), 1);
+    fixture.client.completeUtility(mounted, result);
+    QTRY_COMPARE(browse.count(), 1);
+
+    const auto failed = facade.connectToNetwork(QStringLiteral("server"));
+    QVERIFY(failed != 0);
+    QCOMPARE(facade.connectToNetwork(QStringLiteral("other")), quint64(0));
+    result = {};
+    result.operation = QStringLiteral("network-mount");
+    result.errorMessage = QStringLiteral("mount failed");
+    fixture.client.completeUtility(failed, result);
+    QTRY_COMPARE(mount.count(), 1);
+    QCOMPARE(mount.first().at(0).toBool(), false);
+    QCOMPARE(mount.first().at(1).toString(), QStringLiteral("mount failed"));
+    QCOMPARE(browse.count(), 1);
+
+    const auto retry = facade.connectToNetwork(QStringLiteral("server"));
+    QVERIFY(retry != 0);
+    result.ok = true;
+    result.errorMessage.clear();
+    fixture.client.completeUtility(retry, result);
+    QTRY_COMPARE(browse.count(), 2);
+    QCOMPARE(mount.count(), 2);
+    QCOMPARE(mount.last().at(0).toBool(), true);
 }
 
 void AppStateFacadeTest::retainsSelectionWhenDeleteFails()

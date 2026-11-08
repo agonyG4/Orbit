@@ -342,6 +342,21 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
                     emit archiveStateChanged();
                 }
                 const auto operation = result.operation.toUtf8();
+                const auto network = explorer_network_complete(
+                    &m_networkRequests, result.requestId, ProtocolBridge::bytes(operation),
+                    result.ok, result.data.value(QStringLiteral("mountCount")).toDouble());
+                const QPointer<AppStateFacade> self(this);
+                if (network == EXPLORER_NETWORK_SHOW_DIALOG) {
+                    emit networkConnectRequested();
+                } else if (network == EXPLORER_NETWORK_CONNECTED || network == EXPLORER_NETWORK_FAILED) {
+                    emit networkMountFinished(result.ok, result.errorMessage);
+                }
+                if (!self)
+                    return;
+                if (network == EXPLORER_NETWORK_BROWSE || network == EXPLORER_NETWORK_CONNECTED)
+                    emit networkBrowseRequested();
+                if (!self)
+                    return;
                 const auto effect = explorer_facade_trash_completion(
                     reinterpret_cast<const uint8_t *>(operation.constData()), size_t(operation.size()));
                 if (effect != EXPLORER_TRASH_IGNORE) {
@@ -1453,9 +1468,10 @@ BackendRequestId AppStateFacade::createDesktopShortcut(const QString &path)
 
 BackendRequestId AppStateFacade::requestNetworkMountProbe(const QString &rootPath)
 {
-    return m_filesystemService == nullptr
+    m_networkRequests.probe = m_filesystemService == nullptr
         ? 0
         : m_filesystemService->networkMountProbe(rootPath);
+    return m_networkRequests.probe;
 }
 
 void AppStateFacade::deleteSelected()
@@ -1881,10 +1897,20 @@ bool AppStateFacade::writePortalResult(const QString &json)
 
 BackendRequestId AppStateFacade::connectToNetwork(const QString &address)
 {
-    if (m_filesystemService == nullptr || address.isEmpty()) {
+    if (m_filesystemService == nullptr || m_networkRequests.mount != 0)
         return 0;
-    }
-    return m_filesystemService->networkMount(address);
+    const auto normalized = normalizedNetworkAddress(address);
+    if (normalized.isEmpty())
+        return 0;
+    m_networkRequests.mount = m_filesystemService->networkMount(normalized);
+    return m_networkRequests.mount;
+}
+
+QString AppStateFacade::normalizedNetworkAddress(const QString &address) const
+{
+    const auto input = address.toUtf8();
+    const auto normalized = explorer_network_address(ProtocolBridge::bytes(input));
+    return ProtocolBridge::string(normalized.prefix) + ProtocolBridge::string(normalized.address);
 }
 
 void AppStateFacade::refreshDevices()

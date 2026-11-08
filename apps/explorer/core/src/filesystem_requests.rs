@@ -1,5 +1,5 @@
 //! Utility operation identities and argument layout.
-use crate::backend_protocol::{Arguments, owned, strings, view};
+use crate::backend_protocol::{Arguments, array, owned, strings, view};
 use crate::{ExplorerCoreString, ExplorerCoreStringList};
 use std::ptr;
 
@@ -50,4 +50,69 @@ pub unsafe extern "C" fn explorer_filesystem_arguments(
         args.extend(metadata.into_iter().map(str::to_owned));
     }
     owned(Some(Arguments(args)))
+}
+
+#[repr(C)]
+pub struct NetworkAddress {
+    prefix: ExplorerCoreString,
+    address: ExplorerCoreString,
+}
+
+/// # Safety
+/// Input must be a readable byte range and outlive the returned view.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_network_address(input: ExplorerCoreString) -> NetworkAddress {
+    let address = unsafe { array(input.data, input.len) }
+        .and_then(|bytes| str::from_utf8(bytes).ok())
+        .unwrap_or_default()
+        // Preserve the ECMAScript trim used by the original QML entry point.
+        .trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
+    let prefix = if address.is_empty() || address.contains("://") {
+        ""
+    } else {
+        "smb://"
+    };
+    NetworkAddress {
+        prefix: view(prefix.as_bytes()),
+        address: view(address.as_bytes()),
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct NetworkRequests {
+    probe: u64,
+    mount: u64,
+}
+
+/// # Safety
+/// State must be null or exclusively borrowed for this call. Operation bytes
+/// must be readable for the call and must not alias the state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_network_complete(
+    state: *mut NetworkRequests,
+    id: u64,
+    operation: ExplorerCoreString,
+    ok: bool,
+    mount_count: f64,
+) -> u8 {
+    let (Some(state), Some(operation)) = (unsafe { state.as_mut() }, unsafe {
+        array(operation.data, operation.len)
+    }) else {
+        return 0;
+    };
+    if id == 0 {
+        return 0;
+    }
+    match operation {
+        b"network-mount-probe" if id == state.probe => {
+            state.probe = 0;
+            if ok && mount_count > 0.0 { 2 } else { 1 }
+        }
+        b"network-mount" if id == state.mount => {
+            state.mount = 0;
+            if ok { 3 } else { 4 }
+        }
+        _ => 0,
+    }
 }

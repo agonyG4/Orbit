@@ -23,6 +23,27 @@ ExplorerCoreString explorer_filesystem_operation(uint8_t kind);
 ExplorerBackendArguments *explorer_filesystem_arguments(uint8_t kind, ExplorerCoreStringList fixed,
                                                        ExplorerCoreStringList paths,
                                                        ExplorerCoreStringList metadata);
+typedef struct ExplorerNetworkAddress {
+    ExplorerCoreString prefix;
+    ExplorerCoreString address;
+} ExplorerNetworkAddress;
+/* The address borrows the input bytes; the prefix has static lifetime. */
+ExplorerNetworkAddress explorer_network_address(ExplorerCoreString input);
+
+typedef struct ExplorerNetworkRequests {
+    uint64_t probe;
+    uint64_t mount;
+} ExplorerNetworkRequests;
+enum ExplorerNetworkCompletion {
+    EXPLORER_NETWORK_IGNORE,
+    EXPLORER_NETWORK_SHOW_DIALOG,
+    EXPLORER_NETWORK_BROWSE,
+    EXPLORER_NETWORK_CONNECTED,
+    EXPLORER_NETWORK_FAILED,
+};
+/* Consumes a matching request once. Call on the owning UI thread. */
+uint8_t explorer_network_complete(ExplorerNetworkRequests *state, uint64_t id,
+                                  ExplorerCoreString operation, bool ok, double mount_count);
 #ifdef __cplusplus
 }
 #endif

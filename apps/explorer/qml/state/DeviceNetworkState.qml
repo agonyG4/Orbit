@@ -19,8 +19,6 @@ QtObject {
     property string networkAddress: ""
     property string networkError: ""
     property bool networkConnecting: false
-    property int networkProbeRequestId: 0
-    property int networkMountRequestId: 0
 
     function showNetworkConnectDialog() {
         networkError = ""
@@ -34,19 +32,17 @@ QtObject {
         }
     }
     function normalizedNetworkAddress() {
-        var value = (networkAddress || "").trim()
-        if (!value) return ""
-        return value.indexOf("://") === -1 ? "smb://" + value : value
+        return app && app.nativeAppState ? app.nativeAppState.normalizedNetworkAddress(networkAddress) : ""
     }
     function openNetworkBrowser() {
-        networkProbeRequestId = app ? app.requestNetworkMountProbe(app.networkRootPath) : 0
+        if (app) app.requestNetworkMountProbe(app.networkRootPath)
     }
     function connectToNetwork() {
-        var address = normalizedNetworkAddress()
-        if (!address || networkConnecting || !app || !app.nativeAppState) return
-        networkError = ""
-        networkConnecting = true
-        networkMountRequestId = app.nativeAppState.connectToNetwork(address)
+        if (networkConnecting || !app || !app.nativeAppState) return
+        if (app.nativeAppState.connectToNetwork(networkAddress) !== 0) {
+            networkError = ""
+            networkConnecting = true
+        }
     }
     function loadSavedAutoMounts() {
         try {
@@ -83,23 +79,20 @@ QtObject {
     }
     function syncDeviceBusyFlags() {}
 
-    property Connections filesystemConnections: Connections {
-        target: deviceNet.app
-        function onFilesystemActionFinished(requestId, operation, ok, data, error) {
-            if (operation === "network-mount-probe" && requestId === deviceNet.networkProbeRequestId) {
-                if (ok && Number(data.mountCount || 0) > 0)
-                    deviceNet.app.navigateTo(deviceNet.app.networkRootPath)
-                else
-                    deviceNet.showNetworkConnectDialog()
-            } else if (operation === "network-mount" && requestId === deviceNet.networkMountRequestId) {
-                deviceNet.networkConnecting = false
-                if (ok) {
-                    deviceNet.networkConnectVisible = false
-                    deviceNet.app.navigateTo(deviceNet.app.networkRootPath)
-                } else {
-                    deviceNet.networkError = error || "Não foi possível conectar ao servidor."
-                }
-            }
+    property Connections networkConnections: Connections {
+        target: deviceNet.app ? deviceNet.app.nativeAppState : null
+        function onNetworkConnectRequested() {
+            deviceNet.showNetworkConnectDialog()
+        }
+        function onNetworkBrowseRequested() {
+            deviceNet.app.navigateTo(deviceNet.app.networkRootPath)
+        }
+        function onNetworkMountFinished(ok, error) {
+            deviceNet.networkConnecting = false
+            if (ok)
+                deviceNet.networkConnectVisible = false
+            else
+                deviceNet.networkError = error || "Não foi possível conectar ao servidor."
         }
     }
 }
