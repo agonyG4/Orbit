@@ -36,7 +36,7 @@ typedef struct ExplorerCoreRow
 ExplorerCoreState *explorer_core_state_new(void);
 /* Frees one state allocation. The caller must invoke this exactly once. */
 void explorer_core_state_free(ExplorerCoreState *state);
-/* Replaces row identity data only; call reconcile separately if no pending selection takes priority. */
+/* Replaces row identities. Reconcile applies a pending selection before repairing the old selection. */
 int32_t explorer_core_set_rows(ExplorerCoreState *state, const ExplorerCoreRow *rows, size_t count);
 int32_t explorer_core_clear(ExplorerCoreState *state);
 int32_t explorer_core_select_all(ExplorerCoreState *state);
@@ -47,7 +47,10 @@ int32_t explorer_core_select(ExplorerCoreState *state, ExplorerCoreString name, 
                              bool shift, bool preserve);
 int32_t explorer_core_prepare_drag(ExplorerCoreState *state, ExplorerCoreString name, intptr_t index);
 int32_t explorer_core_reconcile(ExplorerCoreState *state);
-bool explorer_core_has_path(const ExplorerCoreState *state, ExplorerCoreString path);
+int32_t explorer_core_select_when_available(ExplorerCoreState *state, ExplorerCoreString path);
+ExplorerCoreString explorer_core_pending_path(const ExplorerCoreState *state);
+int32_t explorer_core_discard_pending_outside(ExplorerCoreState *state, ExplorerCoreString parent,
+                                            ExplorerCoreString folder);
 bool explorer_core_is_name_selected(const ExplorerCoreState *state, ExplorerCoreString name);
 bool explorer_core_is_path_selected(const ExplorerCoreState *state, ExplorerCoreString path);
 size_t explorer_core_selected_count(const ExplorerCoreState *state);

@@ -149,33 +149,20 @@ void SelectionController::selectByPath(const QString &path)
 
 void SelectionController::selectPathWhenAvailable(const QString &path)
 {
-    if (path.isEmpty()) {
-        return;
-    }
-    m_pendingSelectPath = path;
-    applyPendingSelectPath();
+    const QByteArray utf8 = path.toUtf8();
+    checkCoreStatus(explorer_core_select_when_available(m_core.get(), toCoreString(utf8)));
+    refreshSelectionSnapshot();
 }
 
 void SelectionController::discardPendingSelectOutside(const QString &folderPath)
 {
-    if (!m_pendingSelectPath.isEmpty() &&
-        QFileInfo(m_pendingSelectPath).absolutePath() != QDir(folderPath).absolutePath()) {
-        m_pendingSelectPath.clear();
-    }
-}
-
-bool SelectionController::applyPendingSelectPath()
-{
-    if (m_pendingSelectPath.isEmpty()) {
-        return false;
-    }
-    const QByteArray utf8Path = m_pendingSelectPath.toUtf8();
-    if (!explorer_core_has_path(m_core.get(), toCoreString(utf8Path))) {
-        return false;
-    }
-    const QString selectedPath = std::exchange(m_pendingSelectPath, QString());
-    selectByPath(selectedPath);
-    return true;
+    const auto pending = fromCoreString(explorer_core_pending_path(m_core.get()));
+    if (pending.isEmpty())
+        return;
+    const auto parent = QFileInfo(pending).absolutePath().toUtf8();
+    const auto folder = QDir(folderPath).absolutePath().toUtf8();
+    checkCoreStatus(explorer_core_discard_pending_outside(m_core.get(), toCoreString(parent),
+                                                        toCoreString(folder)));
 }
 
 void SelectionController::prepareSelectionForDrag(const QString &name, int index)
@@ -202,10 +189,8 @@ void SelectionController::reconcileAfterModelChange()
 
 void SelectionController::reconcileSelection()
 {
-    if (!applyPendingSelectPath()) {
-        checkCoreStatus(explorer_core_reconcile(m_core.get()));
-        refreshSelectionSnapshot();
-    }
+    checkCoreStatus(explorer_core_reconcile(m_core.get()));
+    refreshSelectionSnapshot();
 }
 
 void SelectionController::syncRowsToCore()

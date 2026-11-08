@@ -18,6 +18,7 @@ pub(super) struct Selection {
     selected_path: String,
     primary_name: String,
     anchor_path: String,
+    pub(super) pending_path: String,
     pub(super) anchor_index: isize,
 }
 
@@ -31,6 +32,7 @@ impl Default for Selection {
             selected_path: String::new(),
             primary_name: String::new(),
             anchor_path: String::new(),
+            pending_path: String::new(),
             anchor_index: -1,
         }
     }
@@ -57,10 +59,6 @@ impl Selection {
         } else {
             self.first_row_for_path.get(path).copied()
         }
-    }
-
-    pub(super) fn has_path(&self, path: &str) -> bool {
-        self.index_for_path(path).is_some()
     }
 
     pub(super) fn row(&self, index: isize) -> Option<&Item> {
@@ -135,6 +133,22 @@ impl Selection {
             return;
         };
         self.set_one(self.rows[index].clone(), index as isize);
+    }
+
+    pub(super) fn select_when_available(&mut self, path: &str) {
+        if !path.is_empty() {
+            self.pending_path = path.to_owned();
+            self.apply_pending();
+        }
+    }
+
+    fn apply_pending(&mut self) -> bool {
+        let Some(index) = self.index_for_path(&self.pending_path) else {
+            return false;
+        };
+        self.pending_path.clear();
+        self.set_one(self.rows[index].clone(), index as isize);
+        true
     }
 
     pub(super) fn set_one(&mut self, item: Item, anchor_index: isize) {
@@ -273,6 +287,9 @@ impl Selection {
     }
 
     pub(super) fn reconcile(&mut self) {
+        if self.apply_pending() {
+            return;
+        }
         if self.selected.is_empty() {
             if !self.selected_path.is_empty() || self.anchor_index != -1 {
                 self.clear();

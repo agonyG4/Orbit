@@ -54,7 +54,6 @@ private:
     void syncRowsToCore();
     void reconcileSelection();
     void refreshSelectionSnapshot();
-    bool applyPendingSelectPath();
 
     DirectoryModel *m_model = nullptr;
     std::unique_ptr<ExplorerCoreState, decltype(&explorer_core_state_free)> m_core;
@@ -62,7 +61,6 @@ private:
     QStringList m_selectedFiles;
     int m_lastSelectedIndex = -1;
     QStringList m_selectedPaths;
-    QString m_pendingSelectPath;
 };
 
 } // namespace Astrea::Explorer::Native::Backend

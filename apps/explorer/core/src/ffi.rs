@@ -253,18 +253,50 @@ pub unsafe extern "C" fn explorer_core_reconcile(state: *mut ExplorerCoreState) 
     with_state(state, Selection::reconcile)
 }
 
-#[unsafe(no_mangle)]
 /// # Safety
 /// State must be live or null, and `path` must point to a readable UTF-8 range of `len` bytes.
-pub unsafe extern "C" fn explorer_core_has_path(
-    state: *const ExplorerCoreState,
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_core_select_when_available(
+    state: *mut ExplorerCoreState,
     path: ExplorerCoreString,
-) -> bool {
-    // SAFETY: caller provides `path`'s readable byte range.
-    let Ok(path) = (unsafe { read_string(&path) }) else {
-        return false;
+) -> i32 {
+    unsafe { with_input(state, path, Selection::select_when_available) }
+}
+
+/// # Safety
+/// State must be live or null. The returned view borrows it until mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_core_pending_path(
+    state: *const ExplorerCoreState,
+) -> ExplorerCoreString {
+    with_state_ref(state, |s| ExplorerCoreString {
+        data: s.pending_path.as_ptr(),
+        len: s.pending_path.len(),
+    })
+    .unwrap_or(ExplorerCoreString {
+        data: std::ptr::null(),
+        len: 0,
+    })
+}
+
+/// # Safety
+/// State must be live or null; directory inputs must be readable and separate from state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_core_discard_pending_outside(
+    state: *mut ExplorerCoreState,
+    parent: ExplorerCoreString,
+    folder: ExplorerCoreString,
+) -> i32 {
+    let (Ok(parent), Ok(folder)) = (unsafe { read_string(&parent) }, unsafe {
+        read_string(&folder)
+    }) else {
+        return INVALID;
     };
-    with_state_ref(state, |s| s.has_path(path)).unwrap_or(false)
+    with_state(state, |s| {
+        if parent != folder {
+            s.pending_path.clear();
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
