@@ -3,6 +3,7 @@
 #include <utility>
 
 #include <QDateTime>
+#include <QPointer>
 
 namespace Astrea::Explorer::Native::Backend {
 
@@ -35,27 +36,27 @@ BackendRequestId RecentController::loadAsync()
     if (m_store == nullptr) {
         return 0;
     }
-    if (m_activeStoreRequestId != 0) {
-        m_store->cancelLoad(m_activeStoreRequestId);
-        m_storeRequests.remove(m_activeStoreRequestId);
+    const auto reservation = explorer_tracker_reserve(m_requests.get(), true);
+    const QPointer<RecentController> self(this);
+    const QPointer<RecentStore> store(m_store);
+    if (reservation.superseded != 0) {
+        store->cancelLoad(reservation.superseded);
     }
-    const BackendRequestId requestId = ++m_nextRequestId;
-    const quint64 storeRequestId = m_store->load();
-    m_storeRequests.insert(storeRequestId, requestId);
-    m_activeRequestId = requestId;
-    m_activeStoreRequestId = storeRequestId;
-    return requestId;
+    const quint64 storeRequestId = store->load();
+    const bool bound =
+        self && explorer_tracker_bind(m_requests.get(), reservation.epoch, storeRequestId);
+    if (!bound && store) {
+        store->cancelLoad(storeRequestId);
+    }
+    return reservation.epoch;
 }
 
 void RecentController::cancelLoad(BackendRequestId requestId)
 {
-    if (requestId == 0 || requestId != m_activeRequestId) {
-        return;
+    const quint64 storeRequestId = explorer_tracker_cancel_epoch(m_requests.get(), requestId);
+    if (storeRequestId != 0) {
+        m_store->cancelLoad(storeRequestId);
     }
-    m_store->cancelLoad(m_activeStoreRequestId);
-    m_storeRequests.remove(m_activeStoreRequestId);
-    m_activeRequestId = 0;
-    m_activeStoreRequestId = 0;
 }
 
 void RecentController::recordAccess(const DirectoryEntry &entry)
@@ -101,15 +102,10 @@ void RecentController::handleStoreLoadReady(
     quintptr workerThreadId)
 {
     Q_UNUSED(workerThreadId);
-    const auto requestIt = m_storeRequests.constFind(storeRequestId);
-    if (requestIt == m_storeRequests.constEnd()
-        || storeRequestId != m_activeStoreRequestId) {
+    const BackendRequestId requestId = explorer_tracker_complete(m_requests.get(), storeRequestId);
+    if (requestId == 0) {
         return;
     }
-    const BackendRequestId requestId = requestIt.value();
-    m_storeRequests.remove(storeRequestId);
-    m_activeStoreRequestId = 0;
-    m_activeRequestId = 0;
     m_currentEntries = merge(records, m_store->limit());
     emit recentReady(requestId, m_currentEntries);
     emit projectionChanged();

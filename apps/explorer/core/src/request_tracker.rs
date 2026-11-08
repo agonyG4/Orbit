@@ -132,12 +132,34 @@ pub unsafe extern "C" fn explorer_tracker_active(state: *const RequestTracker) -
 /// State must be live and exclusively accessible.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_tracker_finish(state: *mut RequestTracker, id: u64) -> bool {
+    unsafe { explorer_tracker_complete(state, id) != 0 }
+}
+
+/// # Safety
+/// State must be live and exclusively accessible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_tracker_complete(state: *mut RequestTracker, id: u64) -> u64 {
     let state = unsafe { &mut *state };
     if id == 0 || state.active != id {
-        return false;
+        return 0;
     }
     state.active = 0;
-    true
+    state.epoch
+}
+
+/// # Safety
+/// State must be live and exclusively accessible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_tracker_cancel_epoch(
+    state: *mut RequestTracker,
+    epoch: u64,
+) -> u64 {
+    let state = unsafe { &mut *state };
+    if epoch == 0 || state.epoch != epoch {
+        return 0;
+    }
+    state.reserved = false;
+    std::mem::take(&mut state.active)
 }
 
 #[cfg(test)]
@@ -158,6 +180,23 @@ mod tests {
             assert!(!explorer_tracker_finish(&mut tracker, 4));
             assert!(explorer_tracker_finish(&mut tracker, 6));
             assert!(!explorer_tracker_finish(&mut tracker, 6));
+        }
+    }
+
+    #[test]
+    fn public_epoch_and_service_request_id_are_tracked_separately() {
+        let mut tracker = RequestTracker::default();
+        unsafe {
+            let first = explorer_tracker_reserve(&mut tracker, true);
+            assert!(explorer_tracker_bind(&mut tracker, first.epoch, 80));
+            assert_eq!(explorer_tracker_cancel_epoch(&mut tracker, first.epoch), 80);
+            assert_eq!(explorer_tracker_complete(&mut tracker, 80), 0);
+
+            let next = explorer_tracker_reserve(&mut tracker, true);
+            assert!(explorer_tracker_bind(&mut tracker, next.epoch, 81));
+            assert_eq!(explorer_tracker_cancel_epoch(&mut tracker, first.epoch), 0);
+            assert_eq!(explorer_tracker_complete(&mut tracker, 81), next.epoch);
+            assert_eq!(explorer_tracker_complete(&mut tracker, 81), 0);
         }
     }
 }

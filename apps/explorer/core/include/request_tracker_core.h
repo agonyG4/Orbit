@@ -30,6 +30,8 @@ bool explorer_tracker_reserved(const ExplorerRequestTracker *state, uint64_t epo
 bool explorer_tracker_bind(ExplorerRequestTracker *state, uint64_t epoch, uint64_t id);
 uint64_t explorer_tracker_active(const ExplorerRequestTracker *state);
 bool explorer_tracker_finish(ExplorerRequestTracker *state, uint64_t id);
+uint64_t explorer_tracker_complete(ExplorerRequestTracker *state, uint64_t id);
+uint64_t explorer_tracker_cancel_epoch(ExplorerRequestTracker *state, uint64_t epoch);
 #ifdef __cplusplus
 }
 #endif

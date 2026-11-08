@@ -1,10 +1,10 @@
 #pragma once
 
-#include <QHash>
 #include <QObject>
 #include <QVector>
 
 #include "backend/backend_types.h"
+#include "backend/request_tracker.h"
 #include "services/recent_store.h"
 
 namespace Astrea::Explorer::Native::Backend {
@@ -53,10 +53,7 @@ private:
     void rebuildProjection();
 
     RecentStore *m_store = nullptr;
-    QHash<quint64, BackendRequestId> m_storeRequests;
-    BackendRequestId m_nextRequestId = 0;
-    BackendRequestId m_activeRequestId = 0;
-    quint64 m_activeStoreRequestId = 0;
+    RequestTracker m_requests = makeRequestTracker();
     QVector<DirectoryEntry> m_currentEntries;
 };
 
