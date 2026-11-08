@@ -200,8 +200,12 @@ pub unsafe extern "C" fn explorer_nav_metadata_delay(
 /// # Safety
 /// State must be live and readable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_nav_metadata_can_dispatch(state: *const Requests) -> bool {
-    unsafe { &*state }.can_dispatch()
+pub unsafe extern "C" fn explorer_nav_metadata_resume(
+    state: *const Requests,
+    completed_generation: u64,
+) -> bool {
+    let state = unsafe { &*state };
+    completed_generation != 0 && completed_generation == state.generation && state.can_dispatch()
 }
 
 /// # Safety
@@ -252,13 +256,32 @@ pub unsafe extern "C" fn explorer_nav_metadata_bind(
     unsafe { &mut *state }.bind_metadata(token, id)
 }
 
+#[repr(C)]
+pub struct MetadataCompletion {
+    generation: u64,
+    apply: bool,
+}
+
 /// # Safety
-/// State must be live and exclusively accessible.
+/// State must be live and exclusive. Operation must be readable and separate from state.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_nav_metadata_finish(state: *mut Requests, id: u64) -> u64 {
-    unsafe { &mut *state }
-        .finish_metadata(id)
-        .unwrap_or_default()
+pub unsafe extern "C" fn explorer_nav_metadata_complete(
+    state: *mut Requests,
+    id: u64,
+    ok: bool,
+    operation: ExplorerDirectoryKey,
+) -> MetadataCompletion {
+    let state = unsafe { &mut *state };
+    let generation = state.finish_metadata(id).unwrap_or_default();
+    let apply = ok
+        && generation != 0
+        && generation == state.generation
+        && unsafe { operation.units() }.is_ok_and(|name| {
+            name.iter()
+                .copied()
+                .eq("file-visual-metadata".encode_utf16())
+        });
+    MetadataCompletion { generation, apply }
 }
 
 /// # Safety

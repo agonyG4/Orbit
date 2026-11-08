@@ -47,15 +47,20 @@ bool explorer_nav_metadata_eligible(bool remote, bool limited, bool local_file, 
 void explorer_nav_metadata_offer(ExplorerNavRequests *state, ExplorerDirectoryKey path, size_t bytes);
 /* -2 leaves the timer alone, -1 stops it, otherwise restart at the returned delay. */
 int32_t explorer_nav_metadata_delay(const ExplorerNavRequests *state, bool initial_ready);
-bool explorer_nav_metadata_can_dispatch(const ExplorerNavRequests *state);
+bool explorer_nav_metadata_resume(const ExplorerNavRequests *state, uint64_t completed_generation);
 ExplorerNavMetadata *explorer_nav_metadata_reserve(ExplorerNavRequests *state, bool remote);
 uint64_t explorer_nav_metadata_token(const ExplorerNavMetadata *batch);
 size_t explorer_nav_metadata_count(const ExplorerNavMetadata *batch);
 ExplorerDirectoryKey explorer_nav_metadata_path(const ExplorerNavMetadata *batch, size_t index);
 void explorer_nav_metadata_free(ExplorerNavMetadata *batch);
 bool explorer_nav_metadata_bind(ExplorerNavRequests *state, uint64_t token, uint64_t id);
-/* Generation zero means the response did not belong to this coordinator. */
-uint64_t explorer_nav_metadata_finish(ExplorerNavRequests *state, uint64_t id);
+typedef struct ExplorerNavMetadataCompletion {
+    /* Zero means the response did not belong to this coordinator. */
+    uint64_t generation;
+    bool apply;
+} ExplorerNavMetadataCompletion;
+ExplorerNavMetadataCompletion explorer_nav_metadata_complete(ExplorerNavRequests *state,
+    uint64_t id, bool ok, ExplorerDirectoryKey operation);
 uint64_t explorer_nav_metadata_cancel(ExplorerNavRequests *state);
 
 #ifdef __cplusplus

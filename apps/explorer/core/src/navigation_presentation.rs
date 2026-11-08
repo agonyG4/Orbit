@@ -197,6 +197,49 @@ pub unsafe extern "C" fn explorer_nav_search_plan(
     }
 }
 
+#[repr(C)]
+pub struct RefreshPlan {
+    path: ExplorerDirectoryKey,
+    query: ExplorerDirectoryKey,
+    action: u8,
+}
+
+/// # Safety
+/// State must be live and both path inputs readable. Views borrow these inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_refresh_plan(
+    state: *const NavigationPresentation,
+    current: ExplorerDirectoryKey,
+    changed: ExplorerDirectoryKey,
+    from_watcher: bool,
+    remote: bool,
+) -> RefreshPlan {
+    let state = unsafe { &*state };
+    let current = unsafe { current.units() }.unwrap_or_default();
+    if current.is_empty()
+        || (from_watcher
+            && (remote || state.active || unsafe { changed.units() }.ok() != Some(current)))
+    {
+        RefreshPlan {
+            path: view(&[]),
+            query: view(&[]),
+            action: 0,
+        }
+    } else if state.active {
+        RefreshPlan {
+            path: view(&state.root),
+            query: view(&state.query),
+            action: 2,
+        }
+    } else {
+        RefreshPlan {
+            path: view(current),
+            query: view(&[]),
+            action: 1,
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_nav_cover_candidate(
     empty: bool,
@@ -210,6 +253,25 @@ pub extern "C" fn explorer_nav_cover_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watcher_refreshes_only_the_current_local_listing_and_manual_refresh_repeats_search() {
+        let current = [1, 2];
+        let different = [1, 3];
+        let mut state = NavigationPresentation::default();
+        let plan = |state: &NavigationPresentation, changed: &[u16], watcher, remote| unsafe {
+            explorer_nav_refresh_plan(state, view(&current), view(changed), watcher, remote)
+        };
+        assert_eq!(plan(&state, &different, true, false).action, 0);
+        assert_eq!(plan(&state, &current, true, true).action, 0);
+        assert_eq!(plan(&state, &current, true, false).action, 1);
+        state.apply(3, &different, &[4]);
+        assert_eq!(plan(&state, &current, true, false).action, 0);
+        let manual = plan(&state, &[], false, true);
+        assert_eq!(manual.action, 2);
+        assert_eq!(unsafe { manual.path.units() }.unwrap(), &different);
+        assert_eq!(unsafe { manual.query.units() }.unwrap(), &[4]);
+    }
 
     #[test]
     fn listing_refresh_keeps_rows_only_for_a_populated_non_search_view() {

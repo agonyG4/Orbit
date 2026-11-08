@@ -154,6 +154,7 @@ private:
 
     // refreshing: the folder on screen is re-listed in place, so its rows stay until the new listing arrives.
     BackendRequestId startList(QString path, bool refreshing = false);
+    BackendRequestId refresh(const QString &changed, bool fromWatcher);
     BackendRequestId startSearch(QString root, QString query);
     void cancelActiveRequest();
     void cancelVisualMetadata();

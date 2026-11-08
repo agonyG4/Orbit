@@ -483,7 +483,14 @@ int NavigationController::tabIndexById(int id) const
 
 BackendRequestId NavigationController::refreshCurrentFolder()
 {
-    if (m_currentPath.isEmpty()) {
+    return refresh({}, false);
+}
+
+BackendRequestId NavigationController::refresh(const QString &changed, bool fromWatcher)
+{
+    const auto plan = explorer_nav_refresh_plan(m_presentation.get(), nativeString(m_currentPath),
+                                               nativeString(changed), fromWatcher, m_remoteDirectoryActive);
+    if (plan.action == EXPLORER_REFRESH_IGNORE) {
         return 0;
     }
     applyNavigation(EXPLORER_NAV_INVALIDATE_DISPATCH);
@@ -492,10 +499,15 @@ BackendRequestId NavigationController::refreshCurrentFolder()
     cancelActiveRequest();
     if (!self || epoch != m_navigationEpoch)
         return 0;
-    const auto search = explorer_nav_presentation_view(m_presentation.get());
-    if (search.active)
-        return startSearch(qtString(search.root), qtString(search.query));
-    return startList(m_currentPath, true);
+    // Cancelling a request can notify Qt clients. Resolve the dispatch again
+    // before using any views of the presentation state.
+    const auto dispatch = explorer_nav_refresh_plan(m_presentation.get(), nativeString(m_currentPath),
+                                                   {}, false, m_remoteDirectoryActive);
+    if (dispatch.action == EXPLORER_REFRESH_SEARCH)
+        return startSearch(qtString(dispatch.path), qtString(dispatch.query));
+    if (dispatch.action == EXPLORER_REFRESH_LIST)
+        return startList(qtString(dispatch.path), true);
+    return 0;
 }
 
 bool NavigationController::replaceFileModel(const QVariantList &items)
@@ -1073,9 +1085,9 @@ void NavigationController::handleRecentProjectionChanged()
 
 void NavigationController::handleBackendFailure(const BackendError &error)
 {
-    if (const auto visualGeneration = explorer_nav_metadata_finish(m_requests.get(), error.requestId);
-        visualGeneration != 0) {
-        if (visualGeneration == generation() && explorer_nav_metadata_can_dispatch(m_requests.get()))
+    if (const auto visual = explorer_nav_metadata_complete(m_requests.get(), error.requestId, false, {});
+        visual.generation != 0) {
+        if (explorer_nav_metadata_resume(m_requests.get(), visual.generation))
             m_visualMetadataTimer.start();
         return;
     }
@@ -1098,13 +1110,14 @@ void NavigationController::handleUtilityReady(
     BackendRequestId requestId,
     const UtilityResult &result)
 {
-    const auto visualGeneration = explorer_nav_metadata_finish(m_requests.get(), requestId);
+    const auto completion = explorer_nav_metadata_complete(m_requests.get(), requestId, result.ok,
+                                                           nativeString(result.operation));
+    const auto visualGeneration = completion.generation;
     if (visualGeneration == 0)
         return;
 
     const QPointer<NavigationController> self(this);
-    if (visualGeneration == generation() && result.ok
-        && result.operation == QStringLiteral("file-visual-metadata")) {
+    if (completion.apply) {
         const QJsonValue items = result.data.value(QStringLiteral("items"));
         if (items.isArray()) {
             m_model->updateMetadata(items.toArray().toVariantList(), visualGeneration);
@@ -1119,17 +1132,14 @@ void NavigationController::handleUtilityReady(
         }
     }
 
-    if (self && visualGeneration == generation() && explorer_nav_metadata_can_dispatch(m_requests.get())) {
+    if (self && explorer_nav_metadata_resume(m_requests.get(), visualGeneration)) {
         m_visualMetadataTimer.start();
     }
 }
 
 void NavigationController::handleDirectoryChanged(const QString &path)
 {
-    if (path != m_currentPath || searchActive() || m_remoteDirectoryActive) {
-        return;
-    }
-    refreshCurrentFolder();
+    refresh(path, true);
 }
 
 } // namespace Astrea::Explorer::Native::Backend

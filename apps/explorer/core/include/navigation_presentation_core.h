@@ -47,6 +47,19 @@ typedef struct ExplorerSearchPlan {
 enum ExplorerSearchAction { EXPLORER_SEARCH_IGNORE, EXPLORER_SEARCH_RELIST, EXPLORER_SEARCH_DISPATCH };
 ExplorerSearchPlan explorer_nav_search_plan(ExplorerDirectoryKey current, ExplorerDirectoryKey root,
                                              ExplorerDirectoryKey query);
+typedef struct ExplorerNavigationRefreshPlan {
+    ExplorerDirectoryKey path;
+    ExplorerDirectoryKey query;
+    uint8_t action;
+} ExplorerNavigationRefreshPlan;
+enum ExplorerNavigationRefreshAction {
+    EXPLORER_REFRESH_IGNORE,
+    EXPLORER_REFRESH_LIST,
+    EXPLORER_REFRESH_SEARCH,
+};
+/* Views borrow the current path or presentation state until mutation. */
+ExplorerNavigationRefreshPlan explorer_nav_refresh_plan(const ExplorerNavigationPresentation *state,
+    ExplorerDirectoryKey current, ExplorerDirectoryKey changed, bool from_watcher, bool remote);
 bool explorer_nav_cover_candidate(bool empty, bool current, bool cacheable, bool cached);
 #ifdef __cplusplus
 }
