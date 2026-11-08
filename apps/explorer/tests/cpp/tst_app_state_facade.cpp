@@ -1,4 +1,6 @@
 #include <utility>
+#include <algorithm>
+
 #include <functional>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -1071,11 +1073,27 @@ void AppStateFacadeTest::routesRecentOperationsToNativeBoundary()
     QCOMPARE(recent.currentEntries().constFirst().fileName, entry.fileName);
     QCOMPARE(recent.currentEntries().constFirst().fileSize, entry.fileSize);
 
+    const QString missing = directory.filePath(QStringLiteral(".rascunho.ação"));
+    const QString suppliedUrl = QStringLiteral("file:///fixture/custom");
+    facade.recordRecentAccess(missing, false, suppliedUrl);
+    const auto records = recent.currentEntries();
+    QCOMPARE(records.size(), 2);
+    const auto fallback = std::find_if(records.cbegin(), records.cend(), [&](const auto &item) {
+        return item.filePath == missing;
+    });
+    QVERIFY(fallback != records.cend());
+    QCOMPARE(fallback->fileName, QStringLiteral(".rascunho.ação"));
+    QCOMPARE(fallback->fileKind, QStringLiteral("AÇÃO"));
+    QCOMPARE(fallback->fileUrl, QUrl(suppliedUrl));
+    QCOMPARE(fallback->fileSize, -1);
+    QVERIFY(fallback->fileHidden);
+    QVERIFY(!fallback->fileExecutable);
+
     facade.recordRecentAccess(QStringLiteral("recent://"), false, QString());
-    QCOMPARE(recent.currentEntries().size(), 1);
+    QCOMPARE(recent.currentEntries().size(), 2);
     facade.setDialogActive(true);
     facade.recordRecentAccess(QStringLiteral("/fixture/other.txt"), false, QString());
-    QCOMPARE(recent.currentEntries().size(), 1);
+    QCOMPARE(recent.currentEntries().size(), 2);
 }
 
 void AppStateFacadeTest::projectsArchiveCompletionThroughFilesystemActionFinished()

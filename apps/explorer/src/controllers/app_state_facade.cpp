@@ -1372,26 +1372,16 @@ void AppStateFacade::recordRecentAccess(
 
     DirectoryEntry entry;
     if (!m_model->entryForPath(path, &entry)) {
-        const QFileInfo fileInfo(path);
-        entry.fileName = fileInfo.fileName().isEmpty() ? path : fileInfo.fileName();
-        entry.filePath = path;
-        entry.fileUrl = fileUrl.isEmpty() ? QUrl::fromLocalFile(path) : QUrl(fileUrl);
-        entry.fileIsDir = isDirectory;
-        entry.fileExecutable = !isDirectory && fileInfo.isExecutable();
-        entry.fileHidden = entry.fileName.startsWith(QLatin1Char('.'));
-        entry.fileSize = fileInfo.exists() && !isDirectory ? fileInfo.size() : -1;
-        entry.fileModified = fileInfo.exists() ? fileInfo.lastModified() : QDateTime();
-        entry.fileKind = isDirectory
-            ? QStringLiteral("Folder")
-            : fileInfo.suffix().toUpper();
+        entry = RecentStore::accessFallback(path, isDirectory, QUrl(fileUrl));
+    } else {
+        if (entry.fileUrl.isEmpty()) {
+            entry.fileUrl = QUrl(fileUrl);
+            if (entry.fileUrl.isEmpty()) {
+                entry.fileUrl = QUrl::fromLocalFile(path);
+            }
+        }
+        entry.fileIsDir |= isDirectory;
     }
-    if (!fileUrl.isEmpty() && entry.fileUrl.isEmpty()) {
-        entry.fileUrl = QUrl(fileUrl);
-    }
-    if (entry.fileUrl.isEmpty()) {
-        entry.fileUrl = QUrl::fromLocalFile(path);
-    }
-    entry.fileIsDir = isDirectory || entry.fileIsDir;
     m_recentController->recordAccess(entry);
 }
 

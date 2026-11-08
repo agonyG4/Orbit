@@ -76,6 +76,16 @@ pub struct ExplorerRecentRecords {
     views: Vec<ExplorerRecentRecord>,
 }
 
+impl ExplorerRecentRecords {
+    fn into_raw(records: Vec<RecentRecord>) -> *mut Self {
+        let views = records.iter().map(record_view).collect();
+        Box::into_raw(Box::new(Self {
+            _records: records,
+            views,
+        }))
+    }
+}
+
 fn status(f: impl FnOnce() -> Result<(), i32>) -> i32 {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(())) => OK,
@@ -233,16 +243,43 @@ pub unsafe extern "C" fn explorer_recent_load(
             }
         };
         let records = recent::load_sources(&paths, limit, &mut QtPlatform(platform));
-        let views = records.iter().map(record_view).collect();
-        let result = Box::new(ExplorerRecentRecords {
-            _records: records,
-            views,
-        });
-        // SAFETY: transfer ownership to the writable output; strings remain stable in the snapshot.
-        unsafe { *out = Box::into_raw(result) };
+        // SAFETY: transfer ownership to the writable output.
+        unsafe { *out = ExplorerRecentRecords::into_raw(records) };
         Ok(())
     })
 }
+/// # Safety
+/// Input ranges and writable output must follow recent_core.h.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_recent_access_fallback(
+    path: ExplorerCoreString,
+    name: ExplorerCoreString,
+    suffix: ExplorerCoreString,
+    is_dir: bool,
+    executable: bool,
+    size: i64,
+    out: *mut *mut ExplorerRecentRecords,
+) -> i32 {
+    status(|| {
+        if out.is_null() {
+            return Err(INVALID);
+        }
+        // SAFETY: the caller supplies the three readable descriptors and writable output.
+        unsafe {
+            let record = recent::access_fallback(
+                text(&path)?,
+                &text(&name)?,
+                &text(&suffix)?,
+                is_dir,
+                executable,
+                size,
+            );
+            *out = ExplorerRecentRecords::into_raw(vec![record]);
+        }
+        Ok(())
+    })
+}
+
 /// # Safety
 /// Records must be live; views are borrowed until records_free.
 #[unsafe(no_mangle)]

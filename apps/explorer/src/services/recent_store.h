@@ -53,6 +53,8 @@ public:
     int limit() const;
     quint64 persistenceGeneration() const;
 
+    static DirectoryEntry accessFallback(
+        const QString &path, bool isDirectory, const QUrl &url);
     static QVector<RecentRecord> mergeRecords(
         const QVector<RecentRecord> &records,
         int limit);

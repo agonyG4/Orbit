@@ -574,6 +574,35 @@ fn qfileinfo_file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or("")
 }
 
+pub fn access_fallback(
+    path: String,
+    observed_name: &str,
+    observed_suffix: &str,
+    is_dir: bool,
+    executable: bool,
+    size: i64,
+) -> RecentRecord {
+    let file_name = if observed_name.is_empty() {
+        path.clone()
+    } else {
+        observed_name.to_owned()
+    };
+    RecentRecord {
+        hidden: file_name.starts_with('.'),
+        file_name,
+        path,
+        is_dir,
+        executable: !is_dir && executable,
+        size: if is_dir { -1 } else { size },
+        kind: if is_dir {
+            "Folder".into()
+        } else {
+            observed_suffix.to_uppercase()
+        },
+        ..RecentRecord::default()
+    }
+}
+
 fn metadata_record(
     path: &str,
     accessed: i64,

@@ -223,6 +223,22 @@ void RecentStore::recordAccess(const RecentRecord &record) {
     scheduleSave();
 }
 
+DirectoryEntry RecentStore::accessFallback(
+    const QString &path, bool isDirectory, const QUrl &url)
+{
+    const QFileInfo info(path);
+    ExplorerRecentRecords *snapshot = nullptr;
+    requireSuccess(explorer_recent_access_fallback(
+        coreString(path.toUtf8()), coreString(info.fileName().toUtf8()),
+        coreString(info.suffix().toUtf8()), isDirectory, info.isExecutable(),
+        info.exists() ? info.size() : -1, &snapshot));
+    const auto release = qScopeGuard([snapshot] { explorer_recent_records_free(snapshot); });
+    auto entry = qtRecord(explorer_recent_records_view(snapshot).items[0]).entry;
+    if (!url.isEmpty())
+        entry.fileUrl = url;
+    return entry;
+}
+
 QVector<RecentRecord> RecentStore::records() const { return m_records; }
 
 int RecentStore::limit() const { return m_paths.limit; }

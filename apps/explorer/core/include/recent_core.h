@@ -51,6 +51,10 @@ typedef struct ExplorerRecentIndices {
 int32_t explorer_recent_load(ExplorerCoreString finder, ExplorerCoreString launch,
                              ExplorerCoreString xbel, int32_t limit,
                              ExplorerRecentPlatform platform, ExplorerRecentRecords **out);
+int32_t explorer_recent_access_fallback(ExplorerCoreString path, ExplorerCoreString name,
+                                        ExplorerCoreString suffix, bool is_dir,
+                                        bool executable, int64_t size,
+                                        ExplorerRecentRecords **out);
 /* Views remain valid until records_free; snapshots are independent of Qt state. */
 ExplorerRecentRecordList explorer_recent_records_view(const ExplorerRecentRecords *records);
 void explorer_recent_records_free(ExplorerRecentRecords *records);
