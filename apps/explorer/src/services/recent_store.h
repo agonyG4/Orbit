@@ -5,7 +5,6 @@
 #include <memory>
 
 #include <QDateTime>
-#include <QHash>
 #include <QMetaType>
 #include <QObject>
 #include <QString>
@@ -106,7 +105,7 @@ private:
     Dispatch m_dispatch;
     Services::DesktopApplicationCatalog *m_catalog = nullptr;
     QVector<RecentRecord> m_records;
-    QHash<QString, RecentRecord> m_localRecords;
+    QVector<RecentRecord> m_loadOverlay;
     std::unique_ptr<ExplorerRecentState, decltype(&explorer_recent_state_free)> m_core;
     std::optional<PendingSave> m_pendingSave;
 };

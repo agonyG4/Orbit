@@ -155,6 +155,7 @@ void RecentStoreTest::accessDuringLoadPreservesAllLiveEntryMetadata()
     RecentStore store(sourcePaths(finder, {}), nullptr, std::ref(dispatch));
     QSignalSpy ready(&store, &RecentStore::loadReady);
     store.load();
+    store.recordAccess(finderRecord(path, 300));
     RecentRecord live = finderRecord(path, 300);
     live.entry.fileIconNames = {QStringLiteral("custom-live-icon")};
     live.entry.fileRemote = true;

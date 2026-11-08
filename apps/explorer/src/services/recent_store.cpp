@@ -151,7 +151,7 @@ RecentStore::RecentStore(RecentSourcePaths paths, QObject *parent, Dispatch disp
 
 quint64 RecentStore::load() {
     const quint64 requestId = transition(m_core.get(), EXPLORER_RECENT_BEGIN_LOAD).value;
-    m_localRecords.clear();
+    m_loadOverlay.clear();
     const RecentSourcePaths paths = m_paths;
     const Services::DesktopApplicationCatalog::Snapshot catalog =
         m_catalog == nullptr ? Services::DesktopApplicationCatalog::build() : m_catalog->snapshot();
@@ -177,7 +177,7 @@ quint64 RecentStore::load() {
 
 void RecentStore::cancelLoad(quint64 requestId) {
     if (transition(m_core.get(), EXPLORER_RECENT_CANCEL_LOAD, requestId).accepted) {
-        m_localRecords.clear();
+        m_loadOverlay.clear();
     }
 }
 
@@ -192,8 +192,16 @@ void RecentStore::recordAccess(const RecentRecord &record) {
     }
     normalized.entry.fileModified = QDateTime::fromMSecsSinceEpoch(normalized.lastAccessed);
 
-    if (transition(m_core.get(), EXPLORER_RECENT_INSPECT).loading) {
-        m_localRecords.insert(normalized.entry.filePath, normalized);
+    size_t slot = 0;
+    requireSuccess(explorer_recent_overlay_slot(
+        m_core.get(), coreString(normalized.entry.filePath.toUtf8()), &slot));
+    if (slot != 0) {
+        const auto index = qsizetype(slot - 1);
+        if (index == m_loadOverlay.size()) {
+            m_loadOverlay.append(normalized);
+        } else {
+            m_loadOverlay[index] = normalized;
+        }
     }
     QVector<RecentRecord> next = m_records;
     next.append(normalized);
@@ -316,10 +324,8 @@ void RecentStore::acceptLoadedRecords(quint64 requestId, QVector<RecentRecord> r
     if (!transition(m_core.get(), EXPLORER_RECENT_ACCEPT_LOAD, requestId).accepted) {
         return;
     }
-    for (auto it = m_localRecords.cbegin(); it != m_localRecords.cend(); ++it) {
-        records.append(it.value());
-    }
-    m_localRecords.clear();
+    records.append(m_loadOverlay);
+    m_loadOverlay.clear();
     m_records = mergeRecords(records, m_paths.limit);
     emit loadReady(requestId, m_records, workerThreadId);
     emit recordsChanged();

@@ -502,7 +502,6 @@ pub fn merge_indices(inputs: &[(String, i64)], limit: i32) -> Vec<usize> {
     order
 }
 
-/// Serialize the persisted Finder JSON schema. `modified_iso` is aligned by record index.
 fn save_parent(path: &Path) -> &Path {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -572,6 +571,7 @@ pub fn save_finder(path: &Path, records: &[RecentRecord], dates: &[String]) -> i
     Ok(())
 }
 
+/// Serialize the persisted Finder JSON schema. `modified_iso` is aligned by record index.
 pub fn serialize_records(records: &[RecentRecord], modified_iso: &[String]) -> String {
     let values: Vec<Value> = records
         .iter()

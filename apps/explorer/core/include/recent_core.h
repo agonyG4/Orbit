@@ -83,6 +83,10 @@ void explorer_recent_state_free(ExplorerRecentState *state);
  * without invalidating other loads; pending saves coalesce to the newest one. */
 int32_t explorer_recent_transition(ExplorerRecentState *state, int32_t event, uint64_t id,
                                    ExplorerRecentTransition *out);
+/* One-based slot for the latest access to this path during the active load.
+ * Zero means there is no overlay entry to retain. */
+int32_t explorer_recent_overlay_slot(ExplorerRecentState *state, ExplorerCoreString path,
+                                     size_t *slot);
 
 #ifdef __cplusplus
 }

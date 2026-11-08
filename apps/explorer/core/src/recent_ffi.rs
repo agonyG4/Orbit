@@ -5,6 +5,7 @@ use crate::desktop::DesktopApplication;
 use crate::desktop_ffi::{ExplorerDesktopCatalog, strings};
 use crate::recent::{self, Platform, RecentRecord, SourcePaths};
 use crate::{ExplorerCoreBytes, ExplorerCoreString, ExplorerCoreStringList};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -386,6 +387,7 @@ pub unsafe extern "C" fn explorer_recent_save(
 pub struct ExplorerRecentState {
     next_load: u64,
     active_load: u64,
+    load_overlay_slots: HashMap<String, usize>,
     persistence_generation: u64,
     active_save: u64,
     pending_save: u64,
@@ -399,6 +401,14 @@ pub struct ExplorerRecentTransition {
     pub loading: bool,
 }
 impl ExplorerRecentState {
+    fn overlay_slot(&mut self, path: String) -> usize {
+        if self.active_load == 0 || path.is_empty() {
+            return 0;
+        }
+        let next_slot = self.load_overlay_slots.len() + 1;
+        *self.load_overlay_slots.entry(path).or_insert(next_slot)
+    }
+
     fn transition(&mut self, event: i32, id: u64) -> Result<ExplorerRecentTransition, i32> {
         let mut result = ExplorerRecentTransition {
             accepted: true,
@@ -408,12 +418,14 @@ impl ExplorerRecentState {
             0 => {
                 self.next_load = self.next_load.checked_add(1).ok_or(INVALID)?;
                 self.active_load = self.next_load;
+                self.load_overlay_slots.clear();
                 result.value = self.active_load;
             }
             1 | 2 => {
                 result.accepted = id != 0 && id == self.active_load;
                 if result.accepted {
                     self.active_load = 0;
+                    self.load_overlay_slots.clear();
                 }
             }
             3 => {
@@ -480,6 +492,24 @@ pub unsafe extern "C" fn explorer_recent_transition(
     })
 }
 
+/// # Safety
+/// State is live and exclusive, path is readable and out is writable and nonoverlapping.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_recent_overlay_slot(
+    state: *mut ExplorerRecentState,
+    path: ExplorerCoreString,
+    out: *mut usize,
+) -> i32 {
+    status(|| {
+        if state.is_null() || out.is_null() {
+            return Err(INVALID);
+        }
+        // SAFETY: state, input and output are valid for this call.
+        unsafe { *out = (*state).overlay_slot(text(&path)?) };
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,6 +523,22 @@ mod tests {
         assert!(state.transition(1, newest).unwrap().accepted);
         assert!(!state.transition(2, newest).unwrap().accepted);
     }
+    #[test]
+    fn overlay_reuses_paths_and_survives_stale_completion_only() {
+        let mut state = ExplorerRecentState::default();
+        assert_eq!(state.overlay_slot("/a".into()), 0);
+        let old = state.transition(0, 0).unwrap().value;
+        assert_eq!(state.overlay_slot("/b".into()), 1);
+
+        let active = state.transition(0, 0).unwrap().value;
+        assert_eq!(state.overlay_slot("/a".into()), 1);
+        assert_eq!(state.overlay_slot("/b".into()), 2);
+        assert!(!state.transition(2, old).unwrap().accepted);
+        assert_eq!(state.overlay_slot("/b".into()), 2);
+        assert!(state.transition(2, active).unwrap().accepted);
+        assert_eq!(state.overlay_slot("/b".into()), 0);
+    }
+
     #[test]
     fn saves_coalesce_to_newest_pending_generation_and_reject_duplicate_completion() {
         let mut state = ExplorerRecentState::default();
