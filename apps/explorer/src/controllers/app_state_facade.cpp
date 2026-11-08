@@ -13,7 +13,6 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QMimeDatabase>
-#include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
 #include <QVariantMap>
@@ -1993,16 +1992,12 @@ bool AppStateFacade::fileMatchesDialogFilter(
     const QString &fileName,
     bool isDirectory) const
 {
-    struct Context { const QString &name; const QStringList &patterns; };
-    Context context {fileName, m_dialogFilePatterns};
-    const auto match = [](void *opaque, size_t index) {
-        const auto &input = *static_cast<const Context *>(opaque);
-        const QRegularExpression expression(
-            QRegularExpression::wildcardToRegularExpression(input.patterns.at(qsizetype(index))),
-            QRegularExpression::CaseInsensitiveOption);
-        return expression.match(input.name).hasMatch();
-    };
-    return explorer_facade_dialog_matches(isDirectory, size_t(m_dialogFilePatterns.size()), match, &context);
+    QList<ExplorerDirectoryKey> patterns;
+    patterns.reserve(m_dialogFilePatterns.size());
+    for (const auto &pattern : m_dialogFilePatterns)
+        patterns.append(nativeString(pattern));
+    return explorer_facade_dialog_matches(isDirectory, nativeString(fileName),
+                                          patterns.constData(), size_t(patterns.size()));
 }
 
 void AppStateFacade::dropFilePaths(

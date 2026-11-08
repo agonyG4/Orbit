@@ -55,9 +55,8 @@ bool explorer_facade_record_recent(bool has_path, bool recent, bool trash, bool 
 bool explorer_facade_restore_metadata(bool has_row, bool has_metadata);
 enum ExplorerFacadeDropPath { EXPLORER_DROP_NONE, EXPLORER_DROP_LOCAL, EXPLORER_DROP_TEXT };
 uint8_t explorer_facade_drop_path(bool local_url, bool no_scheme, bool has_text);
-typedef bool (*ExplorerDialogMatch)(void *context, size_t index);
-bool explorer_facade_dialog_matches(bool is_directory, size_t count,
-                                    ExplorerDialogMatch matcher, void *context);
+bool explorer_facade_dialog_matches(bool is_directory, ExplorerDirectoryKey name,
+                                    const ExplorerDirectoryKey *patterns, size_t count);
 #ifdef __cplusplus
 }
 #endif

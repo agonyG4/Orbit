@@ -1,5 +1,6 @@
 include(GNUInstallDirs)
 find_program(ASTREA_DBUS_RUN_SESSION dbus-run-session REQUIRED)
+find_library(ASTREA_PCRE2_16_LIBRARY NAMES pcre2-16 REQUIRED)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(ASTREA_EXPLORER_BIN "${CMAKE_BINARY_DIR}/astrea-explorer")
@@ -50,6 +51,14 @@ orbit_add_rust_package(
     PACKAGE explorer_core
     MANIFEST_DIR "${ASTREA_EXPLORER_CORE_ROOT}"
     ARTIFACT "${ASTREA_EXPLORER_CORE_ARTIFACT}")
+
+add_library(astrea_explorer_core_link INTERFACE)
+add_dependencies(astrea_explorer_core_link astrea_explorer_core)
+target_link_libraries(astrea_explorer_core_link INTERFACE
+    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
+    "${ASTREA_PCRE2_16_LIBRARY}"
+    ${CMAKE_DL_LIBS}
+)
 
 add_custom_target(astrea_explorer_rust_components
     DEPENDS
@@ -196,8 +205,7 @@ target_include_directories(astrea_explorer_native_runtime PUBLIC
 
 add_dependencies(astrea_explorer_native_runtime astrea_explorer_core)
 target_link_libraries(astrea_explorer_native_runtime PUBLIC
-    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
-    ${CMAKE_DL_LIBS}
+    astrea_explorer_core_link
     Qt6::Core
     Qt6::Gui
     Qt6::Quick
@@ -245,8 +253,7 @@ target_link_libraries(astrea_explorer_native_operations PUBLIC
     astrea_explorer_native_backend
     astrea_explorer_native_launch
     astrea_explorer_native_clipboard
-    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
-    ${CMAKE_DL_LIBS}
+    astrea_explorer_core_link
 )
 
 target_include_directories(astrea_explorer_native_backend PUBLIC
@@ -259,8 +266,7 @@ add_dependencies(astrea_explorer_native_backend astrea_explorer_core)
 target_link_libraries(astrea_explorer_native_backend PUBLIC
     Qt6::Core
     astrea_explorer_startup_trace
-    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
-    ${CMAKE_DL_LIBS}
+    astrea_explorer_core_link
 )
 
 add_library(astrea_explorer_native_settings STATIC
@@ -276,8 +282,7 @@ target_include_directories(astrea_explorer_native_settings PUBLIC
 add_dependencies(astrea_explorer_native_settings astrea_explorer_core)
 target_link_libraries(astrea_explorer_native_settings PUBLIC
     Qt6::Core
-    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
-    ${CMAKE_DL_LIBS}
+    astrea_explorer_core_link
 )
 
 add_library(astrea_explorer_native_clipboard STATIC
@@ -294,8 +299,7 @@ target_include_directories(astrea_explorer_native_clipboard PUBLIC
 
 add_dependencies(astrea_explorer_native_clipboard astrea_explorer_core)
 target_link_libraries(astrea_explorer_native_clipboard PUBLIC
-    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
-    ${CMAKE_DL_LIBS}
+    astrea_explorer_core_link
     Qt6::Core
     Qt6::Gui
 )
@@ -315,8 +319,7 @@ target_include_directories(astrea_explorer_native_launch PUBLIC
 add_dependencies(astrea_explorer_native_launch astrea_explorer_core)
 target_link_libraries(astrea_explorer_native_launch PUBLIC
     Qt6::Core
-    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
-    ${CMAKE_DL_LIBS}
+    astrea_explorer_core_link
 )
 
 qt_add_executable(astrea-explorer
@@ -452,8 +455,7 @@ target_link_libraries(astrea_explorer_native_recent PUBLIC
     Qt6::Core
     astrea_explorer_native_backend
     astrea_explorer_native_operations
-    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
-    ${CMAKE_DL_LIBS}
+    astrea_explorer_core_link
 )
 
 add_library(astrea_explorer_native_navigation STATIC
@@ -497,8 +499,7 @@ target_link_libraries(astrea_explorer_native_navigation PUBLIC
     astrea_explorer_native_operations
     astrea_explorer_native_recent
     astrea_explorer_native_runtime
-    "${ASTREA_EXPLORER_CORE_ARTIFACT}"
-    ${CMAKE_DL_LIBS}
+    astrea_explorer_core_link
 )
 
 target_link_libraries(astrea-explorer PRIVATE

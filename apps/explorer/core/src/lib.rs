@@ -17,6 +17,7 @@ mod directory_cache_ffi;
 mod directory_index;
 mod directory_index_ffi;
 mod facade_policy;
+mod dialog_filter;
 mod favorite_drag;
 mod favorites;
 mod favorites_ffi;

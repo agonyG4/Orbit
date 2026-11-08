@@ -1,6 +1,7 @@
 #include <utility>
 #include <functional>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -44,6 +45,7 @@ private slots:
     void locksPublicQmlContract();
     void routesAndPersistsFolderPreparationMode();
     void exposesResolverAndDialogCompatibility();
+    void matchesDialogWildcardsLikeQt();
     void propagatesNavigationAndBackendFailure();
     void preservesSelectionAcrossModelRefresh();
     void delegatesQmlModelMutationsToNativeBoundary();
@@ -1106,6 +1108,31 @@ void AppStateFacadeTest::projectsArchiveCompletionThroughFilesystemActionFinishe
         arguments.at(3).toMap().value(QStringLiteral("destination")).toString(),
         QStringLiteral("/tmp/actual-first"));
     QCOMPARE(arguments.at(4).toString(), QString());
+}
+
+void AppStateFacadeTest::matchesDialogWildcardsLikeQt()
+{
+    FacadeFixture fixture;
+    AppStateFacade facade(facadeDependencies(fixture));
+    const QStringList patterns {
+        "*.TXT", "?.txt", "[!a-z]*", "[[:alpha:]]*", "[]a]*", "[^]*]",
+        "[a/b]", "[z-a]", "foo[", "literal.(x)+", "foo\\bar", "a/b*", "",
+    };
+    const QStringList names {
+        "À.TXT", "a.txt", "🌙.txt", "a/b.txt", "1", "Zebra", "]ab", "foo[",
+        "a]", "literal.(x)+", "foo\\bar", "a/b1", "\n", "",
+    };
+    for (const auto &pattern : patterns) {
+        facade.setDialogFilePatterns({pattern});
+        const QRegularExpression reference(
+            QRegularExpression::wildcardToRegularExpression(pattern),
+            QRegularExpression::CaseInsensitiveOption);
+        for (const auto &name : names) {
+            const bool expected = reference.isValid() && reference.match(name).hasMatch();
+            QVERIFY2(facade.fileMatchesDialogFilter(name, false) == expected,
+                     qPrintable(QStringLiteral("pattern=%1 name=%2").arg(pattern, name)));
+        }
+    }
 }
 
 void AppStateFacadeTest::normalizesNetworkAddressBeforeDispatch()

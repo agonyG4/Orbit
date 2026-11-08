@@ -32,6 +32,7 @@ it does not embed Eclipse source paths. Installed Explorer requires the SDK
 shared library to be discoverable by the platform loader. For a nonstandard
 staging prefix, configure an install RPATH or use `LD_LIBRARY_PATH` when testing.
 The CMake build automatically records the discovered library's build RPATH.
+The Explorer core also links the system PCRE2 16-bit library for file chooser filters.
 
 ```sh
 cmake --preset debug

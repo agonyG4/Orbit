@@ -351,22 +351,6 @@ pub extern "C" fn explorer_facade_drop_path(
     }
 }
 
-type DialogMatch = unsafe extern "C" fn(*mut std::ffi::c_void, usize) -> bool;
-
-/// # Safety
-/// The matcher runs synchronously and must not unwind across the ABI.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_facade_dialog_matches(
-    is_directory: bool,
-    count: usize,
-    matcher: Option<DialogMatch>,
-    context: *mut std::ffi::c_void,
-) -> bool {
-    is_directory
-        || count == 0
-        || matcher.is_some_and(|matcher| (0..count).any(|i| unsafe { matcher(context, i) }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
