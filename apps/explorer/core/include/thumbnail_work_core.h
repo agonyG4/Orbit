@@ -57,6 +57,16 @@ bool explorer_thumbnail_sync_image(bool png, int32_t width, int32_t height);
 int64_t explorer_thumbnail_decoded_cost(int64_t bytes);
 bool explorer_thumbnail_preserve(bool same_source, bool missing, uint16_t previous,
                                  uint16_t incoming, bool previous_cached);
+typedef struct ExplorerThumbnailSource {
+    int64_t bytes;
+    bool remote;
+    bool limited;
+    bool directory;
+    bool symlink;
+    bool broken;
+} ExplorerThumbnailSource;
+bool explorer_thumbnail_source_unchanged(ExplorerThumbnailSource current,
+                                        ExplorerThumbnailSource previous, bool same_modified);
 bool explorer_thumbnail_preview_allowed(bool remote, bool directory, bool broken);
 ExplorerBackendBuffer *explorer_thumbnail_decoded_key(ExplorerCoreString url, int64_t bytes,
                                                        int64_t modified, int32_t width, int32_t height);

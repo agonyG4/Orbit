@@ -149,6 +149,8 @@ private:
 
     quint64 generation() const;
     PendingRequest completeRequest(BackendRequestId id, uint8_t kind);
+    bool publishResultRows(const QVector<DirectoryEntry> &entries, quint64 generation);
+    bool finishResult(quint64 generation, const QString &error);
 
     // refreshing: the folder on screen is re-listed in place, so its rows stay until the new listing arrives.
     BackendRequestId startList(QString path, bool refreshing = false);

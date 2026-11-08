@@ -58,6 +58,7 @@ class NavigationControllerTest final : public QObject
     void cachedNavigationIsReadyWithoutCover();
     void cachedEmptyListingIsReadyWhileRevalidating();
     void supersededColdListingDoesNotCompleteNewNavigation();
+    void remoteListingCannotCompleteNavigationStartedByItsSignal();
     void navigationNeedsCoverOnlyForUncachedExistingFolders();
     void refreshKeepsRowsUntilTheNewListingArrives();
     void evictedFolderIsCoveredAndCachedFoldersAreNot();
@@ -1243,6 +1244,35 @@ void NavigationControllerTest::supersededColdListingDoesNotCompleteNewNavigation
     QTRY_VERIFY(navigation.initialContentReady());
     QCOMPARE(model.count(), 1);
     QCOMPARE(model.data(model.index(0, 0), DirectoryModel::FileNameRole).toString(), QStringLiteral("b.txt"));
+}
+
+void NavigationControllerTest::remoteListingCannotCompleteNavigationStartedByItsSignal()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    const auto first = navigation.navigateTo(QStringLiteral("/first"));
+    BackendRequestId second = 0;
+    connect(&navigation, &NavigationController::remoteStateChanged, this, [&] {
+        if (navigation.currentPath() == QStringLiteral("/first")
+            && navigation.remoteDirectoryActive()) {
+            second = navigation.navigateTo(QStringLiteral("/second"));
+        }
+    });
+
+    auto entry = navigationEntry(QStringLiteral("old.txt"), QStringLiteral("/first/old.txt"));
+    entry.fileRemote = true;
+    client.completeList(first, {entry});
+    QTRY_VERIFY(second != 0);
+    QVERIFY(navigation.loading());
+    QVERIFY(!navigation.initialContentReady());
+    QVERIFY(model.paths().isEmpty());
+
+    client.completeList(second, {navigationEntry(QStringLiteral("new.txt"), QStringLiteral("/second/new.txt"))});
+    QTRY_VERIFY(!navigation.loading());
+    QVERIFY(navigation.initialContentReady());
+    QCOMPARE(model.paths(), QVector<QString>{QStringLiteral("/second/new.txt")});
 }
 
 void NavigationControllerTest::navigationNeedsCoverOnlyForUncachedExistingFolders()

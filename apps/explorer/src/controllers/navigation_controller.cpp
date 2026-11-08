@@ -870,9 +870,14 @@ void NavigationController::updateRemoteState(const QVector<DirectoryEntry> &entr
         return;
     }
     m_remoteDirectoryActive = remote;
+    const auto activeGeneration = generation();
+    const QPointer<NavigationController> self(this);
     emit remoteStateChanged();
+    if (!self || generation() != activeGeneration)
+        return;
     syncPreviewGeneration();
-    updateWatcher();
+    if (self && generation() == activeGeneration)
+        updateWatcher();
 }
 
 bool NavigationController::isRemotePath(const QString &path)
@@ -909,6 +914,26 @@ void NavigationController::setLoadError(const QString &error)
     emit loadErrorChanged();
 }
 
+bool NavigationController::publishResultRows(const QVector<DirectoryEntry> &entries, quint64 expected)
+{
+    const QPointer<NavigationController> self(this);
+    updateRemoteState(entries);
+    if (!self || generation() != expected)
+        return false;
+    m_model->applyEntries(entries, expected);
+    return self && generation() == expected;
+}
+
+bool NavigationController::finishResult(quint64 expected, const QString &error)
+{
+    const QPointer<NavigationController> self(this);
+    setLoading(false);
+    if (!self || generation() != expected)
+        return false;
+    setLoadError(error);
+    return self && generation() == expected;
+}
+
 void NavigationController::handleListReady(
     BackendRequestId requestId,
     const QVector<DirectoryEntry> &entries)
@@ -916,10 +941,14 @@ void NavigationController::handleListReady(
     const auto pending = completeRequest(requestId, EXPLORER_NAV_REQUEST_LIST);
     if (pending.generation == 0)
         return;
+    const QPointer<NavigationController> self(this);
+    const auto current = [&] { return self && generation() == pending.generation; };
     Astrea::Explorer::Native::Runtime::StartupTrace::markFirst(
         QStringLiteral("list.first_applied"),
         QStringLiteral("path=%1 entries=%2").arg(pending.path).arg(entries.size()));
     updateRemoteState(entries);
+    if (!current())
+        return;
     QVector<DirectoryEntry> refreshed = entries;
     if (m_remoteDirectoryActive) {
         discardCachedDirectory(directoryCacheKey(pending.path));
@@ -935,11 +964,12 @@ void NavigationController::handleListReady(
         }
         for (auto &entry : refreshed) {
             const auto old = previous.constFind(entry.filePath);
-            const bool sourceUnchanged = old != previous.cend() && !entry.fileRemote
-                && !entry.fileMetadataLimited && entry.fileIsDir == old->fileIsDir
-                && entry.fileIsSymlink == old->fileIsSymlink
-                && entry.fileSymlinkBroken == old->fileSymlinkBroken
-                && entry.fileModified == old->fileModified && entry.fileSize == old->fileSize;
+            const auto source = [](const DirectoryEntry &row) -> ExplorerThumbnailSource {
+                return {row.fileSize, row.fileRemote, row.fileMetadataLimited,
+                        row.fileIsDir, row.fileIsSymlink, row.fileSymlinkBroken};
+            };
+            const bool sourceUnchanged = old != previous.cend() && explorer_thumbnail_source_unchanged(
+                source(entry), source(*old), entry.fileModified == old->fileModified);
             const bool missing = entry.filePreviewUrl.isEmpty();
             const auto oldTier = sourceUnchanged ? previewTierRank(old->filePreviewUrl, old->filePreviewTier) : 0;
             const auto newTier = sourceUnchanged && !missing ? previewTierRank(entry.filePreviewUrl, entry.filePreviewTier) : 0;
@@ -952,11 +982,13 @@ void NavigationController::handleListReady(
     }
     explorer_listing_set_displayed(m_listingCache.get(), displayedKey);
     m_model->applyEntries(std::move(refreshed), pending.generation);
+    if (!current())
+        return;
     Astrea::Explorer::Native::Runtime::StartupTrace::mark(
         QStringLiteral("nav.listing_applied"),
         QStringLiteral("gen=%1 entries=%2").arg(pending.generation).arg(m_model->count()));
-    setLoading(false);
-    setLoadError(QString());
+    if (!finishResult(pending.generation, {}))
+        return;
     if (!initialContentReady()) {
         // The listing already names every entry's icon, so the first screen is complete as soon as it is applied.
         // The first-screen metadata pass follows as a silent refinement (custom icons, emblems, access flags),
@@ -965,7 +997,8 @@ void NavigationController::handleListReady(
         if (rows > 0) {
             requestFileVisualMetadata(0, rows - 1);
         }
-        completeInitialContent(QStringLiteral("listing_icons"));
+        if (current())
+            completeInitialContent(QStringLiteral("listing_icons"));
     }
 }
 
@@ -1005,10 +1038,8 @@ void NavigationController::handleSearchReady(
     const auto pending = completeRequest(requestId, EXPLORER_NAV_REQUEST_SEARCH);
     if (pending.generation == 0)
         return;
-    updateRemoteState(entries);
-    m_model->applyEntries(entries, pending.generation);
-    setLoading(false);
-    setLoadError(QString());
+    if (publishResultRows(entries, pending.generation))
+        finishResult(pending.generation, {});
 }
 
 void NavigationController::handleRecentReady(
@@ -1018,10 +1049,8 @@ void NavigationController::handleRecentReady(
     const auto pending = completeRequest(requestId, EXPLORER_NAV_REQUEST_RECENT);
     if (pending.generation == 0)
         return;
-    updateRemoteState(entries);
-    m_model->applyEntries(entries, pending.generation);
-    setLoading(false);
-    setLoadError(QString());
+    if (publishResultRows(entries, pending.generation))
+        finishResult(pending.generation, {});
 }
 
 void NavigationController::handleRecentFailed(
@@ -1032,10 +1061,8 @@ void NavigationController::handleRecentFailed(
     if (pending.generation == 0)
         return;
     const QVector<DirectoryEntry> entries = m_recentController->currentEntries();
-    updateRemoteState(entries);
-    m_model->applyEntries(entries, pending.generation);
-    setLoading(false);
-    setLoadError(message);
+    if (!publishResultRows(entries, pending.generation) || !finishResult(pending.generation, message))
+        return;
     BackendError error;
     error.code = QStringLiteral("recent_load_failed");
     error.message = message;
@@ -1049,8 +1076,7 @@ void NavigationController::handleRecentProjectionChanged()
         return;
     }
     const QVector<DirectoryEntry> entries = m_recentController->currentEntries();
-    updateRemoteState(entries);
-    m_model->applyEntries(entries, generation());
+    publishResultRows(entries, generation());
 }
 
 void NavigationController::handleBackendFailure(const BackendError &error)
@@ -1069,9 +1095,10 @@ void NavigationController::handleBackendFailure(const BackendError &error)
         discardCachedDirectory(directoryCacheKey(pending.path));
     }
     explorer_listing_set_displayed(m_listingCache.get(), nullptr);
+    const QPointer<NavigationController> self(this);
     m_model->applyEntries({}, pending.generation);
-    setLoading(false);
-    setLoadError(error.message);
+    if (!self || generation() != pending.generation || !finishResult(pending.generation, error.message))
+        return;
     emit navigationFailed(error);
 }
 

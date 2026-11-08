@@ -378,6 +378,31 @@ pub extern "C" fn explorer_thumbnail_preserve(
     same_source && (missing || (previous > incoming && previous_cached))
 }
 
+#[repr(C)]
+pub struct ThumbnailSource {
+    bytes: i64,
+    remote: bool,
+    limited: bool,
+    directory: bool,
+    symlink: bool,
+    broken: bool,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_source_unchanged(
+    current: ThumbnailSource,
+    previous: ThumbnailSource,
+    same_modified: bool,
+) -> bool {
+    !current.remote
+        && !current.limited
+        && same_modified
+        && current.bytes == previous.bytes
+        && current.directory == previous.directory
+        && current.symlink == previous.symlink
+        && current.broken == previous.broken
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_thumbnail_preview_allowed(
     remote: bool,
