@@ -24,13 +24,14 @@ extern "C"
      * SELECT: path/target + current selected entry, if present.
      * RETRY: current saved viewport entries + selected entry.
      * DISPATCH: current queued entries; reserves a batch before returning it.
-     * TAKE: ticket; detaches the completed batch (unknown ticket is a no-op).
+     * TAKE: request_id; detaches the completed batch (unknown request is a no-op).
      * ITEM: detached batch snapshot, path/version/status/url/tier/retry fields
      *       and current row. ACK: ITEM snapshot, flag(model update succeeded)
      *       and row refreshed after Qt callbacks. RESUME schedules pending work.
      * STATE reads flags only. CONTEXT also returns saved range/selection/queue.
      * now is Unix milliseconds supplied by Qt. Every successful apply transfers
-     * an owned snapshot; free it once after all borrowed views expire. */
+     * an owned snapshot; free it once after all borrowed views expire. TAKE
+     * returns null for an unknown or already completed request. */
     enum ExplorerPreviewOperation
     {
         EXPLORER_PREVIEW_STATE,
@@ -48,7 +49,7 @@ extern "C"
     };
     typedef struct ExplorerPreviewInput
     {
-        uint64_t generation, ticket;
+        uint64_t generation, request_id;
         int64_t now;
         int32_t first, last, target;
         bool flag;
@@ -77,6 +78,8 @@ extern "C"
     int32_t explorer_preview_direct_image(ExplorerCoreString path, bool* out);
     ExplorerPreview* explorer_preview_new(void);
     void explorer_preview_free(ExplorerPreview* state);
+    /* Bind a reserved batch ticket to the backend ID before queued completion. */
+    int32_t explorer_preview_bind_request(ExplorerPreview* state, uint64_t request_id, uint64_t ticket);
     int32_t explorer_preview_apply(ExplorerPreview* state, int32_t operation,
         const ExplorerPreviewInput* input, ExplorerPreviewSnapshot** out);
     ExplorerPreviewView explorer_preview_view(const ExplorerPreviewSnapshot* snapshot);

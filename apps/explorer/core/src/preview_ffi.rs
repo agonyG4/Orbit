@@ -22,7 +22,7 @@ pub struct ExplorerPreviewEntry {
 #[repr(C)]
 pub struct ExplorerPreviewInput {
     generation: u64,
-    ticket: u64,
+    request_id: u64,
     now: i64,
     first: i32,
     last: i32,
@@ -137,6 +137,24 @@ pub unsafe extern "C" fn explorer_preview_free(state: *mut ExplorerPreview) {
     }
 }
 /// # Safety
+/// State must be live and exclusively accessible on the owning UI thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_preview_bind_request(
+    state: *mut ExplorerPreview,
+    request_id: u64,
+    ticket: u64,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: a non-null state is live and exclusively accessible.
+        let Some(state) = (unsafe { state.as_mut() }) else {
+            return 1;
+        };
+        state.0.bind_request(request_id, ticket);
+        0
+    }))
+    .unwrap_or(2)
+}
+/// # Safety
 /// Live exclusive state, readable inputs/snapshots, separate writable output. See preview_core.h.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_preview_apply(
@@ -201,7 +219,7 @@ pub unsafe extern "C" fn explorer_preview_apply(
                 Timers::default()
             }
             8 => {
-                result_batch = state.take(p.ticket);
+                result_batch = state.take_request(p.request_id);
                 Timers::default()
             }
             9 => state.resume(),
@@ -242,6 +260,11 @@ pub unsafe extern "C" fn explorer_preview_apply(
             }
             _ => return Err(1),
         };
+        if operation == 8 && result_batch.is_none() {
+            // SAFETY: output is writable and separate from the inputs.
+            unsafe { *out = ptr::null_mut() };
+            return Ok(());
+        }
         let paths = if let Some(b) = &result_batch {
             b.intents.iter().map(|i| i.path.clone()).collect()
         } else if operation == 1 {
@@ -277,7 +300,7 @@ pub unsafe extern "C" fn explorer_preview_apply(
     }
 }
 /// # Safety
-/// Snapshot is live for the entire use of its returned views.
+/// Snapshot is null or live for the entire use of its returned views.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_preview_view(
     snapshot: *const ExplorerPreviewSnapshot,
@@ -374,7 +397,7 @@ mod tests {
     fn parameters() -> ExplorerPreviewInput {
         ExplorerPreviewInput {
             generation: 0,
-            ticket: 0,
+            request_id: 0,
             now: 0,
             first: 0,
             last: -1,
@@ -495,9 +518,18 @@ mod tests {
             assert!(view.has_batch);
             assert_eq!(view.paths.len, 1);
             let mut p = parameters();
-            p.ticket = view.ticket;
+            assert_eq!(explorer_preview_bind_request(state, 40, view.ticket), 0);
+            p.request_id = 39;
+            let unrelated = apply(state, 8, &p);
+            assert!(!explorer_preview_view(unrelated).has_batch);
+            explorer_preview_snapshot_free(unrelated);
+
+            p.request_id = 40;
             let batch = apply(state, 8, &p);
             assert!(explorer_preview_view(batch).has_batch);
+            let duplicate = apply(state, 8, &p);
+            assert!(!explorer_preview_view(duplicate).has_batch);
+            explorer_preview_snapshot_free(duplicate);
             explorer_preview_free(state);
             assert_eq!(
                 input(&explorer_preview_view(context).selected_path).unwrap(),

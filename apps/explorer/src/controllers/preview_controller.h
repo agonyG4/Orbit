@@ -3,7 +3,6 @@
 #include "backend/rust_backend_client.h"
 #include "models/directory_model.h"
 #include "preview_core.h"
-#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QTimer>
@@ -35,7 +34,7 @@ private slots:
     void handleBackendFailure(const BackendError& error);
 
 private:
-    using Snapshot = std::shared_ptr<ExplorerPreviewSnapshot>;
+    using Snapshot = std::unique_ptr<ExplorerPreviewSnapshot, decltype(&explorer_preview_snapshot_free)>;
     Snapshot run(int operation, ExplorerPreviewInput input = { }) const;
     void applyTimers(const Snapshot& snapshot);
     QVector<DirectoryEntry> visibleEntries(int first, int last) const;
@@ -47,7 +46,5 @@ private:
     QTimer m_dispatchTimer;
     QTimer m_deferredRetryTimer;
     ExplorerPreview* m_core = nullptr;
-    // Transport IDs are Qt/backend plumbing; scheduling state and batches live in Rust.
-    QHash<BackendRequestId, quint64> m_requests;
 };
 } // namespace Astrea::Explorer::Native::Backend

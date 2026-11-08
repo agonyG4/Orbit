@@ -85,6 +85,7 @@ pub struct Preview {
     pub selected_path: String,
     pub visible: Option<(i32, i32, i32)>,
     in_flight: HashMap<u64, Batch>,
+    request_tickets: HashMap<u64, u64>,
     applied: HashMap<String, Applied>,
     blocked: HashMap<String, String>,
     deferred: HashMap<String, Deferred>,
@@ -102,6 +103,7 @@ impl Default for Preview {
             selected_path: String::new(),
             visible: None,
             in_flight: HashMap::new(),
+            request_tickets: HashMap::new(),
             applied: HashMap::new(),
             blocked: HashMap::new(),
             deferred: HashMap::new(),
@@ -375,7 +377,16 @@ impl Preview {
         self.in_flight.insert(batch.ticket, batch.clone());
         Some(batch)
     }
-    pub fn take(&mut self, ticket: u64) -> Option<Batch> {
+    pub fn bind_request(&mut self, request_id: u64, ticket: u64) {
+        if self.in_flight.contains_key(&ticket) {
+            self.request_tickets.insert(request_id, ticket);
+        }
+    }
+    pub fn take_request(&mut self, request_id: u64) -> Option<Batch> {
+        let ticket = self.request_tickets.remove(&request_id)?;
+        self.take(ticket)
+    }
+    fn take(&mut self, ticket: u64) -> Option<Batch> {
         self.in_flight.remove(&ticket)
     }
     pub fn resume(&self) -> Timers {

@@ -239,19 +239,18 @@ void PreviewController::dispatchQueued()
     for (size_t index = 0; index < batch.paths.len; ++index)
         request.arguments.append(string(batch.paths.items[index]));
     const auto requestId = m_client->utility(request);
-    m_requests.insert(requestId, batch.ticket);
+    const auto status = explorer_preview_bind_request(m_core, requestId, batch.ticket);
+    if (status != EXPLORER_CORE_OK)
+        qFatal("Explorer preview request binding failed: %d", status);
 }
 void PreviewController::handleUtilityReady(BackendRequestId requestId, const UtilityResult& result)
 {
-    const auto found = m_requests.find(requestId);
-    if (found == m_requests.end())
-        return;
     ExplorerPreviewInput input { };
-    input.ticket = found.value();
-    m_requests.erase(found);
+    input.request_id = requestId;
     const auto batch = run(EXPLORER_PREVIEW_TAKE, input);
-    if (explorer_preview_view(batch.get()).has_batch
-        && result.operation == QStringLiteral("thumbnail-batch"))
+    if (!batch)
+        return;
+    if (result.operation == QStringLiteral("thumbnail-batch"))
     {
         const auto items = result.data.value(QStringLiteral("items")).toArray();
         for (const auto& value : items)
@@ -262,14 +261,11 @@ void PreviewController::handleUtilityReady(BackendRequestId requestId, const Uti
 }
 void PreviewController::handleBackendFailure(const BackendError& error)
 {
-    const auto found = m_requests.find(error.requestId);
-    if (found == m_requests.end())
-        return;
     ExplorerPreviewInput input { };
-    input.ticket = found.value();
-    m_requests.erase(found);
-    run(EXPLORER_PREVIEW_TAKE, input);
-    applyTimers(run(EXPLORER_PREVIEW_RESUME));
+    input.request_id = error.requestId;
+    const auto batch = run(EXPLORER_PREVIEW_TAKE, input);
+    if (batch)
+        applyTimers(run(EXPLORER_PREVIEW_RESUME));
 }
 void PreviewController::applyBatchItem(const Snapshot& batch, const QJsonObject& item)
 {
