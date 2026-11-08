@@ -1,5 +1,8 @@
 #include "services/recent_store.h"
 
+#include "services/desktop_core_bridge.h"
+#include "services/desktop_file_id.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
@@ -36,30 +39,8 @@ ExplorerRecentTransition transition(ExplorerRecentState *state, int event, quint
 }
 
 struct QtRecentPlatform {
-    const Services::DesktopApplicationCatalog::Snapshot &catalog;
-    QByteArray desktopPath, desktopName, desktopIcon, localPath;
+    QByteArray localPath;
 
-    static int32_t resolveDesktop(void *context, ExplorerCoreString id,
-                                  ExplorerCoreStringList arguments, ExplorerRecentDesktop *out) {
-        auto &self = *static_cast<QtRecentPlatform *>(context);
-        QString lookup = qtString(id);
-        for (size_t index = 0; index < arguments.len; ++index) {
-            const QString argument = qtString(arguments.items[index]);
-            if (argument.endsWith(QStringLiteral(".desktop")) && QFileInfo(argument).isFile()) {
-                lookup = argument;
-                break;
-            }
-        }
-        const auto application = Services::DesktopApplicationCatalog::resolve(lookup, self.catalog);
-        if (application.desktopFile.isEmpty())
-            return EXPLORER_CORE_INVALID_INPUT;
-        self.desktopPath = application.desktopFile.toUtf8();
-        self.desktopName = application.name.toUtf8();
-        self.desktopIcon = application.icon.toUtf8();
-        *out = {coreString(self.desktopPath), coreString(self.desktopName),
-                coreString(self.desktopIcon)};
-        return EXPLORER_CORE_OK;
-    }
     static int32_t toLocalPath(void *context, ExplorerCoreString value, ExplorerCoreString *out) {
         auto &self = *static_cast<QtRecentPlatform *>(context);
         const QUrl url(qtString(value));
@@ -253,12 +234,15 @@ RecentStore::loadSources(const RecentSourcePaths &paths,
     const QByteArray finder = paths.finderPath.toUtf8();
     const QByteArray launch = paths.launchHistoryPath.toUtf8();
     const QByteArray xbel = paths.xbelPath.toUtf8();
-    QtRecentPlatform platform{catalog, {}, {}, {}, {}};
-    ExplorerRecentPlatform callbacks{&platform, &QtRecentPlatform::resolveDesktop,
-                                     &QtRecentPlatform::toLocalPath, &QtRecentPlatform::timestamp};
+    const auto desktopCatalog = Services::CoreBridge::importCatalog(catalog);
+    const Services::CoreBridge::Strings roots(Services::DesktopFileId::applicationRoots());
+    QtRecentPlatform platform;
+    const ExplorerRecentPlatform callbacks{
+        &platform, &QtRecentPlatform::toLocalPath, &QtRecentPlatform::timestamp};
     ExplorerRecentRecords *snapshot = nullptr;
     requireSuccess(explorer_recent_load(coreString(finder), coreString(launch), coreString(xbel),
-                                        paths.limit, callbacks, &snapshot));
+                                        paths.limit, callbacks, desktopCatalog.get(), roots.view(),
+                                        &snapshot));
     const auto release = qScopeGuard([snapshot] { explorer_recent_records_free(snapshot); });
     const auto view = explorer_recent_records_view(snapshot);
     QVector<RecentRecord> result;

@@ -47,6 +47,11 @@ pub struct ExplorerDesktopCatalog {
     _mime_views: Vec<Vec<ExplorerCoreString>>,
     views: Vec<ExplorerDesktopApplication>,
 }
+impl ExplorerDesktopCatalog {
+    pub(crate) fn resolve(&self, id: &str, roots: &[String]) -> DesktopApplication {
+        desktop::resolve(id, &self.applications, roots)
+    }
+}
 pub struct ExplorerDesktopStrings {
     _values: Vec<String>,
     views: Vec<ExplorerCoreString>,
@@ -96,7 +101,7 @@ unsafe fn text(value: &ExplorerCoreString) -> Result<String, i32> {
         .map(str::to_owned)
         .map_err(|_| INVALID)
 }
-unsafe fn strings(value: &ExplorerCoreStringList) -> Result<Vec<String>, i32> {
+pub(crate) unsafe fn strings(value: &ExplorerCoreStringList) -> Result<Vec<String>, i32> {
     // SAFETY: caller provides all descriptors and each byte range.
     unsafe { array(value.items, value.len) }?
         .iter()
@@ -263,7 +268,7 @@ pub unsafe extern "C" fn explorer_desktop_resolve(
         let (id, roots) = unsafe { (text(&id)?, strings(&roots)?) };
         // SAFETY: catalog is immutable and alive for the entire call.
         let input = unsafe { &*input };
-        let mut resolved = desktop::resolve(&id, &input.applications, &roots);
+        let mut resolved = input.resolve(&id, &roots);
         if let Some(index) = input
             .applications
             .iter()

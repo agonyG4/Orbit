@@ -1,7 +1,7 @@
 #ifndef ASTREA_EXPLORER_RECENT_CORE_H
 #define ASTREA_EXPLORER_RECENT_CORE_H
 
-#include "explorer_core.h"
+#include "desktop_core.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,17 +19,10 @@ typedef struct ExplorerRecentRecord {
     bool is_dir, executable, hidden, has_modified, has_file_url, has_preview_url, native_preview;
 } ExplorerRecentRecord;
 
-typedef struct ExplorerRecentDesktop {
-    ExplorerCoreString path, name, icon;
-} ExplorerRecentDesktop;
-
-/* Callback outputs are borrowed until the next invocation of that callback or
- * the end of load. Rust copies them immediately. INVALID_INPUT means no match.
- * The context is borrowed synchronously; no Rust task retains it after load. */
+/* Callback string output is borrowed until the next invocation or the end
+ * of load. The callback context and desktop catalog are borrowed synchronously. */
 typedef struct ExplorerRecentPlatform {
     void *context;
-    int32_t (*resolve_desktop)(void *, ExplorerCoreString, ExplorerCoreStringList,
-                               ExplorerRecentDesktop *);
     int32_t (*local_path)(void *, ExplorerCoreString, ExplorerCoreString *);
     int64_t (*timestamp)(void *, ExplorerCoreString);
 } ExplorerRecentPlatform;
@@ -50,7 +43,8 @@ typedef struct ExplorerRecentIndices {
 
 int32_t explorer_recent_load(ExplorerCoreString finder, ExplorerCoreString launch,
                              ExplorerCoreString xbel, int32_t limit,
-                             ExplorerRecentPlatform platform, ExplorerRecentRecords **out);
+                             ExplorerRecentPlatform platform, const ExplorerDesktopCatalog *catalog,
+                             ExplorerCoreStringList roots, ExplorerRecentRecords **out);
 int32_t explorer_recent_access_fallback(ExplorerCoreString path, ExplorerCoreString name,
                                         ExplorerCoreString suffix, bool is_dir,
                                         bool executable, int64_t size,

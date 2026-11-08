@@ -1,7 +1,9 @@
 //! Synchronous, owned Recent batches and Qt lifecycle transitions.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::recent::{self, DesktopApplication, Platform, RecentRecord, SourcePaths};
+use crate::desktop::DesktopApplication;
+use crate::desktop_ffi::{ExplorerDesktopCatalog, strings};
+use crate::recent::{self, Platform, RecentRecord, SourcePaths};
 use crate::{ExplorerCoreBytes, ExplorerCoreString, ExplorerCoreStringList};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -33,22 +35,8 @@ pub struct ExplorerRecentRecord {
     pub native_preview: bool,
 }
 #[repr(C)]
-pub struct ExplorerRecentDesktop {
-    pub path: ExplorerCoreString,
-    pub name: ExplorerCoreString,
-    pub icon: ExplorerCoreString,
-}
-#[repr(C)]
 pub struct ExplorerRecentPlatform {
     pub context: *mut c_void,
-    pub resolve_desktop: Option<
-        unsafe extern "C" fn(
-            *mut c_void,
-            ExplorerCoreString,
-            ExplorerCoreStringList,
-            *mut ExplorerRecentDesktop,
-        ) -> i32,
-    >,
     pub local_path: Option<
         unsafe extern "C" fn(*mut c_void, ExplorerCoreString, *mut ExplorerCoreString) -> i32,
     >,
@@ -167,54 +155,31 @@ unsafe fn read_record(record: &ExplorerRecentRecord) -> Result<RecentRecord, i32
     }
 }
 
-struct QtPlatform(ExplorerRecentPlatform);
-impl Platform for QtPlatform {
-    fn resolve_desktop(&mut self, id: &str, argv: &[String]) -> Option<DesktopApplication> {
-        let callback = self.0.resolve_desktop?;
-        let arguments: Vec<_> = argv.iter().map(|argument| view(argument)).collect();
-        let mut result = ExplorerRecentDesktop {
-            path: view(""),
-            name: view(""),
-            icon: view(""),
-        };
-        // SAFETY: load requires synchronous nonthrowing callbacks and keeps context alive.
-        if unsafe {
-            callback(
-                self.0.context,
-                view(id),
-                ExplorerCoreStringList {
-                    items: arguments.as_ptr(),
-                    len: arguments.len(),
-                },
-                &mut result,
-            )
-        } != OK
-        {
-            return None;
-        }
-        // SAFETY: callback result ranges remain live until its next invocation; copy now.
-        unsafe {
-            Some(DesktopApplication {
-                path: text(&result.path).ok()?,
-                name: text(&result.name).ok()?,
-                icon: text(&result.icon).ok()?,
-            })
-        }
+struct QtPlatform<'a> {
+    callbacks: ExplorerRecentPlatform,
+    catalog: &'a ExplorerDesktopCatalog,
+    roots: Vec<String>,
+}
+
+impl Platform for QtPlatform<'_> {
+    fn resolve_desktop(&mut self, id: &str) -> Option<DesktopApplication> {
+        let application = self.catalog.resolve(id, &self.roots);
+        (!application.path.is_empty()).then_some(application)
     }
     fn local_path(&mut self, url: &str) -> Option<String> {
-        let callback = self.0.local_path?;
+        let callback = self.callbacks.local_path?;
         let mut result = view("");
         // SAFETY: context is live and output writable; callback promises its returned range.
-        if unsafe { callback(self.0.context, view(url), &mut result) } != OK {
+        if unsafe { callback(self.callbacks.context, view(url), &mut result) } != OK {
             return None;
         }
         // SAFETY: copy callback-owned output before the next invocation.
         unsafe { text(&result).ok() }
     }
     fn timestamp(&mut self, value: &str) -> i64 {
-        self.0.timestamp.map_or(0, |callback| {
+        self.callbacks.timestamp.map_or(0, |callback| {
             // SAFETY: load keeps callback context alive; string is borrowed only for this call.
-            unsafe { callback(self.0.context, view(value)) }
+            unsafe { callback(self.callbacks.context, view(value)) }
         })
     }
 }
@@ -227,11 +192,13 @@ pub unsafe extern "C" fn explorer_recent_load(
     launch: ExplorerCoreString,
     xbel: ExplorerCoreString,
     limit: i32,
-    platform: ExplorerRecentPlatform,
+    callbacks: ExplorerRecentPlatform,
+    catalog: *const ExplorerDesktopCatalog,
+    roots: ExplorerCoreStringList,
     out: *mut *mut ExplorerRecentRecords,
 ) -> i32 {
     status(|| {
-        if out.is_null() {
+        if out.is_null() || catalog.is_null() {
             return Err(INVALID);
         }
         // SAFETY: all ranges and output are guaranteed by the caller.
@@ -242,7 +209,15 @@ pub unsafe extern "C" fn explorer_recent_load(
                 xbel: text(&xbel)?,
             }
         };
-        let records = recent::load_sources(&paths, limit, &mut QtPlatform(platform));
+        // SAFETY: the catalog and roots are borrowed synchronously for this load.
+        let mut platform = unsafe {
+            QtPlatform {
+                callbacks,
+                catalog: &*catalog,
+                roots: strings(&roots)?,
+            }
+        };
+        let records = recent::load_sources(&paths, limit, &mut platform);
         // SAFETY: transfer ownership to the writable output.
         unsafe { *out = ExplorerRecentRecords::into_raw(records) };
         Ok(())

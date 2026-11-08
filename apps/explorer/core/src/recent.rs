@@ -1,3 +1,5 @@
+use crate::desktop::DesktopApplication;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,7 +33,7 @@ mod tests {
     #[derive(Default)]
     struct TestPlatform;
     impl Platform for TestPlatform {
-        fn resolve_desktop(&mut self, _id: &str, _argv: &[String]) -> Option<DesktopApplication> {
+        fn resolve_desktop(&mut self, _id: &str) -> Option<DesktopApplication> {
             None
         }
         fn local_path(&mut self, url: &str) -> Option<String> {
@@ -417,15 +419,8 @@ pub struct RecentRecord {
     pub source: String,
 }
 
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
-pub struct DesktopApplication {
-    pub path: String,
-    pub name: String,
-    pub icon: String,
-}
-
 pub trait Platform {
-    fn resolve_desktop(&mut self, id: &str, argv: &[String]) -> Option<DesktopApplication>;
+    fn resolve_desktop(&mut self, id: &str) -> Option<DesktopApplication>;
     fn local_path(&mut self, url: &str) -> Option<String>;
     fn timestamp(&mut self, text: &str) -> i64;
 }
@@ -891,15 +886,15 @@ fn launch_record(
     match kind {
         "file" => metadata_record(string(object, "target"), timestamp, "launch", None),
         "desktop" => {
-            let argv: Vec<String> = object
+            let lookup = object
                 .get("argv")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
-            let desktop = platform.resolve_desktop(string(object, "target"), &argv)?;
+                .find(|argument| argument.ends_with(".desktop") && Path::new(argument).is_file())
+                .unwrap_or_else(|| string(object, "target"));
+            let desktop = platform.resolve_desktop(lookup)?;
             let mut record =
                 metadata_record(&desktop.path, timestamp, "launch", Some("Aplicativo"))?;
             record.file_name = desktop.name;
