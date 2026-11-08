@@ -31,7 +31,12 @@ ExplorerNavigationPresentationView explorer_nav_presentation_view(const Explorer
 uint8_t explorer_nav_search_apply(ExplorerNavigationPresentation *state, uint8_t operation,
                                   ExplorerDirectoryKey root, ExplorerDirectoryKey query);
 bool explorer_nav_set_ready(ExplorerNavigationPresentation *state, bool ready);
-uint8_t explorer_nav_listing_readiness(bool cached, bool refreshing);
+typedef struct ExplorerNavigationListingPlan {
+    uint8_t readiness;
+    bool recent;
+} ExplorerNavigationListingPlan;
+ExplorerNavigationListingPlan explorer_nav_listing_plan(ExplorerDirectoryKey path, bool cached,
+                                                         bool refreshing, bool has_rows, bool searching);
 int32_t explorer_nav_first_screen_rows(bool ready, int32_t rows);
 
 typedef struct ExplorerSearchPlan {

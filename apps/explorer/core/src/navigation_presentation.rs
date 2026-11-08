@@ -113,15 +113,32 @@ pub unsafe extern "C" fn explorer_nav_set_ready(
     std::mem::replace(&mut unsafe { &mut *state }.ready, ready) != ready
 }
 
+#[repr(C)]
+pub struct ListingPlan {
+    readiness: u8,
+    recent: bool,
+}
+
+/// # Safety
+/// Path must refer to readable UTF-16 code units for the call.
 #[unsafe(no_mangle)]
-pub extern "C" fn explorer_nav_listing_readiness(cached: bool, refreshing: bool) -> u8 {
-    if cached {
+pub unsafe extern "C" fn explorer_nav_listing_plan(
+    path: ExplorerDirectoryKey,
+    cached: bool,
+    refreshing: bool,
+    has_rows: bool,
+    searching: bool,
+) -> ListingPlan {
+    let readiness = if cached {
         2
-    } else if refreshing {
+    } else if refreshing && has_rows && !searching {
         1
     } else {
         0
-    }
+    };
+    let recent = unsafe { path.units() }
+        .is_ok_and(|path| path.iter().copied().eq("recent://".encode_utf16()));
+    ListingPlan { readiness, recent }
 }
 
 #[unsafe(no_mangle)]
@@ -193,6 +210,19 @@ pub extern "C" fn explorer_nav_cover_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listing_refresh_keeps_rows_only_for_a_populated_non_search_view() {
+        let path: Vec<_> = "recent://".encode_utf16().collect();
+        let plan = |cached, has_rows, searching| unsafe {
+            explorer_nav_listing_plan(view(&path), cached, true, has_rows, searching)
+        };
+        assert_eq!(plan(false, false, false).readiness, 0);
+        assert_eq!(plan(false, true, true).readiness, 0);
+        assert_eq!(plan(false, true, false).readiness, 1);
+        assert_eq!(plan(true, true, true).readiness, 2);
+        assert!(plan(true, true, true).recent);
+    }
 
     #[test]
     fn hiding_search_clears_active_state_and_reports_legacy_notifications() {

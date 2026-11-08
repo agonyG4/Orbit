@@ -586,7 +586,8 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
     const auto superseded = [&] { return !self || epoch != m_navigationEpoch; };
     // Refreshing the folder on screen keeps its rows until the new listing arrives; it never blanks
     // the view.
-    refreshing = refreshing && m_model->count() > 0 && !searchActive();
+    const bool hadRows = m_model->count() > 0;
+    const bool wasSearching = searchActive();
     rememberDisplayedDirectory();
     explorer_listing_set_displayed(m_listingCache.get(), nullptr);
     cancelVisualMetadata();
@@ -595,7 +596,10 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
     const quint64 generation = explorer_nav_requests_begin(m_requests.get());
     const auto cacheKey = directoryCacheKey(path);
     const auto slot = explorer_listing_peek(m_listingCache.get(), cacheKey.get());
-    const bool cached = slot != 0;
+    const auto plan = explorer_nav_listing_plan(nativeString(path), slot != 0, refreshing,
+                                                hadRows, wasSearching);
+    const auto readiness = plan.readiness;
+    const bool cached = readiness == EXPLORER_NAV_CACHED;
     // Keep a Qt snapshot across signals; a slot can be reused after eviction.
     QVector<DirectoryEntry> cachedRows;
     if (cached) {
@@ -606,7 +610,6 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
     }
     // Readiness is per navigation: a cold folder must earn its first screen again, a cached or
     // refreshed one already has its rows on screen.
-    const auto readiness = explorer_nav_listing_readiness(cached, refreshing);
     setInitialContentReady(readiness != EXPLORER_NAV_COLD,
                            readiness == EXPLORER_NAV_CACHED ? QStringLiteral("cached")
                          : readiness == EXPLORER_NAV_REFRESHING ? QStringLiteral("refresh")
@@ -632,7 +635,7 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
     if (superseded())
         return 0;
 
-    if (path == QStringLiteral("recent://")) {
+    if (plan.recent) {
         if (m_recentController == nullptr) {
             m_model->applyEntries({}, generation);
             if (superseded())
@@ -684,7 +687,7 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
         Astrea::Explorer::Native::Runtime::StartupTrace::mark(
             QStringLiteral("nav.cached_entries_applied"),
             QStringLiteral("gen=%1 entries=%2").arg(generation).arg(m_model->count()));
-    } else if (refreshing) {
+    } else if (readiness == EXPLORER_NAV_REFRESHING) {
         Astrea::Explorer::Native::Runtime::StartupTrace::mark(
             QStringLiteral("nav.refresh_keeps_rows"),
             QStringLiteral("gen=%1 rows=%2").arg(generation).arg(m_model->count()));
