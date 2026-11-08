@@ -37,8 +37,16 @@ ExplorerNavContentView explorer_nav_content_view(const ExplorerNavContent *conte
 void explorer_nav_content_free(ExplorerNavContent *content);
 
 void explorer_nav_metadata_clear_queue(ExplorerNavRequests *state);
+typedef struct ExplorerNavMetadataRange {
+    int32_t first;
+    int32_t end;
+} ExplorerNavMetadataRange;
+ExplorerNavMetadataRange explorer_nav_metadata_range(bool has_path, bool remote, int32_t rows,
+                                                      int32_t first, int32_t last);
+bool explorer_nav_metadata_eligible(bool remote, bool limited, bool local_file, bool ready);
 void explorer_nav_metadata_offer(ExplorerNavRequests *state, ExplorerDirectoryKey path, size_t bytes);
-bool explorer_nav_metadata_has_queue(const ExplorerNavRequests *state);
+/* -2 leaves the timer alone, -1 stops it, otherwise restart at the returned delay. */
+int32_t explorer_nav_metadata_delay(const ExplorerNavRequests *state, bool initial_ready);
 bool explorer_nav_metadata_can_dispatch(const ExplorerNavRequests *state);
 ExplorerNavMetadata *explorer_nav_metadata_reserve(ExplorerNavRequests *state, bool remote);
 uint64_t explorer_nav_metadata_token(const ExplorerNavMetadata *batch);

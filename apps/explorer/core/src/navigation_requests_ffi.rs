@@ -133,6 +133,38 @@ pub unsafe extern "C" fn explorer_nav_metadata_clear_queue(state: *mut Requests)
     unsafe { &mut *state }.clear_queue();
 }
 
+#[repr(C)]
+pub struct MetadataRange {
+    first: i32,
+    end: i32,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_nav_metadata_range(
+    has_path: bool,
+    remote: bool,
+    rows: i32,
+    first: i32,
+    last: i32,
+) -> MetadataRange {
+    if !has_path || remote || rows <= 0 {
+        return MetadataRange { first: 0, end: 0 };
+    }
+    let first = first.max(0).min(rows);
+    let end = last.saturating_add(1).clamp(first, rows);
+    MetadataRange { first, end }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_nav_metadata_eligible(
+    remote: bool,
+    limited: bool,
+    local_file: bool,
+    ready: bool,
+) -> bool {
+    !remote && !limited && local_file && !ready
+}
+
 /// # Safety
 /// State must be live and exclusive; path must be readable and not alias state.
 #[unsafe(no_mangle)]
@@ -149,8 +181,20 @@ pub unsafe extern "C" fn explorer_nav_metadata_offer(
 /// # Safety
 /// State must be live and readable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_nav_metadata_has_queue(state: *const Requests) -> bool {
-    unsafe { &*state }.has_queue()
+pub unsafe extern "C" fn explorer_nav_metadata_delay(
+    state: *const Requests,
+    initial_ready: bool,
+) -> i32 {
+    let state = unsafe { &*state };
+    if !state.has_queue() {
+        -1
+    } else if !state.can_dispatch() {
+        -2
+    } else if initial_ready {
+        50
+    } else {
+        0
+    }
 }
 
 /// # Safety

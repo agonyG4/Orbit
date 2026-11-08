@@ -510,24 +510,21 @@ int NavigationController::updateFileModelMetadata(const QVariantList &items)
 
 void NavigationController::requestFileVisualMetadata(int firstIndex, int lastIndex)
 {
-    if (m_currentPath.isEmpty() || m_remoteDirectoryActive || m_model->count() == 0) {
-        return;
-    }
-
-    const int first = qMax(0, firstIndex);
-    const int last = qMin(lastIndex, m_model->count() - 1);
-    if (first > last) {
+    const auto range = explorer_nav_metadata_range(!m_currentPath.isEmpty(), m_remoteDirectoryActive,
+                                                   m_model->count(), firstIndex, lastIndex);
+    if (range.first == range.end) {
         return;
     }
 
     explorer_nav_metadata_clear_queue(m_requests.get());
-    for (int row = first; row <= last; ++row) {
+    for (int row = range.first; row < range.end; ++row) {
         const QModelIndex modelIndex = m_model->index(row, 0);
         if (!modelIndex.isValid()
-            || m_model->data(modelIndex, DirectoryModel::FileRemoteRole).toBool()
-            || m_model->data(modelIndex, DirectoryModel::FileMetadataLimitedRole).toBool()
-            || !m_model->data(modelIndex, DirectoryModel::FileUrlRole).toUrl().isLocalFile()
-            || m_model->data(modelIndex, DirectoryModel::FileIconMetadataReadyRole).toBool()) {
+            || !explorer_nav_metadata_eligible(
+                m_model->data(modelIndex, DirectoryModel::FileRemoteRole).toBool(),
+                m_model->data(modelIndex, DirectoryModel::FileMetadataLimitedRole).toBool(),
+                m_model->data(modelIndex, DirectoryModel::FileUrlRole).toUrl().isLocalFile(),
+                m_model->data(modelIndex, DirectoryModel::FileIconMetadataReadyRole).toBool())) {
             continue;
         }
 
@@ -535,16 +532,11 @@ void NavigationController::requestFileVisualMetadata(int firstIndex, int lastInd
         explorer_nav_metadata_offer(m_requests.get(), nativeString(path), size_t(path.toUtf8().size()));
     }
 
-    if (!explorer_nav_metadata_has_queue(m_requests.get())) {
+    const auto delay = explorer_nav_metadata_delay(m_requests.get(), initialContentReady());
+    if (delay == -1) {
         m_visualMetadataTimer.stop();
-        return;
-    }
-
-    if (explorer_nav_metadata_can_dispatch(m_requests.get())) {
-        // Before the first screen is complete, dispatch immediately: the 50 ms debounce only exists to
-        // coalesce scrolling and would otherwise sit on the startup critical path.
-        m_visualMetadataTimer.setInterval(initialContentReady() ? 50 : 0);
-        m_visualMetadataTimer.start();
+    } else if (delay >= 0) {
+        m_visualMetadataTimer.start(delay);
     }
 }
 
