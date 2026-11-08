@@ -52,6 +52,7 @@ ExplorerThumbnailBatch explorer_thumbnail_batch(size_t count, ExplorerThumbnailB
                                                  void *context, size_t *output);
 bool explorer_thumbnail_fixed_device(uint32_t major_number, uint32_t minor_number);
 uint16_t explorer_thumbnail_tier(ExplorerCoreString tier);
+bool explorer_thumbnail_tier_recognized(ExplorerCoreString tier);
 bool explorer_thumbnail_sync_candidate(uint16_t tier, int64_t bytes);
 bool explorer_thumbnail_sync_image(bool png, int32_t width, int32_t height);
 int64_t explorer_thumbnail_decoded_cost(int64_t bytes);

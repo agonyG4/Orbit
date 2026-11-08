@@ -339,17 +339,34 @@ pub extern "C" fn explorer_thumbnail_fixed_device(major_number: u32, minor_numbe
         })
 }
 
+// Direct images have a recognized tier but no cached thumbnail size.
+pub(crate) fn preview_tier_pixels(tier: &[u8]) -> Option<u16> {
+    match tier {
+        b"normal" => Some(128),
+        b"large" => Some(256),
+        b"x-large" => Some(512),
+        b"xx-large" => Some(1024),
+        b"direct" => Some(0),
+        _ => None,
+    }
+}
+
 /// # Safety
 /// Tier must point to readable bytes for this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_thumbnail_tier(tier: ExplorerCoreString) -> u16 {
-    match unsafe { array(tier.data, tier.len) }.unwrap_or_default() {
-        b"normal" => 128,
-        b"large" => 256,
-        b"x-large" => 512,
-        b"xx-large" => 1024,
-        _ => 0,
-    }
+    unsafe { array(tier.data, tier.len) }
+        .and_then(preview_tier_pixels)
+        .unwrap_or_default()
+}
+
+/// # Safety
+/// Tier must point to readable bytes for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_tier_recognized(tier: ExplorerCoreString) -> bool {
+    unsafe { array(tier.data, tier.len) }
+        .and_then(preview_tier_pixels)
+        .is_some()
 }
 
 #[unsafe(no_mangle)]

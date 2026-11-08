@@ -68,16 +68,8 @@ int previewTierRank(const QString &tier)
 
 QString previewTier(const QUrl &url, const QString &fallback)
 {
-    const QUrlQuery query(url);
-    if (query.hasQueryItem(QStringLiteral("cacheTier"))) {
-        const QString tier = query.queryItemValue(QStringLiteral("cacheTier"));
-        if (tier == QStringLiteral("normal") || tier == QStringLiteral("large") ||
-            tier == QStringLiteral("x-large") || tier == QStringLiteral("xx-large") ||
-            tier == QStringLiteral("direct")) {
-            return tier;
-        }
-    }
-    return fallback;
+    const QString tier = QUrlQuery(url).queryItemValue(QStringLiteral("cacheTier"));
+    return explorer_thumbnail_tier_recognized(coreString(tier.toUtf8())) ? tier : fallback;
 }
 
 int previewTierRank(const QUrl &url, const QString &fallback)

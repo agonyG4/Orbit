@@ -402,6 +402,16 @@ void DirectoryModelTest::hydratedThumbnailRetainsItsActualCacheTier()
     QVERIFY(model.entryForPath(entry.filePath, &updated));
     QCOMPARE(updated.filePreviewTier, QStringLiteral("large"));
     QVERIFY(!changed.isEmpty());
+
+    QVERIFY(model.updatePreview(entry.filePath,
+        QUrl(QStringLiteral("file:///fixture/photo.png?cacheTier=direct")), 1));
+    QVERIFY(model.entryForPath(entry.filePath, &updated));
+    QCOMPARE(updated.filePreviewTier, QStringLiteral("direct"));
+
+    QVERIFY(model.updatePreview(entry.filePath,
+        QUrl(QStringLiteral("file:///cache/page.png?cacheTier=unknown")), 1));
+    QVERIFY(model.entryForPath(entry.filePath, &updated));
+    QVERIFY(updated.filePreviewTier.isEmpty());
 }
 
 QTEST_MAIN(DirectoryModelTest)

@@ -1,4 +1,5 @@
 #include "models/directory_model.h"
+#include "thumbnail_work_core.h"
 #include <QUrlQuery>
 
 #include <QDateTime>
@@ -496,9 +497,10 @@ bool DirectoryModel::updatePreview(const QString &filePath, const QUrl &previewU
         DirectoryEntry &entry = m_entries[row];
         entry.filePreviewUrl = previewUrl;
         const QString tier = QUrlQuery(previewUrl).queryItemValue(QStringLiteral("cacheTier"));
-        entry.filePreviewTier = (tier == QStringLiteral("normal") || tier == QStringLiteral("large")
-            || tier == QStringLiteral("x-large") || tier == QStringLiteral("xx-large")
-            || tier == QStringLiteral("direct")) ? tier : QString();
+        const QByteArray encodedTier = tier.toUtf8();
+        entry.filePreviewTier = explorer_thumbnail_tier_recognized(
+            {reinterpret_cast<const uint8_t *>(encodedTier.constData()), size_t(encodedTier.size())})
+            ? tier : QString();
     }
     const QModelIndex changed = index(row, 0);
     emit dataChanged(changed, changed, {FilePreviewUrlRole});

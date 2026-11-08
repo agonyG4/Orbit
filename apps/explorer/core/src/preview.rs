@@ -111,13 +111,9 @@ impl Default for Preview {
     }
 }
 fn tier_pixels(tier: &str, fallback: i32) -> i32 {
-    match tier {
-        "normal" => 128,
-        "large" => 256,
-        "x-large" => 512,
-        "xx-large" => 1024,
-        _ => fallback,
-    }
+    crate::thumbnail_work::preview_tier_pixels(tier.as_bytes())
+        .filter(|&pixels| pixels != 0)
+        .map_or(fallback, i32::from)
 }
 pub fn direct_image(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, ext)| {
