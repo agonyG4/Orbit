@@ -30,8 +30,16 @@ ExplorerThumbnailWindow explorer_thumbnail_window(const ExplorerThumbnailCandida
                                                    size_t count, size_t offset, size_t *output);
 ExplorerThumbnailSchedule explorer_thumbnail_schedule(const int64_t *deadlines, size_t count,
                                                         int64_t now, int32_t rescan);
-size_t explorer_thumbnail_batch_cost(size_t used, size_t path_bytes);
-bool explorer_thumbnail_batch_fits(size_t cost);
+/* Callback supplies the encoded path length, or zero for an ineligible item.
+ * Output holds at least explorer_thumbnail_limits().batch indices. */
+typedef size_t (*ExplorerThumbnailBatchCandidate)(void *context, size_t index);
+typedef struct ExplorerThumbnailBatch {
+    size_t count;
+    size_t consumed;
+} ExplorerThumbnailBatch;
+ExplorerThumbnailBatch explorer_thumbnail_batch(size_t count, ExplorerThumbnailBatchCandidate candidate,
+                                                 void *context, size_t *output);
+bool explorer_thumbnail_fixed_device(uint32_t major_number, uint32_t minor_number);
 uint16_t explorer_thumbnail_tier(ExplorerCoreString tier);
 bool explorer_thumbnail_sync_candidate(uint16_t tier, int64_t bytes);
 bool explorer_thumbnail_sync_image(bool png, int32_t width, int32_t height);

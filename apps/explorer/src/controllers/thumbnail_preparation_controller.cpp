@@ -10,6 +10,7 @@
 #include <QStorageInfo>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <vector>
 #ifdef Q_OS_LINUX
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -42,25 +43,10 @@ bool localFixedStorage(const QString &path)
     {
         return false;
     }
-    QString device =
-        QFileInfo(
-            QStringLiteral("/sys/dev/block/%1:%2").arg(major(st.st_dev)).arg(minor(st.st_dev)))
-            .canonicalFilePath();
-    if (device.contains(QStringLiteral("/usb")))
-    {
-        return false;
-    }
-    for (int i = 0; i < 4 && device.startsWith(QStringLiteral("/sys/")); ++i)
-    {
-        QFile removable(device + QStringLiteral("/removable"));
-        if (removable.open(QIODevice::ReadOnly) && removable.read(8).trimmed() == "1")
-        {
-            return false;
-        }
-        device = QFileInfo(device).path();
-    }
-#endif
+    return explorer_thumbnail_fixed_device(major(st.st_dev), minor(st.st_dev));
+#else
     return true;
+#endif
 }
 bool supported(const QString &path)
 {
@@ -242,28 +228,27 @@ void ThumbnailPreparationController::tick()
         return;
     }
     const auto today = QDateTime::currentDateTimeUtc().date();
-    const auto limits = explorer_thumbnail_limits();
     if (!m_candidates.isEmpty())
     {
         UtilityRequest request;
         request.operation = QStringLiteral("thumbnail-batch");
         request.arguments.append(QStringLiteral("256"));
-        size_t used = 0;
-        while (!m_candidates.isEmpty() && size_t(request.arguments.size() - 1) < limits.batch)
-        {
-            const auto file = m_candidates.takeFirst();
-            if (!m_policy->shouldPrepare(file.path, today))
-            {
-                continue;
-            }
-            const auto cost = explorer_thumbnail_batch_cost(used, size_t(file.path.toUtf8().size()));
-            if (!explorer_thumbnail_batch_fits(cost))
-            {
-                continue;
-            }
-            used = cost;
-            request.arguments.append(file.path);
-        }
+        struct Context {
+            ThumbnailPreparationController &controller;
+            const QDate &today;
+        } context {*this, today};
+        const auto candidate = [](void *opaque, size_t index) -> size_t {
+            const auto &input = *static_cast<Context *>(opaque);
+            const auto &path = input.controller.m_candidates.at(qsizetype(index)).path;
+            return input.controller.m_policy->shouldPrepare(path, input.today)
+                ? size_t(path.toUtf8().size()) : 0;
+        };
+        std::vector<size_t> indices(explorer_thumbnail_limits().batch);
+        const auto plan = explorer_thumbnail_batch(size_t(m_candidates.size()), candidate,
+                                                  &context, indices.data());
+        for (size_t index = 0; index < plan.count; ++index)
+            request.arguments.append(m_candidates.at(qsizetype(indices[index])).path);
+        m_candidates.remove(0, qsizetype(plan.consumed));
         if (request.arguments.size() > 1)
         {
             m_request = m_client->utility(request);

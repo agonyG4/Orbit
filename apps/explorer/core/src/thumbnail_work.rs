@@ -131,15 +131,71 @@ pub unsafe extern "C" fn explorer_thumbnail_schedule(
     ThumbnailSchedule { index, delay }
 }
 
+#[repr(C)]
+pub struct ThumbnailBatch {
+    count: usize,
+    consumed: usize,
+}
+
+type BatchCandidate = unsafe extern "C" fn(*mut std::ffi::c_void, usize) -> usize;
+
+/// # Safety
+/// Callback and context must be valid for the call. Output must hold four indices.
 #[unsafe(no_mangle)]
-pub extern "C" fn explorer_thumbnail_batch_cost(used: usize, path_bytes: usize) -> usize {
-    used.saturating_add(path_bytes.saturating_add(8))
-        .min(262_145)
+pub unsafe extern "C" fn explorer_thumbnail_batch(
+    count: usize,
+    candidate: Option<BatchCandidate>,
+    context: *mut std::ffi::c_void,
+    output: *mut usize,
+) -> ThumbnailBatch {
+    let mut plan = ThumbnailBatch {
+        count: 0,
+        consumed: 0,
+    };
+    let Some(candidate) = candidate.filter(|_| !output.is_null()) else {
+        return plan;
+    };
+    let mut used = 0usize;
+    while plan.consumed < count && plan.count < explorer_thumbnail_limits().batch {
+        let index = plan.consumed;
+        plan.consumed += 1;
+        let bytes = unsafe { candidate(context, index) };
+        let cost = used.saturating_add(bytes.saturating_add(8));
+        if bytes == 0 || cost > 262_144 {
+            continue;
+        }
+        unsafe { output.add(plan.count).write(index) };
+        plan.count += 1;
+        used = cost;
+    }
+    plan
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn explorer_thumbnail_batch_fits(cost: usize) -> bool {
-    cost <= 262_144
+pub extern "C" fn explorer_thumbnail_fixed_device(major_number: u32, minor_number: u32) -> bool {
+    let Ok(device) = std::fs::canonicalize(format!("/sys/dev/block/{major_number}:{minor_number}"))
+    else {
+        return true;
+    };
+    if device
+        .as_os_str()
+        .as_encoded_bytes()
+        .windows(4)
+        .any(|part| part == b"/usb")
+    {
+        return false;
+    }
+    !device
+        .ancestors()
+        .take(4)
+        .take_while(|path| path.starts_with("/sys") && *path != std::path::Path::new("/sys"))
+        .any(|path| {
+            use std::io::Read;
+            let mut flag = [0; 8];
+            std::fs::File::open(path.join("removable"))
+                .and_then(|mut file| file.read(&mut flag))
+                .is_ok_and(|n| flag[..n].trim_ascii() == b"1")
+        })
 }
 
 /// # Safety
@@ -221,6 +277,36 @@ pub extern "C" fn explorer_thumbnail_cache_admit(cost: i64, budget: i64) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_skips_ineligible_and_over_budget_paths_and_preserves_the_tail() {
+        unsafe extern "C" fn candidate(context: *mut std::ffi::c_void, i: usize) -> usize {
+            unsafe { *context.cast::<usize>().add(i) }
+        }
+        let mut lengths = [0usize, 262_111, 40, 1, 1, 1, 1, 1, 1];
+        let mut indices = [0; 4];
+        let plan = unsafe {
+            explorer_thumbnail_batch(
+                lengths.len(),
+                Some(candidate),
+                lengths.as_mut_ptr().cast(),
+                indices.as_mut_ptr(),
+            )
+        };
+        assert_eq!(&indices[..plan.count], &[1, 3, 4]);
+        assert_eq!(plan.consumed, lengths.len());
+        lengths.fill(1);
+        let plan = unsafe {
+            explorer_thumbnail_batch(
+                lengths.len(),
+                Some(candidate),
+                lengths.as_mut_ptr().cast(),
+                indices.as_mut_ptr(),
+            )
+        };
+        assert_eq!(indices, [0, 1, 2, 3]);
+        assert_eq!((plan.count, plan.consumed), (4, 4));
+    }
 
     #[test]
     fn decoded_image_bounds_and_preview_replacement_keep_policy_separate_from_qt() {
