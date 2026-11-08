@@ -1,11 +1,42 @@
 //! Owned snapshots keep callback-facing data alive across Qt reentrancy.
 #![deny(unsafe_op_in_unsafe_fn)]
-use crate::preview::{Batch, Entry, Item, Preview, Timers, Update, direct_image};
+use crate::preview::{Batch, Entry, Item, Preview, Timers, Update, direct_image, visible_range};
 use crate::{ExplorerCoreString, ExplorerCoreStringList};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{ptr, slice, str};
 
 pub struct ExplorerPreview(Preview);
+#[repr(C)]
+pub struct ExplorerPreviewRange {
+    first: usize,
+    end: usize,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_preview_visible_range(
+    first: i32,
+    last: i32,
+    count: usize,
+) -> ExplorerPreviewRange {
+    let range = visible_range(first, last, count);
+    ExplorerPreviewRange {
+        first: range.start,
+        end: range.end,
+    }
+}
+
+/// # Safety
+/// State is live and readable on the owning UI thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_preview_can_apply(
+    state: *const ExplorerPreview,
+    generation: u64,
+    valid_url: bool,
+) -> bool {
+    // SAFETY: the caller keeps the state live and readable during the call.
+    unsafe { &*state }.0.can_apply(generation, valid_url)
+}
+
 #[repr(C)]
 pub struct ExplorerPreviewEntry {
     path: ExplorerCoreString,

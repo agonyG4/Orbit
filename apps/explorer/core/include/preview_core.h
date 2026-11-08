@@ -74,6 +74,13 @@ extern "C"
         /* CONTEXT: queued paths; DISPATCH/TAKE: batch paths. */
         ExplorerCoreStringList paths;
     } ExplorerPreviewView;
+    typedef struct ExplorerPreviewRange
+    {
+        size_t first, end;
+    } ExplorerPreviewRange;
+    /* Bounds an inclusive viewport to the model and returns a half-open range. */
+    ExplorerPreviewRange explorer_preview_visible_range(int32_t first, int32_t last, size_t count);
+    bool explorer_preview_can_apply(const ExplorerPreview* state, uint64_t generation, bool valid_url);
     /* Stateless extension check; borrowed UTF-8 input and writable boolean output. */
     int32_t explorer_preview_direct_image(ExplorerCoreString path, bool* out);
     ExplorerPreview* explorer_preview_new(void);

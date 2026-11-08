@@ -111,16 +111,14 @@ void PreviewController::applyTimers(const Snapshot& snapshot)
 }
 QVector<DirectoryEntry> PreviewController::visibleEntries(int firstIndex, int lastIndex) const
 {
+    const auto rows = m_model->entries();
+    const auto range = explorer_preview_visible_range(firstIndex, lastIndex, size_t(rows.size()));
     QVector<DirectoryEntry> entries;
-    if (lastIndex < firstIndex)
-        return entries;
-    const auto paths = m_model->paths();
-    const int first = qBound(0, firstIndex, paths.size());
-    const int last = qBound(-1, lastIndex, paths.size() - 1);
-    for (int index = first; index <= last; ++index)
+    entries.reserve(qsizetype(range.end - range.first));
+    for (size_t index = range.first; index < range.end; ++index)
     {
         DirectoryEntry entry;
-        if (m_model->entryForPath(paths.at(index), &entry))
+        if (m_model->entryForPath(rows.at(qsizetype(index)).filePath, &entry))
             entries.append(entry);
     }
     return entries;
@@ -194,9 +192,7 @@ void PreviewController::requestSelectedPreview(const QString& filePath, int phys
 bool PreviewController::applyPreview(
     const QString& filePath, const QUrl& url, quint64 generationToApply)
 {
-    const auto snapshot = run(EXPLORER_PREVIEW_STATE);
-    const auto state = explorer_preview_view(snapshot.get());
-    return !state.remote && state.generation == generationToApply && url.isValid()
+    return explorer_preview_can_apply(m_core, generationToApply, url.isValid())
         && m_model->updatePreview(filePath, url, generationToApply);
 }
 quint64 PreviewController::generation() const

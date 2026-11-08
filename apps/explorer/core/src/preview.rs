@@ -129,7 +129,20 @@ pub fn direct_image(path: &str) -> bool {
         .any(|candidate| ext.eq_ignore_ascii_case(candidate))
     })
 }
+pub fn visible_range(first: i32, last: i32, count: usize) -> std::ops::Range<usize> {
+    if last < first || last < 0 {
+        return 0..0;
+    }
+    let start = (first.max(0) as usize).min(count);
+    let end = (last as usize + 1).min(count);
+    start..end
+}
+
 impl Preview {
+    pub fn can_apply(&self, generation: u64, valid_url: bool) -> bool {
+        !self.remote && self.generation == generation && valid_url
+    }
+
     pub fn pending(&self) -> bool {
         !self.in_flight.is_empty() || !self.queue.is_empty() || self.selected.is_some()
     }
@@ -580,6 +593,16 @@ mod tests {
         p.visible(0, 0, 128, &rows, 0);
         assert!(p.pending());
     }
+    #[test]
+    fn visible_range_clamps_to_model_and_preserves_empty_ranges() {
+        assert_eq!(visible_range(-3, 2, 4), 0..3);
+        assert_eq!(visible_range(2, i32::MAX, 4), 2..4);
+        assert!(visible_range(4, 9, 4).is_empty());
+        assert!(visible_range(2, 1, 4).is_empty());
+        assert!(visible_range(-3, -1, 4).is_empty());
+        assert!(visible_range(0, 9, 0).is_empty());
+    }
+
     #[test]
     fn direct_image_extensions_are_case_insensitive_and_unknown_tiers_do_not_suppress() {
         assert!(direct_image("/写真.JpEg"));
