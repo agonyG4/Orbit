@@ -24,6 +24,17 @@ typedef struct ExplorerThumbnailSchedule {
     int32_t delay;
 } ExplorerThumbnailSchedule;
 ExplorerThumbnailLimits explorer_thumbnail_limits(void);
+typedef struct ExplorerThumbnailScan ExplorerThumbnailScan;
+/* Copies paths. Null means the root is excluded or an input is invalid. */
+ExplorerThumbnailScan *explorer_thumbnail_scan_new(ExplorerDirectoryKey root, ExplorerDirectoryKey cache,
+                                                   const ExplorerDirectoryKey *prepared, size_t count);
+void explorer_thumbnail_scan_free(ExplorerThumbnailScan *scan);
+/* Path borrows the active directory until the next call to next or free. */
+ExplorerDirectoryKey explorer_thumbnail_scan_next(ExplorerThumbnailScan *scan);
+bool explorer_thumbnail_scan_visit(ExplorerThumbnailScan *scan);
+void explorer_thumbnail_scan_push(ExplorerThumbnailScan *scan, ExplorerDirectoryKey child);
+bool explorer_thumbnail_scan_prepared(const ExplorerThumbnailScan *scan, ExplorerDirectoryKey path,
+                                      uint8_t mode);
 bool explorer_thumbnail_supported(ExplorerCoreString value, bool filesystem);
 /* Output must hold min(count, 512) indices. */
 ExplorerThumbnailWindow explorer_thumbnail_window(const ExplorerThumbnailCandidate *candidates,

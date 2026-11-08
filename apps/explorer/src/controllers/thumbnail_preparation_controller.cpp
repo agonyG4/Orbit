@@ -9,7 +9,7 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QtConcurrent/QtConcurrentRun>
-#include <algorithm>
+#include <cstring>
 #include <vector>
 #ifdef Q_OS_LINUX
 #include <sys/stat.h>
@@ -25,10 +25,11 @@ ExplorerCoreString bytes(const QByteArray &value)
     return {reinterpret_cast<const uint8_t *>(value.constData()), size_t(value.size())};
 }
 
-bool under(const QString &path, const QString &root)
+ExplorerDirectoryKey pathKey(const QString &path)
 {
-    return !root.isEmpty() && (path == root || path.startsWith(root + QLatin1Char('/')));
+    return {path.utf16(), size_t(path.size())};
 }
+
 bool localFixedStorage(const QString &path)
 {
     const QStorageInfo storage(path);
@@ -330,69 +331,43 @@ ThumbnailPreparationController::scanRoot(const QString &root,
     const auto cache =
         QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)) +
         QStringLiteral("/thumbnails");
-    if (under(root, cache))
-    {
+    const auto preparedRoots = policy.preparedRoots(QDateTime::currentDateTimeUtc().date());
+    QList<ExplorerDirectoryKey> roots;
+    roots.reserve(preparedRoots.size());
+    for (const auto &path : preparedRoots)
+        roots.append(pathKey(path));
+    const std::unique_ptr<ExplorerThumbnailScan, decltype(&explorer_thumbnail_scan_free)> scan(
+        explorer_thumbnail_scan_new(pathKey(root), pathKey(cache), roots.constData(), size_t(roots.size())),
+        &explorer_thumbnail_scan_free);
+    if (!scan)
         return result;
-    }
-    struct Directory
-    {
-        QString path;
-        int depth;
+
+    const auto prepared = [&policy, &scan](const QString &path) {
+        return explorer_thumbnail_scan_prepared(scan.get(), pathKey(path), uint8_t(policy.mode(path)));
     };
-    QVector<Directory> pending{{root, 0}};
-    int visited = 0;
-    const auto limits = explorer_thumbnail_limits();
-    const auto today = QDateTime::currentDateTimeUtc().date();
-    const auto preparedRoots = policy.preparedRoots(today);
-    const auto prepared = [&policy, &preparedRoots](const QString &path)
+    while (!cancelled->load())
     {
-        using Mode = Services::ThumbnailPreparationPolicy::Mode;
-        if (policy.mode(path) == Mode::OnOpen)
-        {
-            return false;
-        }
-        if (policy.mode(path) == Mode::Always)
-        {
-            return true;
-        }
-        return std::any_of(preparedRoots.cbegin(), preparedRoots.cend(),
-                           [&path](const QString &preparedRoot)
-                           { return under(path, preparedRoot); });
-    };
-    while (!pending.isEmpty() && visited < limits.visited && !cancelled->load())
-    {
-        const auto directory = pending.takeFirst();
-        if (directory.path != root && !prepared(directory.path))
-        {
+        const auto next = explorer_thumbnail_scan_next(scan.get());
+        if (next.len == 0)
+            break;
+        QString directory(qsizetype(next.len), Qt::Uninitialized);
+        std::memcpy(directory.data(), next.data, next.len * sizeof(uint16_t));
+        if ((directory != root && !prepared(directory)) || !localFixedStorage(directory))
             continue;
-        }
-        if (!localFixedStorage(directory.path))
-        {
-            continue;
-        }
-        QDirIterator it(directory.path,
+
+        QDirIterator it(directory,
                         QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
-        while (it.hasNext() && visited++ < limits.visited && !cancelled->load())
+        while (!cancelled->load() && it.hasNext() && explorer_thumbnail_scan_visit(scan.get()))
         {
             it.next();
             const auto info = it.fileInfo();
-            if (info.isSymLink() || under(info.absoluteFilePath(), cache))
-            {
+            if (info.isSymLink())
                 continue;
-            }
+            const auto path = info.absoluteFilePath();
             if (info.isDir())
-            {
-                if (directory.depth < limits.depth && size_t(pending.size()) < limits.pending)
-                {
-                    pending.append({info.absoluteFilePath(), directory.depth + 1});
-                }
-            }
-            else if (info.isFile() && info.isReadable() && supported(info.fileName()) &&
-                     prepared(info.absoluteFilePath()))
-            {
-                result.files.append(
-                    {info.absoluteFilePath(), info.lastModified().toMSecsSinceEpoch()});
-            }
+                explorer_thumbnail_scan_push(scan.get(), pathKey(path));
+            else if (info.isFile() && info.isReadable() && supported(info.fileName()) && prepared(path))
+                result.files.append({path, info.lastModified().toMSecsSinceEpoch()});
         }
     }
     QList<ExplorerThumbnailCandidate> candidates;

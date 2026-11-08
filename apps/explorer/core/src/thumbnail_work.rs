@@ -1,6 +1,147 @@
 //! Background scan and decoded thumbnail decisions shared by Qt adapters.
 use crate::backend_protocol::array;
 use crate::{ExplorerCoreString, directory_index_ffi::ExplorerDirectoryKey};
+use std::collections::VecDeque;
+
+pub struct ThumbnailScan {
+    pending: VecDeque<(Vec<u16>, i32)>,
+    active: (Vec<u16>, i32),
+    visited: i32,
+    cache: Vec<u16>,
+    prepared: Vec<Vec<u16>>,
+}
+
+fn under(path: &[u16], root: &[u16]) -> bool {
+    !root.is_empty()
+        && path
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.first() == Some(&u16::from(b'/')))
+}
+
+impl ThumbnailScan {
+    fn new(root: &[u16], cache: Vec<u16>, prepared: Vec<Vec<u16>>) -> Option<Self> {
+        if root.is_empty() || under(root, &cache) {
+            return None;
+        }
+        Some(Self {
+            pending: VecDeque::from([(root.to_vec(), 0)]),
+            active: (Vec::new(), 0),
+            visited: 0,
+            cache,
+            prepared,
+        })
+    }
+
+    fn next(&mut self) -> &[u16] {
+        self.active = if self.visited < explorer_thumbnail_limits().visited {
+            self.pending.pop_front().unwrap_or_default()
+        } else {
+            (Vec::new(), 0)
+        };
+        &self.active.0
+    }
+
+    fn visit(&mut self) -> bool {
+        if self.visited >= explorer_thumbnail_limits().visited {
+            return false;
+        }
+        self.visited += 1;
+        true
+    }
+
+    fn push(&mut self, child: &[u16]) {
+        let limits = explorer_thumbnail_limits();
+        if self.active.1 < limits.depth
+            && self.pending.len() < limits.pending
+            && !child.is_empty()
+            && !under(child, &self.cache)
+        {
+            self.pending.push_back((child.to_vec(), self.active.1 + 1));
+        }
+    }
+
+    fn prepared(&self, path: &[u16], mode: u8) -> bool {
+        !under(path, &self.cache)
+            && match mode {
+                0 => self.prepared.iter().any(|root| under(path, root)),
+                1 => true,
+                _ => false,
+            }
+    }
+}
+
+/// # Safety
+/// All descriptors and their UTF-16 ranges must be readable for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_new(
+    root: ExplorerDirectoryKey,
+    cache: ExplorerDirectoryKey,
+    prepared: *const ExplorerDirectoryKey,
+    count: usize,
+) -> *mut ThumbnailScan {
+    let result = || {
+        let root = unsafe { root.units() }.ok()?;
+        let cache = unsafe { cache.units() }.ok()?.to_vec();
+        let prepared = unsafe { array(prepared, count) }?
+            .iter()
+            .map(|root| unsafe { root.units() }.ok().map(<[u16]>::to_vec))
+            .collect::<Option<Vec<_>>>()?;
+        ThumbnailScan::new(root, cache, prepared)
+    };
+    crate::backend_protocol::owned(result())
+}
+
+/// # Safety
+/// Consume a live scan exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_free(scan: *mut ThumbnailScan) {
+    if !scan.is_null() {
+        drop(unsafe { Box::from_raw(scan) });
+    }
+}
+
+/// # Safety
+/// Scan must be live and exclusively owned. The result borrows the scan.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_next(
+    scan: *mut ThumbnailScan,
+) -> ExplorerDirectoryKey {
+    let path = unsafe { &mut *scan }.next();
+    ExplorerDirectoryKey {
+        data: path.as_ptr(),
+        len: path.len(),
+    }
+}
+
+/// # Safety
+/// Scan must be live and exclusively owned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_visit(scan: *mut ThumbnailScan) -> bool {
+    unsafe { &mut *scan }.visit()
+}
+
+/// # Safety
+/// Scan must be live and exclusive; child must be readable and separate from scan.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_push(
+    scan: *mut ThumbnailScan,
+    child: ExplorerDirectoryKey,
+) {
+    if let Ok(child) = unsafe { child.units() } {
+        unsafe { &mut *scan }.push(child);
+    }
+}
+
+/// # Safety
+/// Scan must be live and the path must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_prepared(
+    scan: *const ThumbnailScan,
+    path: ExplorerDirectoryKey,
+    mode: u8,
+) -> bool {
+    unsafe { path.units() }.is_ok_and(|path| unsafe { &*scan }.prepared(path, mode))
+}
 
 #[repr(C)]
 pub struct ThumbnailLimits {
@@ -277,6 +418,46 @@ pub extern "C" fn explorer_thumbnail_cache_admit(cost: i64, budget: i64) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_keeps_breadth_first_order_and_excludes_the_thumbnail_cache() {
+        let key = |path: &str| path.encode_utf16().collect::<Vec<_>>();
+        let mut scan = ThumbnailScan::new(
+            &key("/photos"),
+            key("/photos/cache"),
+            vec![key("/photos/prepared")],
+        )
+        .unwrap();
+        assert_eq!(scan.next(), key("/photos"));
+        scan.push(&key("/photos/cache"));
+        scan.push(&key("/photos/one"));
+        scan.push(&key("/photos/two"));
+        assert_eq!(scan.next(), key("/photos/one"));
+        scan.push(&key("/photos/one/child"));
+        assert_eq!(scan.next(), key("/photos/two"));
+        assert_eq!(scan.next(), key("/photos/one/child"));
+        assert!(scan.next().is_empty());
+        assert!(scan.prepared(&key("/photos/prepared/file"), 0));
+        assert!(!scan.prepared(&key("/photos/prepared2/file"), 0));
+        assert!(!scan.prepared(&key("/photos/prepared/file"), 2));
+        assert!(!scan.prepared(&key("/photos/cache/file"), 1));
+    }
+
+    #[test]
+    fn scan_does_not_descend_or_visit_beyond_the_configured_limits() {
+        let mut scan = ThumbnailScan::new(&[1], Vec::new(), Vec::new()).unwrap();
+        let limits = explorer_thumbnail_limits();
+        for depth in 0..=limits.depth {
+            assert_eq!(scan.next(), &[1]);
+            assert_eq!(scan.active.1, depth);
+            scan.push(&[1]);
+        }
+        assert!(scan.next().is_empty());
+        for _ in 0..limits.visited {
+            assert!(scan.visit());
+        }
+        assert!(!scan.visit());
+    }
 
     #[test]
     fn batch_skips_ineligible_and_over_budget_paths_and_preserves_the_tail() {
