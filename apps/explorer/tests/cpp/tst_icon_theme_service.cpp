@@ -1557,6 +1557,8 @@ void IconThemeServiceTest::closestDirectoryDistanceIgnoresScalePriority()
     ThemeSearchPathGuard guard;
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
+    // Both candidates cover the request. This isolates distance and scale
+    // from the SDK's separate preference for downscaling over upscaling.
     const QByteArray index = QByteArrayLiteral(
         "[Icon Theme]\n"
         "Name=Distance Theme\n"
@@ -1564,9 +1566,9 @@ void IconThemeServiceTest::closestDirectoryDistanceIgnoresScalePriority()
         "Directories=huge-scale,small-scale,same-scale,near-scale\n"
         "\n"
         "[huge-scale]\nSize=512\nScale=2\nType=Fixed\n\n"
-        "[small-scale]\nSize=16\nScale=1\nType=Fixed\n\n"
+        "[small-scale]\nSize=36\nScale=1\nType=Fixed\n\n"
         "[same-scale]\nSize=48\nScale=2\nType=Fixed\n\n"
-        "[near-scale]\nSize=16\nScale=1\nType=Fixed\n");
+        "[near-scale]\nSize=40\nScale=1\nType=Fixed\n");
     writeFile(QDir(directory.path()).filePath(QStringLiteral("Distance/index.theme")), index);
     writeIcon(
         directory.path(),
