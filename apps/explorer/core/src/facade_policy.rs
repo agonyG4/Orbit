@@ -1,6 +1,32 @@
 //! Directory metrics projection and trash routing policy for the Explorer facade.
 use crate::directory_index_ffi::ExplorerDirectoryKey;
 
+type SelectedName = unsafe extern "C" fn(*mut std::ffi::c_void, i32) -> ExplorerDirectoryKey;
+
+/// # Safety
+/// Selected must be readable. The callback must return a readable key valid
+/// until the next call and must not unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_selected_item_index(
+    selected: ExplorerDirectoryKey,
+    rows: i32,
+    name: SelectedName,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    let Ok(selected) = (unsafe { selected.units() }) else {
+        return -1;
+    };
+    if selected.is_empty() {
+        return -1;
+    }
+    (0..rows)
+        .find(|&row| {
+            let candidate = unsafe { name(context, row) };
+            unsafe { candidate.units() }.is_ok_and(|candidate| candidate == selected)
+        })
+        .unwrap_or(-1)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Counts {

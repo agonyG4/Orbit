@@ -1,7 +1,10 @@
 //! Backend command and persistent worker wire protocol.
 use crate::{ExplorerCoreString, ExplorerCoreStringList};
 use serde_json::{Value, json};
-use std::{collections::HashMap, ptr, slice, str};
+use std::{
+    collections::{HashMap, VecDeque},
+    ptr, slice, str,
+};
 
 const STREAM: u8 = 1;
 const COMPLETED: u8 = 2;
@@ -15,6 +18,246 @@ pub struct Worker {
     start: usize,
     scanned: usize,
     pending: HashMap<u64, Pending>,
+}
+
+/// Request lifecycle decisions shared by the Qt transports.
+#[derive(Default)]
+pub struct RequestLifecycle {
+    requests: HashMap<u64, LifecycleState>,
+    waiting: VecDeque<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LifecycleState {
+    Queued,
+    Running,
+    Cancelling,
+    TerminalPublished,
+}
+
+#[repr(C)]
+pub enum ProcessOutcome {
+    Success = 0,
+    Crashed = 1,
+    NonZeroExit = 2,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TerminalCause {
+    Completed = 0,
+    Cancelled = 1,
+    TimedOut = 2,
+    ProcessCrashed = 3,
+    OutputLimit = 4,
+    ProcessExit = 5,
+    ProcessError = 6,
+    LineLimit = 7,
+    ProtocolFailure = 8,
+    WorkerStartFailure = 9,
+    WorkerCrashed = 10,
+    Shutdown = 11,
+    InputLimit = 12,
+}
+
+#[repr(C)]
+pub struct TerminalErrorView {
+    code: ExplorerCoreString,
+    message: ExplorerCoreString,
+}
+
+pub(crate) fn terminal_error(cause: TerminalCause, persistent: bool) -> TerminalErrorView {
+    let (code, message) = match cause {
+        TerminalCause::Cancelled => ("cancelled", "request cancelled"),
+        TerminalCause::TimedOut if persistent => {
+            ("timeout", "persistent backend request timed out")
+        }
+        TerminalCause::TimedOut => ("timeout", "backend request timed out after %1 ms"),
+        TerminalCause::ProcessCrashed => ("process_crashed", "backend process crashed"),
+        TerminalCause::ProcessExit => ("backend_exit", "backend exited with code %1: %2"),
+        TerminalCause::ProcessError => ("process_error", ""),
+        TerminalCause::OutputLimit => ("output_limit_exceeded", "%1 exceeded configured limit"),
+        TerminalCause::LineLimit => (
+            "output_limit_exceeded",
+            "worker response exceeded line limit",
+        ),
+        TerminalCause::ProtocolFailure => ("protocol_error", "invalid persistent worker response"),
+        TerminalCause::WorkerStartFailure => ("worker_start_failed", ""),
+        TerminalCause::WorkerCrashed => ("worker_crashed", "backend worker exited unexpectedly"),
+        TerminalCause::Shutdown => ("worker_shutdown", "backend worker shut down"),
+        TerminalCause::InputLimit => (
+            "input_limit_exceeded",
+            "backend stdin payload exceeded the configured limit",
+        ),
+        TerminalCause::Completed => ("", ""),
+    };
+    TerminalErrorView {
+        code: view(code.as_bytes()),
+        message: view(message.as_bytes()),
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalDecision {
+    Ignore = 0,
+    Publish = 1,
+    PublishAndCancel = 2,
+}
+
+impl RequestLifecycle {
+    fn begin(&mut self, id: u64) -> bool {
+        if self.requests.contains_key(&id) {
+            return false;
+        }
+        self.requests.insert(id, LifecycleState::Running);
+        true
+    }
+
+    fn queue(&mut self, id: u64) -> bool {
+        if self.requests.contains_key(&id) {
+            return false;
+        }
+        self.requests.insert(id, LifecycleState::Queued);
+        self.waiting.push_back(id);
+        true
+    }
+
+    fn take_queued(&mut self) -> Option<u64> {
+        while let Some(id) = self.waiting.pop_front() {
+            if self.requests.get(&id) == Some(&LifecycleState::Queued) {
+                self.requests.insert(id, LifecycleState::Running);
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    fn terminal(&mut self, id: u64, cause: TerminalCause) -> TerminalDecision {
+        match self.requests.get_mut(&id) {
+            Some(state @ (LifecycleState::Queued | LifecycleState::Running)) => {
+                let cancel = matches!(
+                    cause,
+                    TerminalCause::Cancelled
+                        | TerminalCause::TimedOut
+                        | TerminalCause::ProcessCrashed
+                        | TerminalCause::ProcessExit
+                        | TerminalCause::ProcessError
+                        | TerminalCause::OutputLimit
+                );
+                *state = if cancel {
+                    LifecycleState::Cancelling
+                } else {
+                    LifecycleState::TerminalPublished
+                };
+                if cancel {
+                    TerminalDecision::PublishAndCancel
+                } else {
+                    TerminalDecision::Publish
+                }
+            }
+            _ => TerminalDecision::Ignore,
+        }
+    }
+
+    fn is_cancelling(&self, id: u64) -> bool {
+        self.requests.get(&id) == Some(&LifecycleState::Cancelling)
+    }
+
+    fn finish(&mut self, id: u64) -> bool {
+        let removed = self.requests.remove(&id).is_some();
+        if removed {
+            self.waiting.retain(|queued| *queued != id);
+        }
+        removed
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_backend_lifecycle_new() -> *mut RequestLifecycle {
+    Box::into_raw(Box::new(RequestLifecycle::default()))
+}
+
+/// # Safety
+/// State is live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_lifecycle_begin(
+    state: *mut RequestLifecycle,
+    id: u64,
+) -> bool {
+    unsafe { &mut *state }.begin(id)
+}
+
+/// # Safety
+/// State is live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_lifecycle_queue(
+    state: *mut RequestLifecycle,
+    id: u64,
+) -> bool {
+    unsafe { &mut *state }.queue(id)
+}
+
+/// # Safety
+/// State is live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_lifecycle_take_queued(
+    state: *mut RequestLifecycle,
+) -> u64 {
+    unsafe { &mut *state }.take_queued().unwrap_or(0)
+}
+
+/// # Safety
+/// State is live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_lifecycle_terminal(
+    state: *mut RequestLifecycle,
+    id: u64,
+    cause: TerminalCause,
+) -> TerminalDecision {
+    unsafe { &mut *state }.terminal(id, cause)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_backend_terminal_error(
+    cause: TerminalCause,
+    persistent: bool,
+) -> TerminalErrorView {
+    terminal_error(cause, persistent)
+}
+
+/// # Safety
+/// State is live and shared.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_lifecycle_is_cancelling(
+    state: *const RequestLifecycle,
+    id: u64,
+) -> bool {
+    unsafe { &*state }.is_cancelling(id)
+}
+
+/// # Safety
+/// State is live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_lifecycle_finish(
+    state: *mut RequestLifecycle,
+    id: u64,
+) -> bool {
+    unsafe { &mut *state }.finish(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_backend_process_outcome(
+    normal_exit: bool,
+    exit_code: i32,
+) -> ProcessOutcome {
+    if !normal_exit {
+        ProcessOutcome::Crashed
+    } else if exit_code != 0 {
+        ProcessOutcome::NonZeroExit
+    } else {
+        ProcessOutcome::Success
+    }
 }
 
 struct Pending {
@@ -282,6 +525,7 @@ free!(explorer_backend_worker_free, Worker);
 free!(explorer_backend_frame_free, Frame);
 free!(explorer_backend_buffer_free, Buffer);
 free!(explorer_backend_arguments_free, Arguments);
+free!(explorer_backend_lifecycle_free, RequestLifecycle);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_backend_worker_new() -> *mut Worker {
@@ -459,5 +703,57 @@ mod tests {
         assert_eq!(request["sources"][0], "/source");
         assert_eq!(request["conflictPolicy"], "skip");
         assert!(request.get("password").is_none());
+    }
+
+    #[test]
+    fn lifecycle_owns_queue_and_allows_only_one_terminal_and_cancel_transition() {
+        let mut lifecycle = RequestLifecycle::default();
+        assert!(lifecycle.queue(10));
+        assert!(lifecycle.queue(11));
+        assert_eq!(lifecycle.take_queued(), Some(10));
+        assert_eq!(
+            lifecycle.terminal(10, TerminalCause::Completed),
+            TerminalDecision::Publish
+        );
+        assert_eq!(
+            lifecycle.terminal(10, TerminalCause::Completed),
+            TerminalDecision::Ignore
+        );
+        assert!(!lifecycle.is_cancelling(10));
+        assert!(lifecycle.finish(10));
+        assert_eq!(lifecycle.take_queued(), Some(11));
+        assert!(lifecycle.finish(11));
+        assert_eq!(lifecycle.take_queued(), None);
+    }
+
+    #[test]
+    fn lifecycle_classifies_cancellation_and_timeout_as_process_actions() {
+        let mut lifecycle = RequestLifecycle::default();
+        assert!(lifecycle.begin(21));
+        assert_eq!(
+            lifecycle.terminal(21, TerminalCause::TimedOut),
+            TerminalDecision::PublishAndCancel
+        );
+        assert!(lifecycle.is_cancelling(21));
+        assert_eq!(
+            lifecycle.terminal(21, TerminalCause::Cancelled),
+            TerminalDecision::Ignore
+        );
+    }
+
+    #[test]
+    fn process_exit_classification_is_stable() {
+        assert!(matches!(
+            explorer_backend_process_outcome(true, 0),
+            ProcessOutcome::Success
+        ));
+        assert!(matches!(
+            explorer_backend_process_outcome(true, 7),
+            ProcessOutcome::NonZeroExit
+        ));
+        assert!(matches!(
+            explorer_backend_process_outcome(false, 0),
+            ProcessOutcome::Crashed
+        ));
     }
 }

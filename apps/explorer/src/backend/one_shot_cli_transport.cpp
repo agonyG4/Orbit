@@ -4,9 +4,23 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QPointer>
 #include <QTimer>
 
 namespace Astrea::Explorer::Native::Backend {
+
+namespace {
+
+BackendTransportError terminalError(ExplorerBackendTerminalCause cause)
+{
+    const auto plan = explorer_backend_terminal_error(cause, false);
+    BackendTransportError error;
+    error.code = ProtocolBridge::string(plan.code);
+    error.message = ProtocolBridge::string(plan.message);
+    return error;
+}
+
+} // namespace
 
 BackendTransport::BackendTransport(QObject *parent)
     : QObject(parent)
@@ -47,6 +61,7 @@ OneShotCliTransport::OneShotCliTransport(
     QObject *parent)
     : BackendTransport(parent)
     , m_options(options)
+    , m_lifecycle(ProtocolBridge::makeLifecycle())
 {
 }
 
@@ -90,6 +105,7 @@ BackendRequestId OneShotCliTransport::start(const QStringList &arguments)
     request.terminationTimer->setSingleShot(true);
 
     m_activeRequests.insert(requestId, request);
+    explorer_backend_lifecycle_begin(m_lifecycle.get(), requestId);
     ActiveRequest *active = activeRequest(requestId);
     Q_ASSERT(active != nullptr);
 
@@ -148,11 +164,9 @@ void OneShotCliTransport::cancel(BackendRequestId requestId)
         return;
     }
 
-    BackendTransportError error;
-    error.code = QStringLiteral("cancelled");
-    error.message = QStringLiteral("request cancelled");
+    BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_CANCELLED);
     error.requestId = requestId;
-    completeFailure(requestId, error);
+    completeFailure(requestId, error, EXPLORER_BACKEND_TERMINAL_CAUSE_CANCELLED);
 }
 
 QString OneShotCliTransport::resolveBackendProgram() const
@@ -221,7 +235,7 @@ void OneShotCliTransport::handleFinished(
         return;
     }
 
-    if (request->lifecycle == Lifecycle::Cancelling) {
+    if (explorer_backend_lifecycle_is_cancelling(m_lifecycle.get(), requestId)) {
         releaseRequest(requestId);
         return;
     }
@@ -248,27 +262,25 @@ void OneShotCliTransport::handleFinished(
         }
     }
 
-    if (!normalExit) {
-        BackendTransportError error;
-        error.code = QStringLiteral("process_crashed");
-        error.message = QStringLiteral("backend process crashed");
+    const auto outcome = explorer_backend_process_outcome(normalExit, exitCode);
+    if (outcome == EXPLORER_BACKEND_PROCESS_CRASHED) {
+        BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_PROCESS_CRASHED);
         error.requestId = requestId;
         error.exitCode = exitCode;
         error.stderrData = request->stderrData;
-        completeFailure(requestId, error);
+        completeFailure(requestId, error, EXPLORER_BACKEND_TERMINAL_CAUSE_PROCESS_CRASHED);
         return;
     }
 
-    if (exitCode != 0) {
-        BackendTransportError error;
-        error.code = QStringLiteral("backend_exit");
-        error.message = QStringLiteral("backend exited with code %1: %2")
+    if (outcome == EXPLORER_BACKEND_PROCESS_NONZERO_EXIT) {
+        BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_PROCESS_EXIT);
+        error.message = error.message
                             .arg(exitCode)
                             .arg(QString::fromUtf8(request->stderrData).trimmed());
         error.requestId = requestId;
         error.exitCode = exitCode;
         error.stderrData = request->stderrData;
-        completeFailure(requestId, error);
+        completeFailure(requestId, error, EXPLORER_BACKEND_TERMINAL_CAUSE_PROCESS_EXIT);
         return;
     }
 
@@ -284,16 +296,15 @@ void OneShotCliTransport::handleErrorOccurred(
         return;
     }
 
-    if (request->lifecycle == Lifecycle::Cancelling) {
+    if (explorer_backend_lifecycle_is_cancelling(m_lifecycle.get(), requestId)) {
         return;
     }
 
-    BackendTransportError error;
-    error.code = QStringLiteral("process_error");
+    BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_PROCESS_ERROR);
     error.message = message;
     error.requestId = requestId;
     error.stderrData = request->stderrData;
-    completeFailure(requestId, error);
+    completeFailure(requestId, error, EXPLORER_BACKEND_TERMINAL_CAUSE_PROCESS_ERROR);
 }
 
 void OneShotCliTransport::handleTimeout(BackendRequestId requestId)
@@ -303,19 +314,17 @@ void OneShotCliTransport::handleTimeout(BackendRequestId requestId)
         return;
     }
 
-    BackendTransportError error;
-    error.code = QStringLiteral("timeout");
-    error.message = QStringLiteral("backend request timed out after %1 ms")
-                        .arg(m_options.timeoutMs);
+    BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_TIMED_OUT);
+    error.message = error.message.arg(m_options.timeoutMs);
     error.requestId = requestId;
     error.stderrData = request->stderrData;
-    completeFailure(requestId, error);
+    completeFailure(requestId, error, EXPLORER_BACKEND_TERMINAL_CAUSE_TIMED_OUT);
 }
 
 void OneShotCliTransport::handleTerminationGraceExpired(BackendRequestId requestId)
 {
     ActiveRequest *request = activeRequest(requestId);
-    if (request == nullptr || request->lifecycle != Lifecycle::Cancelling) {
+    if (request == nullptr || !explorer_backend_lifecycle_is_cancelling(m_lifecycle.get(), requestId)) {
         return;
     }
 
@@ -325,8 +334,13 @@ void OneShotCliTransport::handleTerminationGraceExpired(BackendRequestId request
         return;
     }
 
+    const QPointer<OneShotCliTransport> self(this);
     emit processKillRequested(requestId);
-    request->process->kill();
+    if (!self)
+        return;
+    request = activeRequest(requestId);
+    if (request != nullptr && request->process != nullptr)
+        request->process->kill();
 }
 
 QByteArray OneShotCliTransport::readChunk(
@@ -381,17 +395,15 @@ void OneShotCliTransport::failOutputLimit(
         return;
     }
 
-    BackendTransportError error;
-    error.code = QStringLiteral("output_limit_exceeded");
-    error.message = QStringLiteral("%1 exceeded configured limit")
-                        .arg(QString::fromLatin1(streamName));
+    BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_OUTPUT_LIMIT);
+    error.message = error.message.arg(QString::fromLatin1(streamName));
     error.requestId = requestId;
     if (m_options.maxStderrBytes > 0) {
         error.stderrData = request->stderrData.left(m_options.maxStderrBytes);
     } else {
         error.stderrData = request->stderrData;
     }
-    completeFailure(requestId, error);
+    completeFailure(requestId, error, EXPLORER_BACKEND_TERMINAL_CAUSE_OUTPUT_LIMIT);
 }
 
 void OneShotCliTransport::completeSuccess(
@@ -399,40 +411,47 @@ void OneShotCliTransport::completeSuccess(
     const QByteArray &payload)
 {
     ActiveRequest *request = activeRequest(requestId);
-    if (request == nullptr || request->terminalPublished) {
+    if (request == nullptr || explorer_backend_lifecycle_terminal(
+            m_lifecycle.get(), requestId, EXPLORER_BACKEND_TERMINAL_CAUSE_COMPLETED)
+            == EXPLORER_BACKEND_TERMINAL_IGNORE) {
         return;
     }
 
-    request->terminalPublished = true;
     const QByteArray stablePayload = payload;
+    const QPointer<OneShotCliTransport> self(this);
     releaseRequest(requestId);
-    emitCompleted(requestId, stablePayload);
+    if (self)
+        emitCompleted(requestId, stablePayload);
 }
 
 void OneShotCliTransport::completeFailure(
     BackendRequestId requestId,
-    const BackendTransportError &error)
+    const BackendTransportError &error,
+    ExplorerBackendTerminalCause cause)
 {
     ActiveRequest *request = activeRequest(requestId);
     if (request == nullptr) {
         return;
     }
 
-    if (!request->terminalPublished) {
-        request->terminalPublished = true;
-        emitFailed(requestId, error);
-    }
-    beginCancellation(requestId);
+    const auto decision = explorer_backend_lifecycle_terminal(m_lifecycle.get(), requestId, cause);
+    if (decision == EXPLORER_BACKEND_TERMINAL_IGNORE)
+        return;
+    const QPointer<OneShotCliTransport> self(this);
+    emitFailed(requestId, error);
+    if (!self)
+        return;
+    if (decision == EXPLORER_BACKEND_TERMINAL_PUBLISH_AND_CANCEL)
+        performCancellation(requestId);
 }
 
-void OneShotCliTransport::beginCancellation(BackendRequestId requestId)
+void OneShotCliTransport::performCancellation(BackendRequestId requestId)
 {
     ActiveRequest *request = activeRequest(requestId);
-    if (request == nullptr || request->lifecycle == Lifecycle::Cancelling) {
+    if (request == nullptr) {
         return;
     }
 
-    request->lifecycle = Lifecycle::Cancelling;
     if (request->timer != nullptr) {
         request->timer->stop();
     }
@@ -443,8 +462,17 @@ void OneShotCliTransport::beginCancellation(BackendRequestId requestId)
         return;
     }
 
+    const QPointer<OneShotCliTransport> self(this);
     emit processTerminateRequested(requestId);
+    if (!self)
+        return;
+    request = activeRequest(requestId);
+    if (request == nullptr || request->process == nullptr)
+        return;
     request->process->terminate();
+    request = activeRequest(requestId);
+    if (request == nullptr)
+        return;
 
     if (request->terminationTimer == nullptr || m_options.terminationGraceMs <= 0) {
         handleTerminationGraceExpired(requestId);
@@ -457,6 +485,7 @@ void OneShotCliTransport::beginCancellation(BackendRequestId requestId)
 void OneShotCliTransport::releaseRequest(BackendRequestId requestId)
 {
     ActiveRequest request = m_activeRequests.take(requestId);
+    explorer_backend_lifecycle_finish(m_lifecycle.get(), requestId);
     if (request.timer != nullptr) {
         request.timer->stop();
         request.timer->deleteLater();

@@ -33,6 +33,8 @@ ExplorerNetworkAddress explorer_network_address(ExplorerCoreString input);
 typedef struct ExplorerNetworkRequests {
     uint64_t probe;
     uint64_t mount;
+    uint64_t probe_epoch;
+    bool mount_reserved;
 } ExplorerNetworkRequests;
 enum ExplorerNetworkCompletion {
     EXPLORER_NETWORK_IGNORE,
@@ -41,6 +43,10 @@ enum ExplorerNetworkCompletion {
     EXPLORER_NETWORK_CONNECTED,
     EXPLORER_NETWORK_FAILED,
 };
+uint64_t explorer_network_begin_probe(ExplorerNetworkRequests *state);
+void explorer_network_bind_probe(ExplorerNetworkRequests *state, uint64_t epoch, uint64_t id);
+bool explorer_network_reserve_mount(ExplorerNetworkRequests *state);
+void explorer_network_bind_mount(ExplorerNetworkRequests *state, uint64_t id);
 /* Consumes a matching request once. Call on the owning UI thread. */
 uint8_t explorer_network_complete(ExplorerNetworkRequests *state, uint64_t id,
                                   ExplorerCoreString operation, bool ok, double mount_count);

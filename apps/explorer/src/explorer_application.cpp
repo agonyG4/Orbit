@@ -46,6 +46,7 @@
 #include "runtime/astrea_icon_image_provider.h"
 #include "runtime/thumbnail_image_provider.h"
 #include "runtime/explorer_runtime_paths.h"
+#include "runtime_paths_core.h"
 #include "runtime/startup_trace.h"
 #include "services/clipboard_service.h"
 #include "services/archive_operation_service.h"
@@ -185,13 +186,14 @@ int ExplorerApplication::run(int argc, char **argv)
             QStringLiteral(ASTREA_ORBIT_DEVELOPMENT_RUNTIME_ROOT));
     }
 #endif
-    const bool useBootstrap = application.arguments().contains(
-        QString::fromLatin1(kBootstrapArgument));
-    const bool usePortal = application.arguments().contains(QStringLiteral("--portal"));
-    const bool useSelfTest = application.arguments().contains(
-        QString::fromLatin1(kSelfTestArgument));
+    const auto arguments = application.arguments();
+    const bool useSelfTest = arguments.contains(QString::fromLatin1(kSelfTestArgument));
+    const auto startup = explorer_runtime_startup_plan(
+        arguments.contains(QString::fromLatin1(kBootstrapArgument)),
+        arguments.contains(QStringLiteral("--portal")), useSelfTest);
+    const bool usePortal = startup.mode == EXPLORER_RUNTIME_PORTAL;
 
-    if (useBootstrap && useSelfTest) {
+    if (startup.standalone_test) {
         QQmlApplicationEngine engine;
         if (!loadBootstrap(engine)) {
             return 1;
@@ -206,7 +208,7 @@ int ExplorerApplication::run(int argc, char **argv)
     const bool runtimeReady = usePortal
         ? runtimePaths.portalRuntimeReady
         : runtimePaths.normalRuntimeReady;
-    if (!runtimeReady && !useBootstrap) {
+    if (!runtimeReady && startup.require_runtime) {
         for (const QString &diagnostic : runtimePaths.diagnostics) {
             qCritical().noquote() << diagnostic;
             QTextStream(stderr) << diagnostic << Qt::endl;
@@ -393,29 +395,31 @@ int ExplorerApplication::run(int argc, char **argv)
 
     // Issue the start-folder listing before the QML load: the backend answers while QML compiles and
     // the reply is applied on the first event-loop turn, instead of waiting for the whole UI to build.
-    if (!usePortal && !useBootstrap && navigation.currentPath().isEmpty()) {
+    if (startup.prime_navigation && navigation.currentPath().isEmpty()) {
         const QString requestedStartPath = environment
             .value(QStringLiteral("ASTREA_EXPLORER_START_PATH"))
             .trimmed();
-        const QString startPath = !requestedStartPath.isEmpty()
-            ? requestedStartPath
-            : (explorerSettingsController.currentPath().isEmpty()
-                   ? QDir::homePath()
-                   : explorerSettingsController.currentPath());
+        const auto savedStartPath = explorerSettingsController.currentPath();
+        QString startPath;
+        switch (explorer_runtime_start_folder(!requestedStartPath.isEmpty(), !savedStartPath.isEmpty())) {
+        case EXPLORER_RUNTIME_OVERRIDE_FOLDER: startPath = requestedStartPath; break;
+        case EXPLORER_RUNTIME_SAVED_FOLDER: startPath = savedStartPath; break;
+        default: startPath = QDir::homePath(); break;
+        }
         mark(QStringLiteral("navigate.start_path.issued"), startPath);
         navigation.navigateTo(startPath);
     }
 
     const bool loaded = usePortal
         ? loadPortalQml(engine, runtimePaths)
-        : useBootstrap
+        : startup.mode == EXPLORER_RUNTIME_BOOTSTRAP
         ? loadBootstrap(engine)
         : loadExplorerQml(engine, runtimePaths);
     if (!loaded) {
         return 1;
     }
     traceFirstFrame(engine);
-    if (Astrea::Explorer::Native::Runtime::StartupTrace::enabled() && !usePortal && !useBootstrap) {
+    if (Astrea::Explorer::Native::Runtime::StartupTrace::enabled() && startup.prime_navigation) {
         traceNavigationFrames(engine, navigation, directoryModel);
     }
 

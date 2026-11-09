@@ -72,6 +72,8 @@ uint16_t explorer_thumbnail_tier(ExplorerCoreString tier);
 bool explorer_thumbnail_tier_recognized(ExplorerCoreString tier);
 bool explorer_thumbnail_sync_candidate(uint16_t tier, int64_t bytes);
 bool explorer_thumbnail_sync_image(bool png, int32_t width, int32_t height);
+bool explorer_thumbnail_needs_downscale(int32_t original_width, int32_t original_height,
+                                        int32_t requested_width, int32_t requested_height);
 int64_t explorer_thumbnail_decoded_cost(int64_t bytes);
 typedef struct ExplorerThumbnailSource {
     int64_t bytes;

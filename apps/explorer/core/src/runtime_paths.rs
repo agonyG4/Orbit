@@ -302,9 +302,69 @@ pub unsafe extern "C" fn explorer_runtime_free(paths: *mut RuntimePaths) {
     drop(unsafe { Box::from_raw(paths) });
 }
 
+const STARTUP_NORMAL: u8 = 0;
+const STARTUP_BOOTSTRAP: u8 = 1;
+const STARTUP_PORTAL: u8 = 2;
+
+#[repr(C)]
+pub struct RuntimeStartupPlan {
+    mode: u8,
+    standalone_test: bool,
+    require_runtime: bool,
+    prime_navigation: bool,
+}
+
+/// Select the startup mode before any Qt engine or services are created.
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_runtime_startup_plan(
+    bootstrap: bool,
+    portal: bool,
+    self_test: bool,
+) -> RuntimeStartupPlan {
+    let standalone_test = bootstrap && self_test;
+    RuntimeStartupPlan {
+        mode: if standalone_test {
+            STARTUP_BOOTSTRAP
+        } else if portal {
+            STARTUP_PORTAL
+        } else if bootstrap {
+            STARTUP_BOOTSTRAP
+        } else {
+            STARTUP_NORMAL
+        },
+        standalone_test,
+        require_runtime: !bootstrap,
+        prime_navigation: !portal && !bootstrap,
+    }
+}
+
+/// Return 0 for the explicit override, 1 for the saved folder, or 2 for home.
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_runtime_start_folder(has_override: bool, has_saved: bool) -> u8 {
+    match (has_override, has_saved) {
+        (true, _) => 0,
+        (false, true) => 1,
+        _ => 2,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_bootstrap_self_test_wins_over_portal_mode() {
+        let standalone = explorer_runtime_startup_plan(true, true, true);
+        assert_eq!(standalone.mode, STARTUP_BOOTSTRAP);
+        assert!(standalone.standalone_test);
+        assert!(!standalone.require_runtime);
+        assert!(!standalone.prime_navigation);
+
+        let normal_portal = explorer_runtime_startup_plan(false, true, true);
+        assert_eq!(normal_portal.mode, STARTUP_PORTAL);
+        assert!(normal_portal.require_runtime);
+        assert!(!normal_portal.standalone_test);
+    }
 
     #[test]
     fn valid_resources_win_even_if_a_later_root_has_executables() {

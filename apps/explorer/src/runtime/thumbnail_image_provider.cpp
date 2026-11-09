@@ -106,8 +106,8 @@ QImage ThumbnailImageProvider::requestImage(const QString &id, QSize *size, cons
     QImageReader reader(file.absoluteFilePath());
     reader.setAutoTransform(true);
     const QSize original = reader.size();
-    if (original.isValid() && requestedSize.isValid()
-        && (original.width() > requestedSize.width() || original.height() > requestedSize.height())) {
+    if (explorer_thumbnail_needs_downscale(original.width(), original.height(),
+                                           requestedSize.width(), requestedSize.height())) {
         reader.setScaledSize(original.scaled(requestedSize, Qt::KeepAspectRatio));
     }
     QImage decoded = reader.read();

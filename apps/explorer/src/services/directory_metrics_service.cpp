@@ -1,5 +1,8 @@
 #include "services/directory_metrics_service.h"
 
+#include "backend_metrics_core.h"
+
+#include <QByteArray>
 #include <QPointer>
 
 namespace Astrea::Explorer::Native::Services {
@@ -60,7 +63,7 @@ Backend::BackendRequestId DirectoryMetricsService::start(const QStringList &path
 
 void DirectoryMetricsService::cancel(Backend::BackendRequestId requestId)
 {
-    if (requestId == 0 || requestId != activeRequest()) {
+    if (!explorer_tracker_matches_active(m_requests.get(), requestId)) {
         return;
     }
     m_client->cancel(requestId);
@@ -75,7 +78,7 @@ void DirectoryMetricsService::handleProgress(
     Backend::BackendRequestId requestId,
     const Backend::DirectoryMetricsProgress &progress)
 {
-    if (requestId != 0 && requestId == activeRequest()) {
+    if (explorer_tracker_matches_active(m_requests.get(), requestId)) {
         emit this->progress(requestId, progress);
     }
 }
@@ -93,7 +96,9 @@ void DirectoryMetricsService::handleFailure(const Backend::BackendError &error)
 {
     if (!explorer_tracker_finish(m_requests.get(), error.requestId))
         return;
-    if (error.code == QStringLiteral("cancelled")) {
+    const QByteArray errorCode = error.code.toUtf8();
+    if (explorer_backend_metrics_failure_is_cancelled(
+            {reinterpret_cast<const uint8_t *>(errorCode.constData()), size_t(errorCode.size())})) {
         Backend::DirectoryMetricsResult result;
         result.requestId = error.requestId;
         result.operation = QStringLiteral("directory-metrics");

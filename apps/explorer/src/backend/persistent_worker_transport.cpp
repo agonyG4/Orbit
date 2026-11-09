@@ -5,7 +5,6 @@
 #include <QFileInfo>
 #include <QPointer>
 
-#include <utility>
 
 #include "backend/backend_protocol_bridge.h"
 #include "runtime/startup_trace.h"
@@ -13,6 +12,15 @@
 namespace Astrea::Explorer::Native::Backend {
 
 namespace {
+
+BackendTransportError terminalError(ExplorerBackendTerminalCause cause)
+{
+    const auto plan = explorer_backend_terminal_error(cause, true);
+    BackendTransportError error;
+    error.code = ProtocolBridge::string(plan.code);
+    error.message = ProtocolBridge::string(plan.message);
+    return error;
+}
 
 void writeRequest(QProcess *worker, BackendRequestId requestId,
                   const QStringList &arguments = {}, const QByteArray &payload = {},
@@ -39,6 +47,7 @@ PersistentWorkerTransport::PersistentWorkerTransport(
     , m_options(options)
     , m_worker(new QProcess(this))
     , m_protocol(explorer_backend_worker_new(), &explorer_backend_worker_free)
+    , m_lifecycle(ProtocolBridge::makeLifecycle())
 {
     m_worker->setProcessChannelMode(QProcess::SeparateChannels);
     connect(m_worker, &QProcess::started, this, [this] {
@@ -53,7 +62,7 @@ PersistentWorkerTransport::PersistentWorkerTransport(
 
 PersistentWorkerTransport::~PersistentWorkerTransport()
 {
-    failAll(QStringLiteral("worker_shutdown"), QStringLiteral("backend worker shut down"));
+    failAll(EXPLORER_BACKEND_TERMINAL_CAUSE_SHUTDOWN);
     if (m_worker->state() != QProcess::NotRunning) {
         m_worker->terminate();
         if (!m_worker->waitForFinished(250)) {
@@ -76,9 +85,7 @@ BackendRequestId PersistentWorkerTransport::start(
     PendingRequest pending;
     pending.arguments = arguments;
     if (stdinPayload.size() > m_options.maxStdinPayloadBytes) {
-        BackendTransportError error;
-        error.code = QStringLiteral("input_limit_exceeded");
-        error.message = QStringLiteral("backend stdin payload exceeded the configured limit");
+        BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_INPUT_LIMIT);
         error.requestId = requestId;
         emitFailed(requestId, error);
         return requestId;
@@ -90,6 +97,7 @@ BackendRequestId PersistentWorkerTransport::start(
         handleTimeout(requestId);
     });
     m_pending.insert(requestId, pending);
+    explorer_backend_lifecycle_queue(m_lifecycle.get(), requestId);
     explorer_backend_worker_track(m_protocol.get(), requestId,
                                   ProtocolBridge::bytes(arguments.value(0).toUtf8()));
     if (m_options.requestTimeoutMs > 0) {
@@ -100,7 +108,6 @@ BackendRequestId PersistentWorkerTransport::start(
         handleWorkerError(QProcess::FailedToStart);
         return requestId;
     }
-    m_waitingRequests.append(requestId);
     if (m_worker->state() == QProcess::Running) {
         handleWorkerStarted();
     }
@@ -113,17 +120,21 @@ void PersistentWorkerTransport::cancel(BackendRequestId requestId)
     if (it == m_pending.end()) {
         return;
     }
-    BackendTransportError error;
-    error.code = QStringLiteral("cancelled");
-    error.message = QStringLiteral("request cancelled");
+    BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_CANCELLED);
     error.requestId = requestId;
     explorer_backend_worker_forget(m_protocol.get(), requestId);
+    const auto decision = explorer_backend_lifecycle_terminal(
+        m_lifecycle.get(), requestId, EXPLORER_BACKEND_TERMINAL_CAUSE_CANCELLED);
+    if (decision == EXPLORER_BACKEND_TERMINAL_IGNORE)
+        return;
+    explorer_backend_lifecycle_finish(m_lifecycle.get(), requestId);
     const auto pending = m_pending.take(requestId);
-    m_waitingRequests.removeAll(requestId);
     if (pending.timeout)
         pending.timeout->deleteLater();
-    writeRequest(m_worker, requestId, {}, {}, true);
-    emitFailed(requestId, error);
+    if (decision == EXPLORER_BACKEND_TERMINAL_PUBLISH_AND_CANCEL)
+        writeRequest(m_worker, requestId, {}, {}, true);
+    if (decision != EXPLORER_BACKEND_TERMINAL_IGNORE)
+        emitFailed(requestId, error);
 }
 
 QString PersistentWorkerTransport::resolveBackendProgram() const
@@ -160,8 +171,14 @@ bool PersistentWorkerTransport::ensureWorker()
 
 void PersistentWorkerTransport::handleWorkerStarted()
 {
-    const QVector<BackendRequestId> waiting = std::exchange(m_waitingRequests, {});
-    for (const BackendRequestId requestId : waiting) {
+    // The queued IDs are popped one at a time, but this method emits no Qt
+    // signals; the process state guard keeps a reentrant restart from flushing
+    // old requests into a replacement worker.
+    for (BackendRequestId requestId = explorer_backend_lifecycle_take_queued(m_lifecycle.get());
+         requestId != 0;
+         requestId = explorer_backend_lifecycle_take_queued(m_lifecycle.get())) {
+        if (m_worker->state() != QProcess::Running)
+            return;
         sendRequest(requestId);
     }
 }
@@ -188,10 +205,10 @@ void PersistentWorkerTransport::handleReadyRead()
             next, &explorer_backend_frame_free);
         const auto response = explorer_backend_frame_view(frame.get());
         if (response.kind == EXPLORER_BACKEND_LIMIT || response.kind == EXPLORER_BACKEND_PROTOCOL_ERROR) {
-            const bool limitExceeded = response.kind == EXPLORER_BACKEND_LIMIT;
-            failAll(limitExceeded ? QStringLiteral("output_limit_exceeded") : QStringLiteral("protocol_error"),
-                    limitExceeded ? QStringLiteral("worker response exceeded line limit")
-                                  : QStringLiteral("invalid persistent worker response"));
+            const auto cause = response.kind == EXPLORER_BACKEND_LIMIT
+                ? EXPLORER_BACKEND_TERMINAL_CAUSE_LINE_LIMIT
+                : EXPLORER_BACKEND_TERMINAL_CAUSE_PROTOCOL_FAILURE;
+            failAll(cause);
             if (self)
                 m_worker->kill();
             return;
@@ -203,10 +220,15 @@ void PersistentWorkerTransport::handleReadyRead()
             continue;
         }
         const auto pending = m_pending.take(id);
+        const auto decision = explorer_backend_lifecycle_terminal(
+            m_lifecycle.get(), id, EXPLORER_BACKEND_TERMINAL_CAUSE_COMPLETED);
+        explorer_backend_lifecycle_finish(m_lifecycle.get(), id);
         if (pending.timeout) {
             pending.timeout->stop();
             pending.timeout->deleteLater();
         }
+        if (decision == EXPLORER_BACKEND_TERMINAL_IGNORE)
+            continue;
         if (response.kind == EXPLORER_BACKEND_COMPLETED) {
             emitCompleted(id, payload);
         } else {
@@ -223,7 +245,7 @@ void PersistentWorkerTransport::handleReadyRead()
 void PersistentWorkerTransport::handleWorkerError(QProcess::ProcessError error)
 {
     if (error == QProcess::FailedToStart) {
-        failAll(QStringLiteral("worker_start_failed"), m_worker->errorString());
+        failAll(EXPLORER_BACKEND_TERMINAL_CAUSE_WORKER_START_FAILURE, m_worker->errorString());
     }
 }
 
@@ -232,9 +254,8 @@ void PersistentWorkerTransport::handleWorkerFinished(int exitCode, QProcess::Exi
     Q_UNUSED(exitCode)
     Q_UNUSED(status)
     explorer_backend_worker_reset(m_protocol.get());
-    m_waitingRequests.clear();
     if (!m_pending.isEmpty()) {
-        failAll(QStringLiteral("worker_crashed"), QStringLiteral("backend worker exited unexpectedly"));
+        failAll(EXPLORER_BACKEND_TERMINAL_CAUSE_WORKER_CRASHED);
     }
 }
 
@@ -244,20 +265,26 @@ void PersistentWorkerTransport::handleTimeout(BackendRequestId requestId)
     if (it == m_pending.end()) {
         return;
     }
-    BackendTransportError error;
-    error.code = QStringLiteral("timeout");
-    error.message = QStringLiteral("persistent backend request timed out");
+    BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_TIMED_OUT);
     error.requestId = requestId;
     explorer_backend_worker_forget(m_protocol.get(), requestId);
+    const auto decision = explorer_backend_lifecycle_terminal(
+        m_lifecycle.get(), requestId, EXPLORER_BACKEND_TERMINAL_CAUSE_TIMED_OUT);
+    if (decision == EXPLORER_BACKEND_TERMINAL_IGNORE)
+        return;
+    explorer_backend_lifecycle_finish(m_lifecycle.get(), requestId);
     const auto pending = m_pending.take(requestId);
-    m_waitingRequests.removeAll(requestId);
     if (pending.timeout)
         pending.timeout->deleteLater();
-    writeRequest(m_worker, requestId, {}, {}, true);
-    emitFailed(requestId, error);
+    if (decision == EXPLORER_BACKEND_TERMINAL_PUBLISH_AND_CANCEL)
+        writeRequest(m_worker, requestId, {}, {}, true);
+    if (decision != EXPLORER_BACKEND_TERMINAL_IGNORE)
+        emitFailed(requestId, error);
 }
 
-void PersistentWorkerTransport::failAll(const QString &code, const QString &message)
+void PersistentWorkerTransport::failAll(
+    ExplorerBackendTerminalCause cause,
+    const QString &nativeMessage)
 {
     const auto requests = m_pending.keys();
     const QPointer<PersistentWorkerTransport> self(this);
@@ -268,16 +295,19 @@ void PersistentWorkerTransport::failAll(const QString &code, const QString &mess
         if (it == m_pending.end()) {
             continue;
         }
-        BackendTransportError error;
-        error.code = code;
-        error.message = message;
+        BackendTransportError error = terminalError(cause);
+        if (cause == EXPLORER_BACKEND_TERMINAL_CAUSE_WORKER_START_FAILURE)
+            error.message = nativeMessage;
         error.requestId = requestId;
         explorer_backend_worker_forget(m_protocol.get(), requestId);
+        const auto decision = explorer_backend_lifecycle_terminal(
+            m_lifecycle.get(), requestId, cause);
+        explorer_backend_lifecycle_finish(m_lifecycle.get(), requestId);
         const auto pending = m_pending.take(requestId);
         if (pending.timeout)
             pending.timeout->deleteLater();
-        m_waitingRequests.removeAll(requestId);
-        emitFailed(requestId, error);
+        if (decision != EXPLORER_BACKEND_TERMINAL_IGNORE)
+            emitFailed(requestId, error);
     }
 }
 

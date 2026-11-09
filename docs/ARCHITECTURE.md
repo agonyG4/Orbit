@@ -43,10 +43,11 @@ image.
   live in Rust. Qt checks native launcher availability, forwards process
   events and exposes the resulting state to QML.
   The Rust backend protocol core builds commands, frames persistent worker
-  messages, and aggregates streamed payloads by request. Rust decodes listings,
+  messages, and aggregates streamed payloads by request. Rust owns the worker
+  queue, request lifecycle and terminal error policy. It decodes listings,
   devices, operation events, directory metrics and utility replies. Qt projects
   those replies into its model types, dates, URLs and dynamic JSON objects and
-  owns process I/O, timeouts and typed UI signals.
+  owns process I/O, timers and typed UI signals.
   Navigation paths, per-tab history, active tab selection and stable IDs belong
   to the Rust navigation core. Its atomic snapshots populate read-only Qt
   projections before ordered notifications. Content dispatch epochs discard
@@ -61,22 +62,23 @@ image.
   responses. Rust also classifies remote and virtual locations and decides
   whether the directory watcher should run. Qt parses URL schemes and operates
   the native watcher.
-  The facade uses Rust for directory metrics state and stale event filtering,
-  and for trash view recognition, operation routing and completion policy. Qt
-  reads native paths and selected rows, dispatches service calls and emits
-  property notifications.
+  The facade uses Rust for directory metrics and network request state, stale
+  event filtering, selected-item lookup, and trash routing. Qt reads native
+  paths and model rows, dispatches service calls and emits property
+  notifications.
   Explorer settings defaults, zoom normalization and change detection live
   in Rust. Qt keeps the settings projection, existing INI storage, signals
   and bindings to navigation and device controllers.
-  Rust also selects the runtime root, validates the resource layout and
-  determines which launch modes are available. Qt supplies normalized paths
-  and native filesystem probes, then uses the selected QML import paths.
+  Rust selects the startup mode, initial folder source and runtime root,
+  validates the resource layout and determines which launch modes are
+  available. Qt supplies native paths and filesystem probes, then loads
+  the selected QML and import paths.
   Rust owns portal startup option parsing, request lifetime and selection rules. Qt
   projects the dialog state and checks the selected paths on the filesystem.
   Rust handles search state, breadcrumbs, readiness decisions and recent projection order.
   It also owns thumbnail scan bounds, eligibility, scheduling, ranking,
-  visit confirmation, per-folder scan progress, decoded-cache keys and
-  admission, and which previews survive a listing refresh. Qt enumerates
+  visit confirmation, per-folder scan progress, decoded-cache keys, admission
+  and downscale decisions, and which previews survive a listing refresh. Qt enumerates
   storage, checks local cache files, decodes and caches images, and applies
   the retention plan to model rows. Rust filters directory watcher events
   and supplies the debounce interval; Qt registers filesystem watches and

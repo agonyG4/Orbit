@@ -128,6 +128,20 @@ pub unsafe extern "C" fn explorer_tracker_active(state: *const RequestTracker) -
     unsafe { &*state }.active
 }
 
+fn active_matches(state: &RequestTracker, id: u64) -> bool {
+    id != 0 && state.active == id
+}
+
+/// # Safety
+/// State must be live and readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_tracker_matches_active(
+    state: *const RequestTracker,
+    id: u64,
+) -> bool {
+    active_matches(unsafe { &*state }, id)
+}
+
 /// # Safety
 /// State must be live and exclusively accessible.
 #[unsafe(no_mangle)]
@@ -165,6 +179,18 @@ pub unsafe extern "C" fn explorer_tracker_cancel_epoch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_request_matches_only_a_nonzero_current_id() {
+        let tracker = RequestTracker {
+            active: 42,
+            ..RequestTracker::default()
+        };
+
+        assert!(active_matches(&tracker, 42));
+        assert!(!active_matches(&tracker, 0));
+        assert!(!active_matches(&tracker, 7));
+    }
 
     #[test]
     fn superseded_reservation_cannot_bind_or_finish_the_new_request() {

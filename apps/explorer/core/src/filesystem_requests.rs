@@ -83,6 +83,51 @@ pub unsafe extern "C" fn explorer_network_address(input: ExplorerCoreString) -> 
 pub struct NetworkRequests {
     probe: u64,
     mount: u64,
+    probe_epoch: u64,
+    mount_reserved: bool,
+}
+
+/// # Safety
+/// State is live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_network_begin_probe(state: &mut NetworkRequests) -> u64 {
+    state.probe_epoch = state.probe_epoch.wrapping_add(1);
+    state.probe = 0;
+    state.probe_epoch
+}
+
+/// # Safety
+/// State is live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_network_bind_probe(
+    state: &mut NetworkRequests,
+    epoch: u64,
+    id: u64,
+) {
+    if state.probe_epoch == epoch {
+        state.probe = id;
+    }
+}
+
+/// # Safety
+/// State is live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_network_reserve_mount(state: &mut NetworkRequests) -> bool {
+    if state.mount_reserved || state.mount != 0 {
+        return false;
+    }
+    state.mount_reserved = true;
+    true
+}
+
+/// # Safety
+/// State is live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_network_bind_mount(state: &mut NetworkRequests, id: u64) {
+    if state.mount_reserved {
+        state.mount_reserved = false;
+        state.mount = id;
+    }
 }
 
 /// # Safety
@@ -114,5 +159,43 @@ pub unsafe extern "C" fn explorer_network_complete(
             if ok { 3 } else { 4 }
         }
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod network_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn newer_probe_owns_the_slot_and_mount_reservation_blocks_reentry() {
+        let mut state = NetworkRequests::default();
+        // SAFETY: each call has exclusive access and operation views are static.
+        unsafe {
+            let previous = explorer_network_begin_probe(&mut state);
+            let current = explorer_network_begin_probe(&mut state);
+            explorer_network_bind_probe(&mut state, current, 12);
+            explorer_network_bind_probe(&mut state, previous, 11);
+            assert_eq!(
+                explorer_network_complete(&mut state, 11, view(b"network-mount-probe"), true, 1.0),
+                0
+            );
+            assert_eq!(
+                explorer_network_complete(&mut state, 12, view(b"network-mount-probe"), true, 1.0),
+                2
+            );
+
+            assert!(explorer_network_reserve_mount(&mut state));
+            assert!(!explorer_network_reserve_mount(&mut state));
+            explorer_network_bind_mount(&mut state, 21);
+            assert_eq!(
+                explorer_network_complete(&mut state, 20, view(b"network-mount"), true, 0.0),
+                0
+            );
+            assert_eq!(
+                explorer_network_complete(&mut state, 21, view(b"network-mount"), true, 0.0),
+                3
+            );
+            assert!(explorer_network_reserve_mount(&mut state));
+        }
     }
 }

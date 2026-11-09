@@ -8,6 +8,9 @@ extern "C" {
 /* One Qt thread owns the state. View strings borrow exact UTF-16 until the
  * next mutation or free. Input strings borrow readable ranges for the call. */
 typedef struct ExplorerFacadeMetrics ExplorerFacadeMetrics;
+typedef ExplorerDirectoryKey (*ExplorerSelectedName)(void *context, int32_t row);
+int32_t explorer_facade_selected_item_index(ExplorerDirectoryKey selected, int32_t rows,
+                                           ExplorerSelectedName name, void *context);
 typedef struct ExplorerFacadeCounts {
     int64_t bytes;
     int64_t file_count;

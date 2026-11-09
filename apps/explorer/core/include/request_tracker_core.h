@@ -29,6 +29,7 @@ ExplorerRequestReservation explorer_tracker_reserve(ExplorerRequestTracker *stat
 bool explorer_tracker_reserved(const ExplorerRequestTracker *state, uint64_t epoch);
 bool explorer_tracker_bind(ExplorerRequestTracker *state, uint64_t epoch, uint64_t id);
 uint64_t explorer_tracker_active(const ExplorerRequestTracker *state);
+bool explorer_tracker_matches_active(const ExplorerRequestTracker *state, uint64_t id);
 bool explorer_tracker_finish(ExplorerRequestTracker *state, uint64_t id);
 uint64_t explorer_tracker_complete(ExplorerRequestTracker *state, uint64_t id);
 uint64_t explorer_tracker_cancel_epoch(ExplorerRequestTracker *state, uint64_t epoch);

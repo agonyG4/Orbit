@@ -8,6 +8,19 @@ const MISSING_RESULT: &str = "directory metrics did not produce one terminal res
 const INVALID_PROGRESS: &str = "directory metrics progress fields have incompatible types";
 const INVALID_RESULT: &str = "directory metrics result fields have incompatible types";
 
+fn failure_is_cancellation(code: &[u8]) -> bool {
+    code == b"cancelled"
+}
+
+/// # Safety
+/// Code must reference readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_metrics_failure_is_cancelled(
+    code: ExplorerCoreString,
+) -> bool {
+    unsafe { array(code.data, code.len) }.is_some_and(failure_is_cancellation)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct MetricsCounts {
@@ -206,5 +219,12 @@ mod tests {
         );
         assert!(decode(format!("{terminal}\n{terminal}").as_bytes(), false).is_err());
         assert!(decode(b"", false).is_err());
+    }
+
+    #[test]
+    fn metrics_classifies_only_the_cancelled_failure_code_as_cancellation() {
+        assert!(failure_is_cancellation(b"cancelled"));
+        assert!(!failure_is_cancellation(b"protocol_error"));
+        assert!(!failure_is_cancellation(b"Cancelled"));
     }
 }

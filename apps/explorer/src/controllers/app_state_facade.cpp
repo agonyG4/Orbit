@@ -1457,10 +1457,12 @@ BackendRequestId AppStateFacade::createDesktopShortcut(const QString &path)
 
 BackendRequestId AppStateFacade::requestNetworkMountProbe(const QString &rootPath)
 {
-    m_networkRequests.probe = m_filesystemService == nullptr
-        ? 0
-        : m_filesystemService->networkMountProbe(rootPath);
-    return m_networkRequests.probe;
+    const auto epoch = explorer_network_begin_probe(&m_networkRequests);
+    const QPointer<AppStateFacade> self(this);
+    const auto id = m_filesystemService ? m_filesystemService->networkMountProbe(rootPath) : 0;
+    if (self)
+        explorer_network_bind_probe(&m_networkRequests, epoch, id);
+    return self ? id : 0;
 }
 
 void AppStateFacade::deleteSelected()
@@ -1886,13 +1888,19 @@ bool AppStateFacade::writePortalResult(const QString &json)
 
 BackendRequestId AppStateFacade::connectToNetwork(const QString &address)
 {
-    if (m_filesystemService == nullptr || m_networkRequests.mount != 0)
+    if (m_filesystemService == nullptr)
         return 0;
     const auto normalized = normalizedNetworkAddress(address);
     if (normalized.isEmpty())
         return 0;
-    m_networkRequests.mount = m_filesystemService->networkMount(normalized);
-    return m_networkRequests.mount;
+    if (!explorer_network_reserve_mount(&m_networkRequests))
+        return 0;
+    const QPointer<AppStateFacade> self(this);
+    const BackendRequestId requestId = m_filesystemService->networkMount(normalized);
+    if (!self)
+        return 0;
+    explorer_network_bind_mount(&m_networkRequests, requestId);
+    return requestId;
 }
 
 QString AppStateFacade::normalizedNetworkAddress(const QString &address) const
@@ -1933,24 +1941,22 @@ int AppStateFacade::removePathsFromFileModel(const QStringList &paths)
 QVariant AppStateFacade::selectedItem() const
 {
     const QString selectedName = m_selection->selectedFile();
-    if (selectedName.isEmpty()) {
+    struct Rows { const DirectoryModel *model; QString name; } rows{m_model, {}};
+    const auto nameAt = [](void *context, int32_t row) {
+        auto &rows = *static_cast<Rows *>(context);
+        rows.name = rows.model->data(rows.model->index(row, 0), DirectoryModel::FileNameRole).toString();
+        return nativeString(rows.name);
+    };
+    const auto row = explorer_facade_selected_item_index(
+        nativeString(selectedName), m_model->rowCount(), nameAt, &rows);
+    if (row < 0)
         return {};
-    }
-    for (int row = 0; row < m_model->rowCount(); ++row) {
-        const QModelIndex index = m_model->index(row, 0);
-        if (m_model->data(index, DirectoryModel::FileNameRole).toString() != selectedName) {
-            continue;
-        }
-        QVariantMap item;
-        const QHash<int, QByteArray> roles = m_model->roleNames();
-        for (auto role = roles.cbegin(); role != roles.cend(); ++role) {
-            item.insert(
-                QString::fromUtf8(role.value()),
-                m_model->data(index, role.key()));
-        }
-        return item;
-    }
-    return {};
+    const QModelIndex index = m_model->index(row, 0);
+    QVariantMap item;
+    const auto roles = m_model->roleNames();
+    for (auto role = roles.cbegin(); role != roles.cend(); ++role)
+        item.insert(QString::fromUtf8(role.value()), m_model->data(index, role.key()));
+    return item;
 }
 
 QString AppStateFacade::fileUrlForPath(const QString &path) const

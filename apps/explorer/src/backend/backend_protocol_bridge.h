@@ -10,6 +10,13 @@
 
 namespace Astrea::Explorer::Native::Backend::ProtocolBridge {
 
+using Lifecycle = std::unique_ptr<ExplorerBackendLifecycle, decltype(&explorer_backend_lifecycle_free)>;
+
+inline Lifecycle makeLifecycle()
+{
+    return Lifecycle(explorer_backend_lifecycle_new(), &explorer_backend_lifecycle_free);
+}
+
 inline ExplorerCoreString bytes(const QByteArray &value)
 {
     return {reinterpret_cast<const uint8_t *>(value.constData()), size_t(value.size())};

@@ -5,7 +5,7 @@
 #include <QTimer>
 #include <memory>
 
-#include "backend_protocol_core.h"
+#include "backend/backend_protocol_bridge.h"
 
 #include "backend/backend_transport.h"
 
@@ -51,13 +51,13 @@ private:
     void handleWorkerError(QProcess::ProcessError error);
     void handleWorkerFinished(int exitCode, QProcess::ExitStatus status);
     void handleTimeout(BackendRequestId requestId);
-    void failAll(const QString &code, const QString &message);
+    void failAll(ExplorerBackendTerminalCause cause, const QString &nativeMessage = {});
 
     PersistentWorkerTransportOptions m_options;
     QProcess *m_worker = nullptr;
     std::unique_ptr<ExplorerBackendWorker, decltype(&explorer_backend_worker_free)> m_protocol;
+    ProtocolBridge::Lifecycle m_lifecycle;
     QHash<BackendRequestId, PendingRequest> m_pending;
-    QVector<BackendRequestId> m_waitingRequests;
 };
 
 } // namespace Astrea::Explorer::Native::Backend

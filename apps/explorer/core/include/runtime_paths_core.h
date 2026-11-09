@@ -43,6 +43,24 @@ ExplorerRuntimeView explorer_runtime_view(const ExplorerRuntimeResolution *paths
 ExplorerDirectoryKey explorer_runtime_list_item(const ExplorerRuntimeResolution *paths,
                                                 bool diagnostic, size_t index);
 void explorer_runtime_free(ExplorerRuntimeResolution *paths);
+typedef struct ExplorerRuntimeStartupPlan {
+    uint8_t mode;
+    bool standalone_test;
+    bool require_runtime;
+    bool prime_navigation;
+} ExplorerRuntimeStartupPlan;
+enum ExplorerRuntimeStartupMode {
+    EXPLORER_RUNTIME_NORMAL,
+    EXPLORER_RUNTIME_BOOTSTRAP,
+    EXPLORER_RUNTIME_PORTAL,
+};
+ExplorerRuntimeStartupPlan explorer_runtime_startup_plan(bool bootstrap, bool portal, bool self_test);
+enum ExplorerRuntimeStartFolder {
+    EXPLORER_RUNTIME_OVERRIDE_FOLDER,
+    EXPLORER_RUNTIME_SAVED_FOLDER,
+    EXPLORER_RUNTIME_HOME_FOLDER,
+};
+uint8_t explorer_runtime_start_folder(bool has_override, bool has_saved);
 #ifdef __cplusplus
 }
 #endif

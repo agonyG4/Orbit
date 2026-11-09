@@ -503,6 +503,34 @@ pub extern "C" fn explorer_thumbnail_sync_image(png: bool, width: i32, height: i
     png && (1..=1024).contains(&width) && (1..=1024).contains(&height)
 }
 
+fn thumbnail_needs_downscale(
+    original_width: i32,
+    original_height: i32,
+    requested_width: i32,
+    requested_height: i32,
+) -> bool {
+    original_width >= 0
+        && original_height >= 0
+        && requested_width >= 0
+        && requested_height >= 0
+        && (original_width > requested_width || original_height > requested_height)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_needs_downscale(
+    original_width: i32,
+    original_height: i32,
+    requested_width: i32,
+    requested_height: i32,
+) -> bool {
+    thumbnail_needs_downscale(
+        original_width,
+        original_height,
+        requested_width,
+        requested_height,
+    )
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_thumbnail_decoded_cost(bytes: i64) -> i64 {
     (bytes.saturating_add(1023) / 1024).max(1)
@@ -761,6 +789,15 @@ mod tests {
         assert!(explorer_thumbnail_sync_candidate(256, 1024 * 1024));
         assert!(!explorer_thumbnail_sync_candidate(0, 512));
         assert!(!explorer_thumbnail_sync_image(true, 1025, 100));
+    }
+
+    #[test]
+    fn downscale_policy_requires_valid_sizes_and_an_oversized_dimension() {
+        assert!(thumbnail_needs_downscale(2048, 1024, 1024, 1024));
+        assert!(thumbnail_needs_downscale(1024, 2048, 1024, 1024));
+        assert!(!thumbnail_needs_downscale(512, 256, 1024, 1024));
+        assert!(!thumbnail_needs_downscale(-1, 256, 1024, 1024));
+        assert!(!thumbnail_needs_downscale(512, 256, 1024, -1));
     }
 
     #[test]

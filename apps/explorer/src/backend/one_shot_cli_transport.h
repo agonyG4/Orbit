@@ -1,8 +1,10 @@
 #pragma once
 
 #include <QHash>
+#include <memory>
 
 #include "backend/backend_transport.h"
+#include "backend/backend_protocol_bridge.h"
 
 class QProcess;
 class QTimer;
@@ -37,12 +39,6 @@ signals:
     void requestReleased(BackendRequestId requestId);
 
 private:
-    enum class Lifecycle
-    {
-        Running,
-        Cancelling,
-    };
-
     struct ActiveRequest
     {
         QStringList arguments;
@@ -51,8 +47,6 @@ private:
         QProcess *process = nullptr;
         QTimer *timer = nullptr;
         QTimer *terminationTimer = nullptr;
-        Lifecycle lifecycle = Lifecycle::Running;
-        bool terminalPublished = false;
     };
 
     QString resolveBackendProgram() const;
@@ -72,13 +66,15 @@ private:
     bool appendBounded(QByteArray &buffer, const QByteArray &chunk, int limit) const;
     void failOutputLimit(BackendRequestId requestId, const char *streamName);
     void completeSuccess(BackendRequestId requestId, const QByteArray &payload);
-    void completeFailure(BackendRequestId requestId, const BackendTransportError &error);
-    void beginCancellation(BackendRequestId requestId);
+    void completeFailure(BackendRequestId requestId, const BackendTransportError &error,
+                         ExplorerBackendTerminalCause cause);
+    void performCancellation(BackendRequestId requestId);
     void releaseRequest(BackendRequestId requestId);
     ActiveRequest *activeRequest(BackendRequestId requestId);
 
     OneShotCliTransportOptions m_options;
     QHash<BackendRequestId, ActiveRequest> m_activeRequests;
+    ProtocolBridge::Lifecycle m_lifecycle;
 };
 
 } // namespace Astrea::Explorer::Native::Backend
