@@ -76,7 +76,9 @@ image.
   the selected QML and import paths.
   Rust owns portal startup option parsing, request lifetime and selection rules. Qt
   projects the dialog state and checks the selected paths on the filesystem.
-  Rust handles search state, breadcrumbs, readiness decisions and recent projection order.
+  Rust handles search state, breadcrumbs, listing options, readiness decisions
+  and recent projection order. Open With lookup precedence also lives in Rust;
+  Qt supplies native file probes and catalog entries.
   It also owns thumbnail scan bounds, eligibility, scheduling, ranking,
   visit confirmation, per-folder scan progress, decoded-cache keys, admission
   and downscale decisions, and which previews survive a listing refresh. Qt enumerates

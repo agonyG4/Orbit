@@ -31,6 +31,23 @@ ExplorerNavigationPresentationView explorer_nav_presentation_view(const Explorer
 uint8_t explorer_nav_search_apply(ExplorerNavigationPresentation *state, uint8_t operation,
                                   ExplorerDirectoryKey root, ExplorerDirectoryKey query);
 bool explorer_nav_set_ready(ExplorerNavigationPresentation *state, bool ready);
+typedef struct ExplorerNavigationListingOptions {
+    ExplorerDirectoryKey sort_field;
+    bool show_hidden;
+    bool sort_ascending;
+    bool folders_first;
+    bool previews;
+} ExplorerNavigationListingOptions;
+enum ExplorerNavigationListingOption {
+    EXPLORER_LISTING_SHOW_HIDDEN,
+    EXPLORER_LISTING_SORT_ASCENDING,
+    EXPLORER_LISTING_FOLDERS_FIRST,
+    EXPLORER_LISTING_PREVIEWS,
+    EXPLORER_LISTING_SORT_FIELD,
+};
+ExplorerNavigationListingOptions explorer_nav_listing_options(const ExplorerNavigationPresentation *state);
+bool explorer_nav_listing_option_set(ExplorerNavigationPresentation *state, uint8_t option,
+                                     bool enabled, ExplorerDirectoryKey sort_field);
 typedef struct ExplorerNavigationListingPlan {
     uint8_t readiness;
     bool recent;

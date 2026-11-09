@@ -60,6 +60,48 @@ struct Candidate<'a> {
     index: usize,
 }
 
+#[repr(i32)]
+enum ApplicationLookupPlan {
+    Exact = 0,
+    ResolveSnapshot = 1,
+    NormalizedKey = 2,
+}
+
+#[repr(i32)]
+enum EntryLookupPlan {
+    ExplicitFile = 0,
+    CatalogKey = 1,
+    BuildFallback = 2,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_open_with_application_lookup_plan(
+    exact_match: bool,
+    catalog_ready: bool,
+) -> i32 {
+    if exact_match {
+        ApplicationLookupPlan::Exact as i32
+    } else if catalog_ready {
+        ApplicationLookupPlan::ResolveSnapshot as i32
+    } else {
+        ApplicationLookupPlan::NormalizedKey as i32
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_open_with_entry_lookup_plan(
+    explicit_file: bool,
+    catalog_match: bool,
+) -> i32 {
+    if explicit_file {
+        EntryLookupPlan::ExplicitFile as i32
+    } else if catalog_match {
+        EntryLookupPlan::CatalogKey as i32
+    } else {
+        EntryLookupPlan::BuildFallback as i32
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Ranked {
@@ -266,6 +308,16 @@ pub unsafe extern "C" fn explorer_open_with_order(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lookup_plans_preserve_catalog_and_path_precedence() {
+        assert_eq!(explorer_open_with_application_lookup_plan(true, false), 0);
+        assert_eq!(explorer_open_with_application_lookup_plan(false, true), 1);
+        assert_eq!(explorer_open_with_application_lookup_plan(false, false), 2);
+        assert_eq!(explorer_open_with_entry_lookup_plan(true, true), 0);
+        assert_eq!(explorer_open_with_entry_lookup_plan(false, true), 1);
+        assert_eq!(explorer_open_with_entry_lookup_plan(false, false), 2);
+    }
 
     #[test]
     fn only_the_current_discovery_can_finish() {

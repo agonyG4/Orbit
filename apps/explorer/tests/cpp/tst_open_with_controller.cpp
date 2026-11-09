@@ -20,6 +20,8 @@ private slots:
     void reentrantDiscoveryKeepsNewestListAndDefault();
     void resolvesDesktopEntryForRecentHistory();
     void resolvesManyDesktopEntriesThroughOneIndexedCatalog();
+    void explicitDesktopFilePathTakesPrecedenceOverCatalogId();
+    void resolvesNormalizedCatalogIdsThroughRustPolicy();
     void derivesNestedIdsAndPreservesXdgPrecedence();
     void matchesQtDesktopEntryValueSemantics_data();
     void matchesQtDesktopEntryValueSemantics();
@@ -246,6 +248,36 @@ void OpenWithControllerTest::resolvesManyDesktopEntriesThroughOneIndexedCatalog(
         QCOMPARE(application.name, QStringLiteral("Example %1").arg(index));
         QCOMPARE(application.icon, QStringLiteral("example-%1").arg(index));
     }
+}
+
+void OpenWithControllerTest::explicitDesktopFilePathTakesPrecedenceOverCatalogId()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString desktopFile = QDir(directory.path()).filePath(QStringLiteral("foo.desktop"));
+    QFile file(desktopFile);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write(QByteArrayLiteral(
+        "[Desktop Entry]\nType=Application\nName=Path Entry\nExec=path-entry\n")) > 0);
+    file.close();
+
+    OpenWithController::DesktopCatalog catalog;
+    catalog.insert(QStringLiteral("foo.desktop"), {
+        QStringLiteral("foo.desktop"), QStringLiteral("Catalog Entry"), {}, QStringLiteral("/catalog/foo.desktop")
+    });
+    const auto resolved = OpenWithController::resolveDesktopEntry(desktopFile, &catalog);
+    QCOMPARE(resolved.name, QStringLiteral("Path Entry"));
+    QCOMPARE(resolved.desktopFile, QFileInfo(desktopFile).absoluteFilePath());
+}
+
+void OpenWithControllerTest::resolvesNormalizedCatalogIdsThroughRustPolicy()
+{
+    OpenWithController::DesktopCatalog catalog;
+    catalog.insert(QStringLiteral("foo-bar.desktop"), {
+        QStringLiteral("foo-bar.desktop"), QStringLiteral("Nested Entry"), {}, QStringLiteral("/foo-bar.desktop")
+    });
+    const auto resolved = OpenWithController::resolveDesktopEntry(QStringLiteral("foo/bar"), &catalog);
+    QCOMPARE(resolved.name, QStringLiteral("Nested Entry"));
 }
 
 void OpenWithControllerTest::derivesNestedIdsAndPreservesXdgPrecedence()

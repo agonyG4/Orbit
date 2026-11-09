@@ -281,27 +281,27 @@ bool NavigationController::remoteDirectoryActive() const
 
 bool NavigationController::showHidden() const
 {
-    return m_showHidden;
+    return explorer_nav_listing_options(m_presentation.get()).show_hidden;
 }
 
 QString NavigationController::sortField() const
 {
-    return m_sortField;
+    return qtString(explorer_nav_listing_options(m_presentation.get()).sort_field);
 }
 
 bool NavigationController::sortAscending() const
 {
-    return m_sortAscending;
+    return explorer_nav_listing_options(m_presentation.get()).sort_ascending;
 }
 
 bool NavigationController::foldersFirst() const
 {
-    return m_foldersFirst;
+    return explorer_nav_listing_options(m_presentation.get()).folders_first;
 }
 
 bool NavigationController::previews() const
 {
-    return m_previews;
+    return explorer_nav_listing_options(m_presentation.get()).previews;
 }
 
 void NavigationController::setSearchQuery(const QString &query)
@@ -309,67 +309,43 @@ void NavigationController::setSearchQuery(const QString &query)
     applySearchState(EXPLORER_SEARCH_QUERY, {}, query);
 }
 
+void NavigationController::applyListingOption(uint8_t option, bool enabled, const QString &field)
+{
+    if (!explorer_nav_listing_option_set(m_presentation.get(), option, enabled, nativeString(field)))
+        return;
+    const QPointer<NavigationController> self(this);
+    emit listingOptionsChanged();
+    if (self)
+        refreshCurrentFolder();
+}
+
 void NavigationController::setShowHidden(bool showHiddenValue)
 {
-    if (m_showHidden == showHiddenValue) {
-        return;
-    }
-    m_showHidden = showHiddenValue;
-    emit listingOptionsChanged();
-    if (!m_currentPath.isEmpty()) {
-        refreshCurrentFolder();
-    }
+    applyListingOption(EXPLORER_LISTING_SHOW_HIDDEN, showHiddenValue);
 }
 
 void NavigationController::setSortField(const QString &sortFieldValue)
 {
-    if (m_sortField == sortFieldValue) {
-        return;
-    }
-    m_sortField = sortFieldValue;
-    emit listingOptionsChanged();
-    if (!m_currentPath.isEmpty()) {
-        refreshCurrentFolder();
-    }
+    applyListingOption(EXPLORER_LISTING_SORT_FIELD, false, sortFieldValue);
 }
 
 void NavigationController::setSortAscending(bool sortAscendingValue)
 {
-    if (m_sortAscending == sortAscendingValue) {
-        return;
-    }
-    m_sortAscending = sortAscendingValue;
-    emit listingOptionsChanged();
-    if (!m_currentPath.isEmpty()) {
-        refreshCurrentFolder();
-    }
+    applyListingOption(EXPLORER_LISTING_SORT_ASCENDING, sortAscendingValue);
 }
 
 void NavigationController::setFoldersFirst(bool foldersFirstValue)
 {
-    if (m_foldersFirst == foldersFirstValue) {
-        return;
-    }
-    m_foldersFirst = foldersFirstValue;
-    emit listingOptionsChanged();
-    if (!m_currentPath.isEmpty()) {
-        refreshCurrentFolder();
-    }
+    applyListingOption(EXPLORER_LISTING_FOLDERS_FIRST, foldersFirstValue);
 }
 
 void NavigationController::setPreviews(bool previewsValue)
 {
-    if (m_previewController != nullptr) {
+    const QPointer<NavigationController> self(this);
+    if (m_previewController)
         m_previewController->setEnabled(previewsValue);
-    }
-    if (m_previews == previewsValue) {
-        return;
-    }
-    m_previews = previewsValue;
-    emit listingOptionsChanged();
-    if (!m_currentPath.isEmpty()) {
-        refreshCurrentFolder();
-    }
+    if (self)
+        applyListingOption(EXPLORER_LISTING_PREVIEWS, previewsValue);
 }
 
 void NavigationController::setRecentController(
@@ -400,7 +376,7 @@ void NavigationController::setPreviewController(PreviewController *controller)
     m_previewController = controller;
     if (m_previewController != nullptr) {
         m_previewController->beginGeneration(generation(), m_remoteDirectoryActive);
-        m_previewController->setEnabled(m_previews);
+        m_previewController->setEnabled(previews());
     }
 }
 
@@ -565,9 +541,11 @@ int NavigationController::removePathsFromFileModel(const QStringList &paths)
 
 NavigationController::ListingKey NavigationController::directoryCacheKey(const QString &path) const
 {
-    return ListingKey(explorer_listing_key_new(nativeString(path), nativeString(m_sortField),
+    const auto options = explorer_nav_listing_options(m_presentation.get());
+    return ListingKey(explorer_listing_key_new(nativeString(path), options.sort_field,
                                                QDir::isAbsolutePath(path), isRemotePath(path),
-                                               m_showHidden, m_sortAscending, m_foldersFirst, m_previews),
+                                               options.show_hidden, options.sort_ascending,
+                                               options.folders_first, options.previews),
                       &explorer_listing_key_free);
 }
 
@@ -711,11 +689,12 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
 
     ListRequest request;
     request.path = path;
-    request.showHidden = m_showHidden;
-    request.sortField = m_sortField;
-    request.sortAscending = m_sortAscending;
-    request.foldersFirst = m_foldersFirst;
-    request.previews = m_previews;
+    const auto options = explorer_nav_listing_options(m_presentation.get());
+    request.showHidden = options.show_hidden;
+    request.sortField = qtString(options.sort_field);
+    request.sortAscending = options.sort_ascending;
+    request.foldersFirst = options.folders_first;
+    request.previews = options.previews;
     const BackendRequestId requestId = m_client->list(request);
     if (superseded()) {
         if (self)
@@ -761,11 +740,12 @@ BackendRequestId NavigationController::startSearch(QString root, QString query)
     SearchRequest request;
     request.rootPath = root;
     request.query = query;
-    request.showHidden = m_showHidden;
-    request.sortField = m_sortField;
-    request.sortAscending = m_sortAscending;
-    request.foldersFirst = m_foldersFirst;
-    request.previews = m_previews;
+    const auto options = explorer_nav_listing_options(m_presentation.get());
+    request.showHidden = options.show_hidden;
+    request.sortField = qtString(options.sort_field);
+    request.sortAscending = options.sort_ascending;
+    request.foldersFirst = options.folders_first;
+    request.previews = options.previews;
     const BackendRequestId requestId = m_client->search(request);
     if (superseded()) {
         if (self)

@@ -587,6 +587,16 @@ void NavigationControllerTest::forwardsListingOptionsToBackend()
     QCOMPARE(client.listRequests().constLast().foldersFirst, false);
     QCOMPARE(client.listRequests().constLast().previews, false);
     client.completeList(requestId, {});
+
+    QSignalSpy changes(&navigation, &NavigationController::listingOptionsChanged);
+    const auto before = client.listRequests().size();
+    navigation.setSortField(QStringLiteral("date"));
+    QCOMPARE(changes.count(), 0);
+    QCOMPARE(client.listRequests().size(), before);
+    navigation.setSortField(QStringLiteral("size"));
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.listRequests().size(), before + 1);
+    QCOMPARE(client.listRequests().constLast().sortField, QStringLiteral("size"));
 }
 
 void NavigationControllerTest::forwardsSearchPreviewPreference()

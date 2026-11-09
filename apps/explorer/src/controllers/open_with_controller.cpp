@@ -129,10 +129,12 @@ OpenWithApplication OpenWithController::selectedApplication() const
 OpenWithApplication OpenWithController::applicationForId(const QString &desktopId) const
 {
     const auto direct = m_catalog.constFind(desktopId);
-    if (direct != m_catalog.constEnd()) {
+    const int32_t plan = explorer_open_with_application_lookup_plan(
+        direct != m_catalog.constEnd(), m_catalogService != nullptr && m_catalogService->ready());
+    if (plan == EXPLORER_OPEN_WITH_EXACT) {
         return direct.value();
     }
-    if (m_catalogService != nullptr && m_catalogService->ready()) {
+    if (plan == EXPLORER_OPEN_WITH_RESOLVE_SNAPSHOT) {
         return fromCatalogEntry(
             Services::DesktopApplicationCatalog::resolve(
                 desktopId,
@@ -158,18 +160,21 @@ OpenWithApplication OpenWithController::resolveDesktopEntry(
     const DesktopCatalog *catalog)
 {
     const QFileInfo candidate(desktopId);
-    if (candidate.isFile()) {
+    const bool explicitFile = candidate.isFile();
+    const QString normalized = Services::DesktopFileId::normalize(desktopId);
+    DesktopCatalog::const_iterator found;
+    if (catalog != nullptr)
+        found = catalog->constFind(normalized);
+    const int32_t plan = explorer_open_with_entry_lookup_plan(
+        explicitFile, catalog != nullptr && found != catalog->constEnd());
+    if (plan == EXPLORER_OPEN_WITH_EXPLICIT_FILE) {
         return fromCatalogEntry(
             Services::DesktopApplicationCatalog::readDesktopEntry(
                 candidate.absoluteFilePath(),
                 Services::DesktopFileId::applicationRoots()));
     }
-    const QString normalized = Services::DesktopFileId::normalize(desktopId);
-    if (catalog != nullptr) {
-        const auto found = catalog->constFind(normalized);
-        if (found != catalog->constEnd()) {
-            return found.value();
-        }
+    if (plan == EXPLORER_OPEN_WITH_CATALOG_KEY) {
+        return found.value();
     }
     const auto snapshot = Services::DesktopApplicationCatalog::build();
     return fromCatalogEntry(Services::DesktopApplicationCatalog::resolve(normalized, snapshot));

@@ -30,6 +30,19 @@ bool explorer_open_with_current(const ExplorerOpenWith *state, uint64_t epoch);
 bool explorer_open_with_finish(ExplorerOpenWith *state, uint64_t epoch);
 bool explorer_open_with_replace(ExplorerOpenWith *state, const ExplorerOpenWithChoice *choices, size_t len);
 bool explorer_open_with_select(ExplorerOpenWith *state, ExplorerDirectoryKey id);
+/* Lookup plans preserve the controller's exact, ready-catalog, and path precedence. */
+typedef enum ExplorerOpenWithApplicationLookupPlan {
+    EXPLORER_OPEN_WITH_EXACT = 0,
+    EXPLORER_OPEN_WITH_RESOLVE_SNAPSHOT = 1,
+    EXPLORER_OPEN_WITH_NORMALIZED_KEY = 2
+} ExplorerOpenWithApplicationLookupPlan;
+typedef enum ExplorerOpenWithEntryLookupPlan {
+    EXPLORER_OPEN_WITH_EXPLICIT_FILE = 0,
+    EXPLORER_OPEN_WITH_CATALOG_KEY = 1,
+    EXPLORER_OPEN_WITH_BUILD_FALLBACK = 2
+} ExplorerOpenWithEntryLookupPlan;
+int32_t explorer_open_with_application_lookup_plan(bool exact_match, bool catalog_ready);
+int32_t explorer_open_with_entry_lookup_plan(bool explicit_file, bool catalog_match);
 bool explorer_open_with_prepare_launch(ExplorerOpenWith *state, bool has_desktop_file, bool has_service);
 void explorer_open_with_launch_error(ExplorerOpenWith *state, ExplorerDirectoryKey error);
 bool explorer_open_with_order(const ExplorerOpenWithChoice *choices, size_t len,

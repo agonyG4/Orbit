@@ -170,6 +170,7 @@ private:
     void setLoadError(const QString &error);
     using ListingKey = std::unique_ptr<ExplorerListingKey, decltype(&explorer_listing_key_free)>;
     ListingKey directoryCacheKey(const QString &path) const;
+    void applyListingOption(uint8_t option, bool enabled, const QString &field = {});
     void rememberDisplayedDirectory();
     void discardCachedDirectory(const ListingKey &key);
 
@@ -193,11 +194,6 @@ private:
     bool m_loading = false;
     QString m_loadError;
     bool m_remoteDirectoryActive = false;
-    bool m_showHidden = false;
-    QString m_sortField {QStringLiteral("name")};
-    bool m_sortAscending = true;
-    bool m_foldersFirst = true;
-    bool m_previews = true;
     RecentController *m_recentController = nullptr;
     RecentSourcePaths m_recentSourcePaths;
 };

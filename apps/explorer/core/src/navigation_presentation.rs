@@ -8,6 +8,83 @@ pub struct NavigationPresentation {
     ready: bool,
     query: Vec<u16>,
     root: Vec<u16>,
+    listing: ListingOptions,
+}
+
+struct ListingOptions {
+    sort_field: Vec<u16>,
+    show_hidden: bool,
+    sort_ascending: bool,
+    folders_first: bool,
+    previews: bool,
+}
+
+impl Default for ListingOptions {
+    fn default() -> Self {
+        Self {
+            sort_field: "name".encode_utf16().collect(),
+            show_hidden: false,
+            sort_ascending: true,
+            folders_first: true,
+            previews: true,
+        }
+    }
+}
+
+#[repr(C)]
+pub struct ListingOptionsView {
+    sort_field: ExplorerDirectoryKey,
+    show_hidden: bool,
+    sort_ascending: bool,
+    folders_first: bool,
+    previews: bool,
+}
+
+/// # Safety
+/// State is live; the sort field borrows until state is mutated or freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_listing_options(
+    state: &NavigationPresentation,
+) -> ListingOptionsView {
+    let options = &state.listing;
+    ListingOptionsView {
+        sort_field: view(&options.sort_field),
+        show_hidden: options.show_hidden,
+        sort_ascending: options.sort_ascending,
+        folders_first: options.folders_first,
+        previews: options.previews,
+    }
+}
+
+/// # Safety
+/// State is exclusive. The sort field must be readable and separate from state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_listing_option_set(
+    state: &mut NavigationPresentation,
+    option: u8,
+    enabled: bool,
+    sort_field: ExplorerDirectoryKey,
+) -> bool {
+    let options = &mut state.listing;
+    let flag = match option {
+        0 => &mut options.show_hidden,
+        1 => &mut options.sort_ascending,
+        2 => &mut options.folders_first,
+        3 => &mut options.previews,
+        4 => {
+            let Ok(field) = (unsafe { sort_field.units() }) else {
+                return false;
+            };
+            if options.sort_field == field {
+                return false;
+            }
+            options.sort_field.clear();
+            options.sort_field.extend_from_slice(field);
+            return true;
+        }
+        _ => return false,
+    };
+    std::mem::replace(flag, enabled) != enabled
 }
 
 impl NavigationPresentation {
@@ -348,6 +425,36 @@ pub unsafe extern "C" fn explorer_nav_breadcrumbs_part(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listing_options_report_changes_only_after_the_new_state_is_visible() {
+        let mut state = NavigationPresentation::default();
+        // SAFETY: live exclusive state and an empty input descriptor.
+        unsafe {
+            let defaults = explorer_nav_listing_options(&state);
+            assert!(!defaults.show_hidden);
+            assert!(defaults.previews);
+            assert!(!explorer_nav_listing_option_set(
+                &mut state,
+                0,
+                false,
+                view(&[])
+            ));
+            assert!(explorer_nav_listing_option_set(
+                &mut state,
+                0,
+                true,
+                view(&[])
+            ));
+            assert!(explorer_nav_listing_options(&state).show_hidden);
+            assert!(!explorer_nav_listing_option_set(
+                &mut state,
+                0,
+                true,
+                view(&[])
+            ));
+        }
+    }
 
     #[test]
     fn breadcrumb_targets_keep_path_components_and_opaque_locations_distinct() {
