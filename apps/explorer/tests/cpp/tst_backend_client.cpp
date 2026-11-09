@@ -125,6 +125,7 @@ private slots:
     void rejectsMalformedDirectoryMetricsResult();
     void decodesFullWidthDirectoryMetricsCounts();
     void rejectsMissingDirectoryMetricsTerminal();
+    void salvagesFileTerminalFromTransportStdout();
     void directoryMetricsTransportFailureWinsOverStreamedTerminal();
     void transportsArchivePasswordOutsideOperationArguments();
     void decodesStructuredArchiveContinuationStates();
@@ -477,11 +478,14 @@ void BackendClientTest::forwardsLiveFileOperationProgressBeforeTerminalResult()
         requestId,
         QByteArrayLiteral(
             "{\"event\":\"start\",\"mode\":\"move\",\"destination\":\"/tmp/destination\",\"total\":1}\n"
+            "{\"event\":\"progress\",\"mode\":\"move\",\"done\":1,\"total\":1,"
+            "\"percent\":100,\"path\":\"/tmp/source.txt\",\"name\":\"source.txt\"}\n"
             "{\"event\":\"item\",\"source\":\"/tmp/source.txt\",\"target\":\"/tmp/destination/source.txt\","
             "\"status\":\"moved\",\"errorCode\":\"\",\"message\":\"\"}\n"
             "{\"event\":\"done\",\"mode\":\"move\",\"destination\":\"/tmp/destination\",\"done\":1,\"total\":1,"
             "\"percent\":100,\"state\":\"success\"}\n"));
     QTRY_COMPARE(readySpy.count(), 1);
+    QCOMPARE(progressSpy.count(), 1);
     const FileOperationResult result = readySpy.takeFirst().at(1).value<FileOperationResult>();
     QCOMPARE(result.items.size(), 1);
     QCOMPARE(result.items.constFirst().status, QStringLiteral("moved"));
@@ -719,6 +723,39 @@ void BackendClientTest::directoryMetricsTransportFailureWinsOverStreamedTerminal
         failedSpy.at(0).constFirst().value<BackendError>();
     QCOMPARE(error.code, QStringLiteral("backend_exit"));
     QCOMPARE(error.message, QStringLiteral("worker failed"));
+}
+
+void BackendClientTest::salvagesFileTerminalFromTransportStdout()
+{
+    InMemoryTransport transport;
+    RustBackendClient client(&transport);
+    QSignalSpy progressSpy(&client, &IRustBackendClient::fileOperationProgress);
+    QSignalSpy readySpy(&client, &IRustBackendClient::fileOperationReady);
+    QSignalSpy failedSpy(&client, &IRustBackendClient::failed);
+
+    FileOperationRequest request;
+    request.mode = QStringLiteral("copy");
+    request.destination = QStringLiteral("/tmp/destination");
+    request.sources = {QStringLiteral("/tmp/source.txt")};
+    const BackendRequestId requestId = client.fileOperation(request);
+
+    const QByteArray progress = QByteArrayLiteral(
+        "{\"event\":\"progress\",\"mode\":\"copy\",\"done\":1,\"total\":1,"
+        "\"percent\":100,\"path\":\"/tmp/source.txt\",\"name\":\"source.txt\"}\n");
+    transport.stream(requestId, progress);
+    QTRY_COMPARE(progressSpy.count(), 1);
+
+    transport.failWithStdout(
+        requestId,
+        QStringLiteral("backend_exit"),
+        QStringLiteral("worker exited after writing result"),
+        progress + QByteArrayLiteral(
+            "{\"event\":\"done\",\"mode\":\"copy\",\"destination\":\"/tmp/destination\","
+            "\"done\":1,\"total\":1,\"percent\":100,\"state\":\"success\"}\n"));
+
+    QTRY_COMPARE(readySpy.count(), 1);
+    QCOMPARE(progressSpy.count(), 1);
+    QCOMPARE(failedSpy.count(), 0);
 }
 
 void BackendClientTest::decodesStructuredArchiveContinuationStates()

@@ -492,20 +492,42 @@ pub unsafe extern "C" fn explorer_recent_transition(
     })
 }
 
+#[repr(C)]
+pub struct ExplorerRecentAccess {
+    source: ExplorerCoreString,
+    last_accessed: i64,
+    overlay_slot: usize,
+    accepted: bool,
+}
+
+impl ExplorerRecentState {
+    fn record_access(&mut self, path: String, timestamp: i64, now: i64) -> ExplorerRecentAccess {
+        let accepted = !path.is_empty();
+        ExplorerRecentAccess {
+            source: view("finder"),
+            last_accessed: if timestamp > 0 { timestamp } else { now },
+            overlay_slot: if accepted { self.overlay_slot(path) } else { 0 },
+            accepted,
+        }
+    }
+}
+
 /// # Safety
 /// State is live and exclusive, path is readable and out is writable and nonoverlapping.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_recent_overlay_slot(
+pub unsafe extern "C" fn explorer_recent_record_access(
     state: *mut ExplorerRecentState,
     path: ExplorerCoreString,
-    out: *mut usize,
+    timestamp: i64,
+    now: i64,
+    out: *mut ExplorerRecentAccess,
 ) -> i32 {
     status(|| {
         if state.is_null() || out.is_null() {
             return Err(INVALID);
         }
         // SAFETY: state, input and output are valid for this call.
-        unsafe { *out = (*state).overlay_slot(text(&path)?) };
+        unsafe { *out = (*state).record_access(text(&path)?, timestamp, now) };
         Ok(())
     })
 }
@@ -537,6 +559,17 @@ mod tests {
         assert_eq!(state.overlay_slot("/b".into()), 2);
         assert!(state.transition(2, active).unwrap().accepted);
         assert_eq!(state.overlay_slot("/b".into()), 0);
+    }
+
+    #[test]
+    fn recent_access_uses_clock_only_without_a_positive_timestamp() {
+        let mut state = ExplorerRecentState::default();
+        state.transition(0, 0).unwrap();
+        assert!(!state.record_access(String::new(), 0, 100).accepted);
+        let first = state.record_access("/a".into(), 0, 100);
+        assert_eq!((first.last_accessed, first.overlay_slot), (100, 1));
+        let repeat = state.record_access("/a".into(), 80, 200);
+        assert_eq!((repeat.last_accessed, repeat.overlay_slot), (80, 1));
     }
 
     #[test]

@@ -25,6 +25,15 @@ ExplorerRequestTracker *explorer_tracker_new(void);
 void explorer_tracker_free(ExplorerRequestTracker *state);
 void explorer_tracker_insert(ExplorerRequestTracker *state, uint64_t id, uint8_t kind);
 ExplorerRequestInfo explorer_tracker_request(ExplorerRequestTracker *state, uint64_t id, uint8_t action);
+enum ExplorerRequestStreamRoute {
+    EXPLORER_STREAM_IGNORE,
+    EXPLORER_STREAM_FILE,
+    EXPLORER_STREAM_ARCHIVE,
+    EXPLORER_STREAM_METRICS,
+};
+uint8_t explorer_tracker_stream_route(uint8_t kind);
+bool explorer_tracker_salvage_stdout(uint8_t kind, bool stdout_nonempty);
+size_t explorer_tracker_replay_start(int32_t seen, size_t decoded);
 ExplorerRequestReservation explorer_tracker_reserve(ExplorerRequestTracker *state, bool replace);
 bool explorer_tracker_reserved(const ExplorerRequestTracker *state, uint64_t epoch);
 bool explorer_tracker_bind(ExplorerRequestTracker *state, uint64_t epoch, uint64_t id);

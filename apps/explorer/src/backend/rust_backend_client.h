@@ -92,14 +92,14 @@ public slots:
 private:
     enum class RequestKind
     {
-        List,
-        Search,
-        Devices,
-        DeviceOperation,
-        FileOperation,
-        ArchiveOperation,
-        DirectoryMetrics,
-        Utility,
+        List = 0,
+        Search = 1,
+        Devices = 2,
+        DeviceOperation = 3,
+        FileOperation = 4,
+        ArchiveOperation = 5,
+        DirectoryMetrics = 6,
+        Utility = 7,
     };
 
     QStringList listArguments(const ListRequest &request) const;

@@ -24,6 +24,39 @@ pub struct RequestReservation {
     superseded: u64,
 }
 
+// RequestKind values are shared with RustBackendClient's C ABI enum. Keep the
+// stream/salvage policy here so the transport adapter only projects typed Qt
+// signals after Rust has selected the event path.
+const FILE_OPERATION: u8 = 4;
+const ARCHIVE_OPERATION: u8 = 5;
+const DIRECTORY_METRICS: u8 = 6;
+
+/// Returns 0 for requests without a streamed progress channel, otherwise the
+/// stable projection route: 1=file, 2=archive, 3=directory metrics.
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_tracker_stream_route(kind: u8) -> u8 {
+    match kind {
+        FILE_OPERATION => 1,
+        ARCHIVE_OPERATION => 2,
+        DIRECTORY_METRICS => 3,
+        _ => 0,
+    }
+}
+
+/// Transport stdout salvage is supported for file/archive terminal records
+/// only. Metrics transport failures always remain failures.
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_tracker_salvage_stdout(kind: u8, stdout_nonempty: bool) -> bool {
+    stdout_nonempty && matches!(kind, FILE_OPERATION | ARCHIVE_OPERATION)
+}
+
+/// Index of the first terminal-payload progress record not already observed on
+/// the streamed channel. Clamping also makes this safe for malformed counts.
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_tracker_replay_start(seen: i32, decoded: usize) -> usize {
+    usize::try_from(seen.max(0)).unwrap_or(usize::MAX).min(decoded)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_tracker_new() -> *mut RequestTracker {
     Box::into_raw(Box::new(RequestTracker::default()))
@@ -190,6 +223,25 @@ mod tests {
         assert!(active_matches(&tracker, 42));
         assert!(!active_matches(&tracker, 0));
         assert!(!active_matches(&tracker, 7));
+    }
+
+    #[test]
+    fn streamed_routes_and_transport_salvage_are_kind_specific() {
+        assert_eq!(explorer_tracker_stream_route(FILE_OPERATION), 1);
+        assert_eq!(explorer_tracker_stream_route(ARCHIVE_OPERATION), 2);
+        assert_eq!(explorer_tracker_stream_route(DIRECTORY_METRICS), 3);
+        assert_eq!(explorer_tracker_stream_route(0), 0);
+        assert!(explorer_tracker_salvage_stdout(FILE_OPERATION, true));
+        assert!(explorer_tracker_salvage_stdout(ARCHIVE_OPERATION, true));
+        assert!(!explorer_tracker_salvage_stdout(DIRECTORY_METRICS, true));
+        assert!(!explorer_tracker_salvage_stdout(FILE_OPERATION, false));
+    }
+
+    #[test]
+    fn terminal_progress_replay_starts_after_observed_events_and_is_clamped() {
+        assert_eq!(explorer_tracker_replay_start(2, 5), 2);
+        assert_eq!(explorer_tracker_replay_start(8, 5), 5);
+        assert_eq!(explorer_tracker_replay_start(-1, 5), 0);
     }
 
     #[test]

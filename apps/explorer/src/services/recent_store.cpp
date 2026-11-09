@@ -182,19 +182,18 @@ void RecentStore::cancelLoad(quint64 requestId) {
 }
 
 void RecentStore::recordAccess(const RecentRecord &record) {
-    if (record.entry.filePath.isEmpty()) {
+    ExplorerRecentAccess access{};
+    requireSuccess(explorer_recent_record_access(
+        m_core.get(), coreString(record.entry.filePath.toUtf8()), record.lastAccessed,
+        QDateTime::currentMSecsSinceEpoch(), &access));
+    if (!access.accepted)
         return;
-    }
-    RecentRecord normalized = record;
-    normalized.source = QStringLiteral("finder");
-    if (normalized.lastAccessed <= 0) {
-        normalized.lastAccessed = QDateTime::currentMSecsSinceEpoch();
-    }
-    normalized.entry.fileModified = QDateTime::fromMSecsSinceEpoch(normalized.lastAccessed);
 
-    size_t slot = 0;
-    requireSuccess(explorer_recent_overlay_slot(
-        m_core.get(), coreString(normalized.entry.filePath.toUtf8()), &slot));
+    RecentRecord normalized = record;
+    normalized.source = qtString(access.source);
+    normalized.lastAccessed = access.last_accessed;
+    normalized.entry.fileModified = QDateTime::fromMSecsSinceEpoch(access.last_accessed);
+    const auto slot = access.overlay_slot;
     if (slot != 0) {
         const auto index = qsizetype(slot - 1);
         if (index == m_loadOverlay.size()) {

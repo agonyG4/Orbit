@@ -200,7 +200,6 @@ RustBackendClient::RustBackendClient(BackendTransport *transport, QObject *paren
             if (!pending.found)
                 return;
             const auto kind = static_cast<RequestKind>(pending.kind);
-            const int streamedProgressCount = pending.progress;
 
             if (kind == RequestKind::Devices) {
                 BackendError error;
@@ -238,8 +237,10 @@ RustBackendClient::RustBackendClient(BackendTransport *transport, QObject *paren
                 if (!error.code.isEmpty()) {
                     emit failed(error);
                 } else {
-                    for (int index = streamedProgressCount; index < progresses.size(); ++index) {
-                        const FileOperationProgress &progress = progresses.at(index);
+                    const size_t replay = explorer_tracker_replay_start(
+                        pending.progress, size_t(progresses.size()));
+                    for (size_t index = replay; index < size_t(progresses.size()); ++index) {
+                        const FileOperationProgress &progress = progresses.at(qsizetype(index));
                         emit fileOperationProgress(requestId, progress);
                     }
                     emit fileOperationReady(requestId, result);
@@ -258,8 +259,10 @@ RustBackendClient::RustBackendClient(BackendTransport *transport, QObject *paren
                 if (!error.code.isEmpty()) {
                     emit failed(error);
                 } else {
-                    for (int index = streamedProgressCount; index < progresses.size(); ++index) {
-                        emit archiveOperationProgress(requestId, progresses.at(index));
+                    const size_t replay = explorer_tracker_replay_start(
+                        pending.progress, size_t(progresses.size()));
+                    for (size_t index = replay; index < size_t(progresses.size()); ++index) {
+                        emit archiveOperationProgress(requestId, progresses.at(qsizetype(index)));
                     }
                     emit archiveOperationReady(requestId, result);
                 }
@@ -277,8 +280,10 @@ RustBackendClient::RustBackendClient(BackendTransport *transport, QObject *paren
                 if (!error.code.isEmpty()) {
                     emit failed(error);
                 } else {
-                    for (int index = streamedProgressCount; index < progresses.size(); ++index) {
-                        emit directoryMetricsProgress(requestId, progresses.at(index));
+                    const size_t replay = explorer_tracker_replay_start(
+                        pending.progress, size_t(progresses.size()));
+                    for (size_t index = replay; index < size_t(progresses.size()); ++index) {
+                        emit directoryMetricsProgress(requestId, progresses.at(qsizetype(index)));
                     }
                     emit directoryMetricsReady(requestId, result);
                 }
@@ -322,39 +327,35 @@ RustBackendClient::RustBackendClient(BackendTransport *transport, QObject *paren
             if (!pending.found)
                 return;
             const auto kind = static_cast<RequestKind>(pending.kind);
-            const int streamedProgressCount = pending.progress;
 
-            if (kind == RequestKind::FileOperation && !transportError.stdoutData.isEmpty()) {
-                BackendError decodeError;
-                QVector<FileOperationProgress> progresses;
-                const FileOperationResult result = decodeFileOperation(
-                    requestId,
-                    transportError.stdoutData,
-                    &decodeError,
-                    &progresses);
-                if (decodeError.code.isEmpty()) {
-                    for (int index = streamedProgressCount; index < progresses.size(); ++index) {
-                        emit fileOperationProgress(requestId, progresses.at(index));
+            if (explorer_tracker_salvage_stdout(
+                    pending.kind, !transportError.stdoutData.isEmpty())) {
+                if (kind == RequestKind::FileOperation) {
+                    BackendError decodeError;
+                    QVector<FileOperationProgress> progresses;
+                    const FileOperationResult result = decodeFileOperation(
+                        requestId, transportError.stdoutData, &decodeError, &progresses);
+                    if (decodeError.code.isEmpty()) {
+                        const size_t replay = explorer_tracker_replay_start(
+                            pending.progress, size_t(progresses.size()));
+                        for (size_t index = replay; index < size_t(progresses.size()); ++index)
+                            emit fileOperationProgress(requestId, progresses.at(qsizetype(index)));
+                        emit fileOperationReady(requestId, result);
+                        return;
                     }
-                    emit fileOperationReady(requestId, result);
-                    return;
-                }
-            }
-
-            if (kind == RequestKind::ArchiveOperation && !transportError.stdoutData.isEmpty()) {
-                BackendError decodeError;
-                QVector<ArchiveOperationProgress> progresses;
-                const ArchiveOperationResult result = decodeArchiveOperation(
-                    requestId,
-                    transportError.stdoutData,
-                    &decodeError,
-                    &progresses);
-                if (decodeError.code.isEmpty()) {
-                    for (int index = streamedProgressCount; index < progresses.size(); ++index) {
-                        emit archiveOperationProgress(requestId, progresses.at(index));
+                } else if (kind == RequestKind::ArchiveOperation) {
+                    BackendError decodeError;
+                    QVector<ArchiveOperationProgress> progresses;
+                    const ArchiveOperationResult result = decodeArchiveOperation(
+                        requestId, transportError.stdoutData, &decodeError, &progresses);
+                    if (decodeError.code.isEmpty()) {
+                        const size_t replay = explorer_tracker_replay_start(
+                            pending.progress, size_t(progresses.size()));
+                        for (size_t index = replay; index < size_t(progresses.size()); ++index)
+                            emit archiveOperationProgress(requestId, progresses.at(qsizetype(index)));
+                        emit archiveOperationReady(requestId, result);
+                        return;
                     }
-                    emit archiveOperationReady(requestId, result);
-                    return;
                 }
             }
 
@@ -374,12 +375,11 @@ void RustBackendClient::handleStreamed(
     const auto pending = explorer_tracker_request(m_pendingRequests.get(), requestId, EXPLORER_REQUEST_PEEK);
     if (!pending.found)
         return;
-    const auto kind = static_cast<RequestKind>(pending.kind);
-    if (kind != RequestKind::FileOperation && kind != RequestKind::ArchiveOperation
-        && kind != RequestKind::DirectoryMetrics)
+    const uint8_t route = explorer_tracker_stream_route(pending.kind);
+    if (route == EXPLORER_STREAM_IGNORE)
         return;
 
-    if (kind == RequestKind::DirectoryMetrics) {
+    if (route == EXPLORER_STREAM_METRICS) {
         const auto decoded = metrics(payload, true);
         const auto view = explorer_backend_metrics_view(decoded.get());
         if (view.error.len != 0) {
@@ -392,7 +392,7 @@ void RustBackendClient::handleStreamed(
         return;
     }
 
-    const bool archive = kind == RequestKind::ArchiveOperation;
+    const bool archive = route == EXPLORER_STREAM_ARCHIVE;
     const auto decoded = events(payload, archive, true);
     const auto view = explorer_backend_events_view(decoded.get());
     if (view.error.len != 0) {

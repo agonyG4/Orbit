@@ -27,7 +27,7 @@ image.
   Qt handles atomic policy file writes and permissions, while Rust owns JSON
   validation, path rules, visit history, ranking, and promotion decisions.
   Recent reads bounded Finder JSON, reverse launch JSONL, and XBEL in Rust;
-  Rust also selects merge indices, serializes persisted records and gates load
+  Rust also normalizes live access records, selects merge indices, serializes persisted records and gates load
   generations/pending saves. Qt retains complete `DirectoryEntry` projections,
   worker dispatch/signals, atomic writes and native URL/date/catalog conversions.
   Desktop discovery, INI value decoding, desktop IDs, XDG search order and MIME
@@ -44,7 +44,8 @@ image.
   events and exposes the resulting state to QML.
   The Rust backend protocol core builds commands, frames persistent worker
   messages, and aggregates streamed payloads by request. Rust owns the worker
-  queue, request lifecycle and terminal error policy. It decodes listings,
+  queue, request lifecycle, terminal error policy, progress replay and recovery
+  from partial process output. It decodes listings,
   devices, operation events, directory metrics and utility replies. Qt projects
   those replies into its model types, dates, URLs and dynamic JSON objects and
   owns process I/O, timers and typed UI signals.
