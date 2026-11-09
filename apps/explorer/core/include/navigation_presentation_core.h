@@ -61,6 +61,16 @@ enum ExplorerNavigationRefreshAction {
 ExplorerNavigationRefreshPlan explorer_nav_refresh_plan(const ExplorerNavigationPresentation *state,
     ExplorerDirectoryKey current, ExplorerDirectoryKey changed, bool from_watcher, bool remote);
 bool explorer_nav_cover_candidate(bool empty, bool current, bool cacheable, bool cached);
+typedef struct NavigationBreadcrumbs NavigationBreadcrumbs;
+typedef struct ExplorerBreadcrumbView {
+    ExplorerDirectoryKey label;
+    ExplorerDirectoryKey path;
+} ExplorerBreadcrumbView;
+/* The plan copies the input. Part strings borrow the plan until it is freed. */
+NavigationBreadcrumbs *explorer_nav_breadcrumbs_new(ExplorerDirectoryKey path, bool opaque);
+void explorer_nav_breadcrumbs_free(NavigationBreadcrumbs *plan);
+size_t explorer_nav_breadcrumbs_count(const NavigationBreadcrumbs *plan);
+ExplorerBreadcrumbView explorer_nav_breadcrumbs_part(const NavigationBreadcrumbs *plan, size_t index);
 #ifdef __cplusplus
 }
 #endif

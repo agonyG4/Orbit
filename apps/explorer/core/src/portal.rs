@@ -1,5 +1,6 @@
 //! File chooser request lifetime and selection policy.
 use crate::ExplorerCoreString;
+use crate::backend_protocol::{array, strip_bom, view};
 use std::ffi::c_void;
 
 #[derive(Default)]
@@ -113,5 +114,92 @@ pub unsafe extern "C" fn explorer_portal_cancel(portal: *mut Portal, action: u8)
         decision(reason, 0)
     } else {
         decision("", 0)
+    }
+}
+
+pub struct PortalStartupOptions {
+    mode: String,
+    start_folder: Option<String>,
+    multiple: bool,
+}
+
+impl PortalStartupOptions {
+    fn parse(json: &[u8]) -> Self {
+        let json: serde_json::Value = serde_json::from_slice(strip_bom(json)).unwrap_or_default();
+        Self {
+            mode: json["mode"].as_str().unwrap_or("open_file").into(),
+            start_folder: json["startFolder"].as_str().map(str::to_owned),
+            multiple: json["multiple"].as_bool().unwrap_or(false),
+        }
+    }
+}
+
+#[repr(C)]
+pub struct PortalStartupView {
+    mode: ExplorerCoreString,
+    start_folder: ExplorerCoreString,
+    has_start_folder: bool,
+    multiple: bool,
+    directory_only: bool,
+}
+
+/// # Safety
+/// The JSON bytes must be readable during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_portal_startup_parse(
+    json: ExplorerCoreString,
+) -> *mut PortalStartupOptions {
+    let json = unsafe { array(json.data, json.len) }.unwrap_or_default();
+    Box::into_raw(Box::new(PortalStartupOptions::parse(json)))
+}
+
+/// # Safety
+/// Consume a live plan exactly once, or pass null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_portal_startup_free(options: *mut PortalStartupOptions) {
+    if !options.is_null() {
+        drop(unsafe { Box::from_raw(options) });
+    }
+}
+
+/// # Safety
+/// Options must be live. The returned strings borrow the options.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_portal_startup_view(
+    options: &PortalStartupOptions,
+) -> PortalStartupView {
+    PortalStartupView {
+        mode: view(options.mode.as_bytes()),
+        start_folder: view(
+            options
+                .start_folder
+                .as_deref()
+                .unwrap_or_default()
+                .as_bytes(),
+        ),
+        has_start_folder: options.start_folder.is_some(),
+        multiple: options.multiple,
+        directory_only: options.mode == "select_folder",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_distinguishes_absent_and_explicit_empty_start_folder() {
+        let options = PortalStartupOptions::parse(
+            br#"{"mode":"select_folder","startFolder":"","multiple":true}"#,
+        );
+        assert_eq!(options.mode, "select_folder");
+        assert_eq!(options.start_folder.as_deref(), Some(""));
+        assert!(options.multiple);
+
+        let defaults =
+            PortalStartupOptions::parse(br#"{"mode":false,"startFolder":3,"multiple":"true"}"#);
+        assert_eq!(defaults.mode, "open_file");
+        assert_eq!(defaults.start_folder, None);
+        assert!(!defaults.multiple);
     }
 }

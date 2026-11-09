@@ -35,6 +35,7 @@ class NavigationControllerTest final : public QObject
     void remoteRevalidationDiscardsPreviouslyLocalCache();
     void cancelsSupersededSearch();
     void preservesTabsAndHistory();
+    void projectsLocalAndRemoteBreadcrumbs();
     void reportsInaccessiblePath();
     void debouncesLocalWatcherChanges();
     void suppressesWatcherForRemotePath();
@@ -69,6 +70,27 @@ class NavigationControllerTest final : public QObject
     void reentrantLoadingNavigationSupersedesOuterDispatch();
     void reorderDuringLoadingKeepsContentDispatch();
 };
+
+void NavigationControllerTest::projectsLocalAndRemoteBreadcrumbs()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+
+    navigation.navigateTo(QStringLiteral("file:///tmp/%C3%81rea"));
+    const auto local = navigation.breadcrumbParts();
+    QCOMPARE(local.size(), 2);
+    QCOMPARE(local.at(1).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("Área"));
+    QCOMPARE(local.at(1).toMap().value(QStringLiteral("path")).toString(), QStringLiteral("/tmp/Área"));
+
+    const auto remotePath = QStringLiteral("smb://host/share");
+    navigation.navigateTo(remotePath);
+    const auto remote = navigation.breadcrumbParts();
+    QCOMPARE(remote.size(), 1);
+    QCOMPARE(remote.first().toMap().value(QStringLiteral("label")).toString(), remotePath);
+    QCOMPARE(remote.first().toMap().value(QStringLiteral("path")).toString(), remotePath);
+}
 
 void NavigationControllerTest::branchingHistoryStaysIndependentAfterReorderingTabs()
 {

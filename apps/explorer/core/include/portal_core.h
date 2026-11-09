@@ -5,6 +5,19 @@
 extern "C" {
 #endif
 
+typedef struct PortalStartupOptions PortalStartupOptions;
+typedef struct ExplorerPortalStartupView {
+    ExplorerCoreString mode;
+    ExplorerCoreString start_folder;
+    bool has_start_folder;
+    bool multiple;
+    bool directory_only;
+} ExplorerPortalStartupView;
+PortalStartupOptions *explorer_portal_startup_parse(ExplorerCoreString json);
+void explorer_portal_startup_free(PortalStartupOptions *options);
+/* String views borrow the options until freed. */
+ExplorerPortalStartupView explorer_portal_startup_view(const PortalStartupOptions *options);
+
 typedef struct ExplorerPortal ExplorerPortal;
 typedef struct ExplorerPortalDecision {
     ExplorerCoreString reason;

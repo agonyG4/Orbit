@@ -221,37 +221,20 @@ QVariantList NavigationController::tabs() const { return m_tabs; }
 
 QVariantList NavigationController::breadcrumbParts() const
 {
+    const QUrl url(m_currentPath);
+    const QString path = url.isLocalFile() ? url.toLocalFile() : m_currentPath;
+    const bool opaque = !url.scheme().isEmpty() && url.scheme() != QStringLiteral("file");
+    const std::unique_ptr<NavigationBreadcrumbs, decltype(&explorer_nav_breadcrumbs_free)> plan(
+        explorer_nav_breadcrumbs_new(nativeString(path), opaque), &explorer_nav_breadcrumbs_free);
+    if (!plan)
+        return {};
+    const auto count = explorer_nav_breadcrumbs_count(plan.get());
     QVariantList result;
-    if (m_currentPath.isEmpty()) {
-        return result;
-    }
-
-    const QUrl currentUrl(m_currentPath);
-    if (!currentUrl.scheme().isEmpty() && currentUrl.scheme() != QStringLiteral("file")) {
-        QVariantMap part;
-        part.insert(QStringLiteral("label"), m_currentPath);
-        part.insert(QStringLiteral("path"), m_currentPath);
-        result.append(part);
-        return result;
-    }
-
-    const QString path = currentUrl.isLocalFile() ? currentUrl.toLocalFile() : m_currentPath;
-    if (path == QStringLiteral("/")) {
-        QVariantMap part;
-        part.insert(QStringLiteral("label"), QStringLiteral("/"));
-        part.insert(QStringLiteral("path"), QStringLiteral("/"));
-        result.append(part);
-        return result;
-    }
-
-    QString accumulated;
-    const QStringList components = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-    for (const QString &component : components) {
-        accumulated += QLatin1Char('/') + component;
-        QVariantMap part;
-        part.insert(QStringLiteral("label"), component);
-        part.insert(QStringLiteral("path"), accumulated);
-        result.append(part);
+    result.reserve(qsizetype(count));
+    for (size_t index = 0; index < count; ++index) {
+        const auto part = explorer_nav_breadcrumbs_part(plan.get(), index);
+        result.append(QVariantMap{{QStringLiteral("label"), qtString(part.label)},
+                                  {QStringLiteral("path"), qtString(part.path)}});
     }
     return result;
 }

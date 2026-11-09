@@ -5,7 +5,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QGuiApplication>
 #include <QQmlContext>
@@ -368,12 +367,16 @@ int ExplorerApplication::run(int argc, char **argv)
         const QByteArray optionsBytes = environment.value(
             QStringLiteral("ASTREA_FILE_DIALOG_OPTIONS"),
             environment.value(QStringLiteral("BENCH_FILE_DIALOG_OPTIONS"))).toUtf8();
-        const QJsonObject options = QJsonDocument::fromJson(optionsBytes).object();
+        namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+        const std::unique_ptr<PortalStartupOptions, decltype(&explorer_portal_startup_free)> options(
+            explorer_portal_startup_parse(Bridge::bytes(optionsBytes)), &explorer_portal_startup_free);
+        const auto view = explorer_portal_startup_view(options.get());
         PortalOptions portalOptions;
-        portalOptions.mode = options.value(QStringLiteral("mode")).toString(QStringLiteral("open_file"));
-        portalOptions.multiple = options.value(QStringLiteral("multiple")).toBool(false);
-        portalOptions.directoryOnly = portalOptions.mode == QStringLiteral("select_folder");
-        portalOptions.currentLocation = options.value(QStringLiteral("startFolder")).toString(QDir::homePath());
+        portalOptions.mode = Bridge::string(view.mode);
+        portalOptions.multiple = view.multiple;
+        portalOptions.directoryOnly = view.directory_only;
+        portalOptions.currentLocation = view.has_start_folder
+            ? Bridge::string(view.start_folder) : QDir::homePath();
         portal.begin(portalOptions);
         engine.rootContext()->setContextProperty(
             QStringLiteral("astreaPortalOptionsJson"),

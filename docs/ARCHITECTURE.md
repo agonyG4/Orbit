@@ -71,9 +71,9 @@ image.
   Rust also selects the runtime root, validates the resource layout and
   determines which launch modes are available. Qt supplies normalized paths
   and native filesystem probes, then uses the selected QML import paths.
-  Rust owns the portal chooser's request lifetime and selection rules. Qt
+  Rust owns portal startup option parsing, request lifetime and selection rules. Qt
   projects the dialog state and checks the selected paths on the filesystem.
-  Rust handles search state, readiness decisions and recent projection order.
+  Rust handles search state, breadcrumbs, readiness decisions and recent projection order.
   It also owns thumbnail scan bounds, eligibility, scheduling, ranking,
   visit confirmation, per-folder scan progress, decoded-cache keys and
   admission, and which previews survive a listing refresh. Qt enumerates

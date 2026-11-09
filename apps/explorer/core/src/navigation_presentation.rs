@@ -250,9 +250,118 @@ pub extern "C" fn explorer_nav_cover_candidate(
     !empty && !current && cacheable && !cached
 }
 
+/// An immutable breadcrumb projection. Each label and target is a slice of
+/// the same owned path, so deep paths do not duplicate every prefix.
+pub struct NavigationBreadcrumbs {
+    path: Vec<u16>,
+    labels: Vec<std::ops::Range<usize>>,
+}
+
+impl NavigationBreadcrumbs {
+    fn new(path: &[u16], opaque: bool) -> Self {
+        const SLASH: u16 = b'/' as u16;
+        if path.is_empty() {
+            return Self {
+                path: Vec::new(),
+                labels: Vec::new(),
+            };
+        }
+        if opaque || path == [SLASH] {
+            return Self {
+                path: path.to_vec(),
+                labels: std::iter::once(0..path.len()).collect(),
+            };
+        }
+        let mut joined = Vec::with_capacity(path.len().saturating_add(1));
+        let mut labels = Vec::new();
+        for part in path
+            .split(|&unit| unit == SLASH)
+            .filter(|part| !part.is_empty())
+        {
+            joined.push(SLASH);
+            let start = joined.len();
+            joined.extend_from_slice(part);
+            labels.push(start..joined.len());
+        }
+        Self {
+            path: joined,
+            labels,
+        }
+    }
+}
+
+#[repr(C)]
+pub struct BreadcrumbView {
+    label: ExplorerDirectoryKey,
+    path: ExplorerDirectoryKey,
+}
+
+/// # Safety
+/// Path must be readable native UTF-16 during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_breadcrumbs_new(
+    path: ExplorerDirectoryKey,
+    opaque: bool,
+) -> *mut NavigationBreadcrumbs {
+    crate::backend_protocol::owned(
+        unsafe { path.units() }
+            .ok()
+            .map(|path| NavigationBreadcrumbs::new(path, opaque)),
+    )
+}
+
+/// # Safety
+/// Consume a live breadcrumb plan exactly once, or pass null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_breadcrumbs_free(plan: *mut NavigationBreadcrumbs) {
+    if !plan.is_null() {
+        drop(unsafe { Box::from_raw(plan) });
+    }
+}
+
+/// # Safety
+/// Plan must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_breadcrumbs_count(plan: &NavigationBreadcrumbs) -> usize {
+    plan.labels.len()
+}
+
+/// # Safety
+/// Plan must be live. Both keys borrow the plan until it is freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_breadcrumbs_part(
+    plan: &NavigationBreadcrumbs,
+    index: usize,
+) -> BreadcrumbView {
+    plan.labels.get(index).map_or(
+        BreadcrumbView {
+            label: view(&[]),
+            path: view(&[]),
+        },
+        |range| BreadcrumbView {
+            label: view(&plan.path[range.clone()]),
+            path: view(&plan.path[..range.end]),
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn breadcrumb_targets_keep_path_components_and_opaque_locations_distinct() {
+        let path: Vec<_> = "//home///Área/".encode_utf16().collect();
+        let plan = NavigationBreadcrumbs::new(&path, false);
+        assert_eq!(plan.path, "/home/Área".encode_utf16().collect::<Vec<_>>());
+        assert_eq!(plan.labels, vec![1..5, 6..10]);
+
+        let path: Vec<_> = "smb://host/share".encode_utf16().collect();
+        let plan = NavigationBreadcrumbs::new(&path, true);
+        assert_eq!(plan.path, path);
+        assert_eq!(plan.labels.len(), 1);
+        assert_eq!(plan.labels[0], 0..path.len());
+    }
 
     #[test]
     fn watcher_refreshes_only_the_current_local_listing_and_manual_refresh_repeats_search() {
