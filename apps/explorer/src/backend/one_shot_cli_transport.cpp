@@ -193,36 +193,12 @@ QString OneShotCliTransport::resolveBackendProgram() const
 
 void OneShotCliTransport::handleStdoutReady(BackendRequestId requestId)
 {
-    ActiveRequest *request = activeRequest(requestId);
-    if (request == nullptr || request->process == nullptr) {
-        return;
-    }
-
-    const QByteArray chunk = readChunk(
-        request->process,
-        request->stdoutData.size(),
-        m_options.maxStdoutBytes,
-        false);
-    if (!appendBounded(request->stdoutData, chunk, m_options.maxStdoutBytes)) {
-        failOutputLimit(requestId, "stdout");
-    }
+    captureChannel(requestId, false);
 }
 
 void OneShotCliTransport::handleStderrReady(BackendRequestId requestId)
 {
-    ActiveRequest *request = activeRequest(requestId);
-    if (request == nullptr || request->process == nullptr) {
-        return;
-    }
-
-    const QByteArray chunk = readChunk(
-        request->process,
-        request->stderrData.size(),
-        m_options.maxStderrBytes,
-        true);
-    if (!appendBounded(request->stderrData, chunk, m_options.maxStderrBytes)) {
-        failOutputLimit(requestId, "stderr");
-    }
+    captureChannel(requestId, true);
 }
 
 void OneShotCliTransport::handleFinished(
@@ -241,25 +217,16 @@ void OneShotCliTransport::handleFinished(
     }
 
     if (request->process != nullptr) {
-        const QByteArray stdoutChunk = readChunk(
-            request->process,
-            request->stdoutData.size(),
-            m_options.maxStdoutBytes,
-            false);
-        if (!appendBounded(request->stdoutData, stdoutChunk, m_options.maxStdoutBytes)) {
-            failOutputLimit(requestId, "stdout");
+        if (!captureChannel(requestId, false)) {
             return;
         }
 
-        const QByteArray stderrChunk = readChunk(
-            request->process,
-            request->stderrData.size(),
-            m_options.maxStderrBytes,
-            true);
-        if (!appendBounded(request->stderrData, stderrChunk, m_options.maxStderrBytes)) {
-            failOutputLimit(requestId, "stderr");
+        if (!captureChannel(requestId, true)) {
             return;
         }
+        request = activeRequest(requestId);
+        if (request == nullptr)
+            return;
     }
 
     const auto outcome = explorer_backend_process_outcome(normalExit, exitCode);
@@ -343,47 +310,31 @@ void OneShotCliTransport::handleTerminationGraceExpired(BackendRequestId request
         request->process->kill();
 }
 
-QByteArray OneShotCliTransport::readChunk(
-    QProcess *process,
-    int currentSize,
-    int limit,
-    bool standardError) const
+bool OneShotCliTransport::captureChannel(BackendRequestId requestId, bool standardError)
 {
-    if (process == nullptr) {
-        return {};
-    }
-
-    if (limit <= 0) {
-        return standardError ? process->readAllStandardError()
-                             : process->readAllStandardOutput();
-    }
-
-    const qint64 remaining = qMax(0, limit - currentSize);
-    const QByteArray available = standardError ? process->readAllStandardError()
-                                               : process->readAllStandardOutput();
-    return available.left(remaining + 1);
-}
-
-bool OneShotCliTransport::appendBounded(
-    QByteArray &buffer,
-    const QByteArray &chunk,
-    int limit) const
-{
-    if (limit <= 0) {
-        buffer.append(chunk);
-        return true;
-    }
-
-    const qint64 remaining = qMax(0, limit - buffer.size());
-    if (chunk.size() > remaining) {
-        if (remaining > 0) {
-            buffer.append(chunk.constData(), remaining);
-        }
+    ActiveRequest *request = activeRequest(requestId);
+    if (request == nullptr || request->process == nullptr)
         return false;
-    }
 
-    buffer.append(chunk);
-    return true;
+    // Qt owns channel I/O and byte storage; Rust makes the capture/overflow decision.
+    const QByteArray chunk = standardError ? request->process->readAllStandardError()
+                                           : request->process->readAllStandardOutput();
+    QByteArray &buffer = standardError ? request->stderrData : request->stdoutData;
+    const qint64 configuredLimit = standardError ? m_options.maxStderrBytes
+                                                  : m_options.maxStdoutBytes;
+    const auto decision = explorer_backend_output_capture_decision(
+        static_cast<uint64_t>(buffer.size()),
+        static_cast<uint64_t>(chunk.size()),
+        configuredLimit > 0 ? static_cast<uint64_t>(configuredLimit) : 0);
+
+    // retained_bytes is bounded by chunk.size(), so this conversion cannot narrow
+    // beyond the size type already used by QByteArray for this chunk.
+    const qsizetype retainedBytes = static_cast<qsizetype>(decision.retained_bytes);
+    if (retainedBytes > 0)
+        buffer.append(chunk.constData(), retainedBytes);
+    if (decision.exceeded_limit)
+        failOutputLimit(requestId, standardError ? "stderr" : "stdout");
+    return !decision.exceeded_limit;
 }
 
 void OneShotCliTransport::failOutputLimit(
@@ -398,11 +349,7 @@ void OneShotCliTransport::failOutputLimit(
     BackendTransportError error = terminalError(EXPLORER_BACKEND_TERMINAL_CAUSE_OUTPUT_LIMIT);
     error.message = error.message.arg(QString::fromLatin1(streamName));
     error.requestId = requestId;
-    if (m_options.maxStderrBytes > 0) {
-        error.stderrData = request->stderrData.left(m_options.maxStderrBytes);
-    } else {
-        error.stderrData = request->stderrData;
-    }
+    error.stderrData = request->stderrData;
     completeFailure(requestId, error, EXPLORER_BACKEND_TERMINAL_CAUSE_OUTPUT_LIMIT);
 }
 

@@ -1,5 +1,6 @@
 #include "services/clipboard_service.h"
 #include "services/file_uri_list.h"
+#include "backend/backend_protocol_bridge.h"
 #include "clipboard_core.h"
 
 #include <QBuffer>
@@ -100,15 +101,17 @@ QImage ClipboardService::image() const
     if (mimeData->imageData().canConvert<QImage>()) {
         return qvariant_cast<QImage>(mimeData->imageData());
     }
-    for (const QString &format : mimeData->formats()) {
-        if (format.startsWith(QStringLiteral("image/"))) {
-            const QImage decoded = QImage::fromData(mimeData->data(format));
-            if (!decoded.isNull()) {
-                return decoded;
-            }
-        }
-    }
-    return {};
+    const auto formats = mimeData->formats();
+    const Backend::ProtocolBridge::Strings names(formats);
+    struct DecodeContext { const QMimeData &data; const QStringList &formats; QImage image; };
+    DecodeContext context{*mimeData, formats, {}};
+    const auto decode = [](void *opaque, size_t index) {
+        auto &context = *static_cast<DecodeContext *>(opaque);
+        context.image = QImage::fromData(context.data.data(context.formats.at(qsizetype(index))));
+        return !context.image.isNull();
+    };
+    explorer_clipboard_decode_image(names.view(), decode, &context);
+    return context.image;
 }
 
 QString ClipboardService::pasteImage(const QString &directory, QString *error) const

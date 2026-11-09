@@ -66,6 +66,34 @@ pub struct TerminalErrorView {
     message: ExplorerCoreString,
 }
 
+/// Bounded capture decision for bytes drained from a child process channel.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputCaptureDecision {
+    pub retained_bytes: u64,
+    pub exceeded_limit: bool,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_backend_output_capture_decision(
+    current_bytes: u64,
+    incoming_bytes: u64,
+    limit_bytes: u64,
+) -> OutputCaptureDecision {
+    if limit_bytes == 0 {
+        return OutputCaptureDecision {
+            retained_bytes: incoming_bytes,
+            exceeded_limit: false,
+        };
+    }
+
+    let remaining = limit_bytes.saturating_sub(current_bytes);
+    OutputCaptureDecision {
+        retained_bytes: incoming_bytes.min(remaining),
+        exceeded_limit: incoming_bytes > remaining,
+    }
+}
+
 pub(crate) fn terminal_error(cause: TerminalCause, persistent: bool) -> TerminalErrorView {
     let (code, message) = match cause {
         TerminalCause::Cancelled => ("cancelled", "request cancelled"),
@@ -755,5 +783,37 @@ mod tests {
             explorer_backend_process_outcome(false, 0),
             ProcessOutcome::Crashed
         ));
+    }
+
+    #[test]
+    fn output_capture_decision_applies_limit_without_narrowing_sizes() {
+        assert_eq!(
+            explorer_backend_output_capture_decision(4, 3, 8),
+            OutputCaptureDecision {
+                retained_bytes: 3,
+                exceeded_limit: false,
+            }
+        );
+        assert_eq!(
+            explorer_backend_output_capture_decision(7, 4, 8),
+            OutputCaptureDecision {
+                retained_bytes: 1,
+                exceeded_limit: true,
+            }
+        );
+        assert_eq!(
+            explorer_backend_output_capture_decision(u64::MAX - 1, 5, 0),
+            OutputCaptureDecision {
+                retained_bytes: 5,
+                exceeded_limit: false,
+            }
+        );
+        assert_eq!(
+            explorer_backend_output_capture_decision(u64::MAX, 5, 1),
+            OutputCaptureDecision {
+                retained_bytes: 0,
+                exceeded_limit: true,
+            }
+        );
     }
 }

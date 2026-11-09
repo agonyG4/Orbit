@@ -44,8 +44,8 @@ image.
   events and exposes the resulting state to QML.
   The Rust backend protocol core builds commands, frames persistent worker
   messages, and aggregates streamed payloads by request. Rust owns the worker
-  queue, request lifecycle, terminal error policy, progress replay and recovery
-  from partial process output. It decodes listings,
+  queue, request lifecycle, terminal error policy, output capture limits,
+  progress replay and recovery from partial process output. It decodes listings,
   devices, operation events, directory metrics and utility replies. Qt projects
   those replies into its model types, dates, URLs and dynamic JSON objects and
   owns process I/O, timers and typed UI signals.
@@ -113,9 +113,9 @@ image.
   rows, updating accepted rows before notifications. Reservations prevent starts
   from overlapping during callbacks; refused/zero IDs release busy state, and
   detached completions remain deliverable when a callback starts another job.
-  Rust also serializes encoded file URLs for clipboard and drag-and-drop
-  transfers and picks the first free name for pasted images. Qt encodes URLs,
-  probes the destination and writes the PNG.
+  Rust selects clipboard image fallback formats, serializes encoded file URLs
+  for transfers and drag-and-drop, and picks the first free name for pasted
+  images. Qt encodes URLs, probes the destination and writes the PNG.
   File-operation clipboard intent, cut toggles/reconciliation, conflicts,
   request construction, progress and terminal state live in Rust. Qt performs
   clipboard/image I/O and supplies native filesystem probe observations. Owned

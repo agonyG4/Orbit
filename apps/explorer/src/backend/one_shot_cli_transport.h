@@ -16,8 +16,8 @@ struct OneShotCliTransportOptions
     QString backendProgram;
     int timeoutMs = 10000;
     int terminationGraceMs = 250;
-    int maxStdoutBytes = 1024 * 1024;
-    int maxStderrBytes = 128 * 1024;
+    qint64 maxStdoutBytes = 1024 * 1024;
+    qint64 maxStderrBytes = 128 * 1024;
 };
 
 class OneShotCliTransport final : public BackendTransport
@@ -59,11 +59,7 @@ private:
     void handleErrorOccurred(BackendRequestId requestId, const QString &message);
     void handleTimeout(BackendRequestId requestId);
     void handleTerminationGraceExpired(BackendRequestId requestId);
-    QByteArray readChunk(QProcess *process,
-                         int currentSize,
-                         int limit,
-                         bool standardError) const;
-    bool appendBounded(QByteArray &buffer, const QByteArray &chunk, int limit) const;
+    bool captureChannel(BackendRequestId requestId, bool standardError);
     void failOutputLimit(BackendRequestId requestId, const char *streamName);
     void completeSuccess(BackendRequestId requestId, const QByteArray &payload);
     void completeFailure(BackendRequestId requestId, const BackendTransportError &error,

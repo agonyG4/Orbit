@@ -11,6 +11,10 @@ typedef bool (*ExplorerClipboardNameExists)(void *context, ExplorerCoreString na
  * existence probe borrows an ASCII filename for the duration of the call. */
 ExplorerCoreBytes explorer_clipboard_uri_list(ExplorerCoreStringList encoded_urls);
 ExplorerCoreBytes explorer_clipboard_image_name(ExplorerClipboardNameExists exists, void *context);
+typedef bool (*ExplorerClipboardDecodeImage)(void *context, size_t format_index);
+/* Try image MIME formats in order until the synchronous Qt decode succeeds. */
+bool explorer_clipboard_decode_image(ExplorerCoreStringList formats,
+                                     ExplorerClipboardDecodeImage decode, void *context);
 #ifdef __cplusplus
 }
 #endif

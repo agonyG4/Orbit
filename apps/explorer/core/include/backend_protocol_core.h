@@ -108,6 +108,14 @@ bool explorer_backend_lifecycle_is_cancelling(const ExplorerBackendLifecycle *st
 bool explorer_backend_lifecycle_finish(ExplorerBackendLifecycle *state, uint64_t id);
 enum ExplorerBackendProcessOutcome explorer_backend_process_outcome(bool normal_exit, int32_t exit_code);
 
+typedef struct ExplorerBackendOutputCaptureDecision {
+    uint64_t retained_bytes;
+    bool exceeded_limit;
+} ExplorerBackendOutputCaptureDecision;
+/* A zero limit means unbounded capture. Input sizes are unsigned 64-bit byte counts. */
+ExplorerBackendOutputCaptureDecision explorer_backend_output_capture_decision(
+    uint64_t current_bytes, uint64_t incoming_bytes, uint64_t limit_bytes);
+
 typedef struct ExplorerBackendMetrics ExplorerBackendMetrics;
 typedef struct ExplorerBackendMetricsCounts {
     int64_t bytes;
