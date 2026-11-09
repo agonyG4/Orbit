@@ -75,9 +75,12 @@ image.
   projects the dialog state and checks the selected paths on the filesystem.
   Rust handles search state, readiness decisions and recent projection order.
   It also owns thumbnail scan bounds, eligibility, scheduling, ranking,
-  decoded-cache keys and admission, and which previews survive a listing
-  refresh. Qt enumerates storage, checks local cache files, decodes and caches
-  images, and applies the retention plan to model rows. Favorite drag
+  visit confirmation, per-folder scan progress, decoded-cache keys and
+  admission, and which previews survive a listing refresh. Qt enumerates
+  storage, checks local cache files, decodes and caches images, and applies
+  the retention plan to model rows. Rust filters directory watcher events
+  and supplies the debounce interval; Qt registers filesystem watches and
+  runs the timer. Favorite drag
   transactions keep their active identity in Rust while Qt moves and restores
   model rows.
   Launch arguments, wallpaper provider selection, utility request routing,

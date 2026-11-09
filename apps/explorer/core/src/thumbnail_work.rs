@@ -1,7 +1,7 @@
 //! Background scan and decoded thumbnail decisions shared by Qt adapters.
 use crate::backend_protocol::array;
 use crate::{ExplorerCoreString, directory_index_ffi::ExplorerDirectoryKey};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 
 pub struct ThumbnailScan {
@@ -250,27 +250,150 @@ pub struct ThumbnailSchedule {
     delay: i32,
 }
 
-/// # Safety
-/// Deadlines must refer to count readable signed 64-bit values in root order.
+/// Runtime state for folder visits and background scan progress.
+#[derive(Default)]
+pub struct ThumbnailFolders {
+    observed: Vec<u16>,
+    confirmed: Vec<u16>,
+    scans: HashMap<Vec<u16>, (i64, i32)>,
+}
+
+impl ThumbnailFolders {
+    fn observe(&mut self, path: &[u16], dwell_ms: i32) -> i32 {
+        if path.is_empty() {
+            self.observed.clear();
+            return 0;
+        }
+        if self.observed == path {
+            return -1;
+        }
+        self.observed = path.to_vec();
+        dwell_ms.max(1)
+    }
+
+    fn confirm(&mut self) -> &[u16] {
+        if self.observed.is_empty() || self.confirmed == self.observed {
+            return &[];
+        }
+        self.confirmed.clone_from(&self.observed);
+        &self.confirmed
+    }
+
+    fn schedule(&mut self, roots: &[&[u16]], now: i64, rescan: i32) -> ThumbnailFolderSchedule {
+        let active: HashSet<_> = roots.iter().copied().collect();
+        self.scans
+            .retain(|path, _| active.contains(path.as_slice()));
+        let mut plan = ThumbnailSchedule {
+            index: roots.len(),
+            delay: rescan.clamp(100, 60_000),
+        };
+        let mut earliest = None;
+        let mut offset = 0;
+        for (index, &root) in roots.iter().enumerate() {
+            let (deadline, next_offset) = self.scans.get(root).copied().unwrap_or_default();
+            plan.delay = i64::from(plan.delay).min(deadline.saturating_sub(now).max(10)) as i32;
+            if deadline <= now && earliest.is_none_or(|time| deadline < time) {
+                plan.index = index;
+                earliest = Some(deadline);
+                offset = next_offset;
+            }
+        }
+        ThumbnailFolderSchedule { plan, offset }
+    }
+}
+
+#[repr(C)]
+pub struct ThumbnailFolderSchedule {
+    plan: ThumbnailSchedule,
+    offset: i32,
+}
+
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_thumbnail_schedule(
-    deadlines: *const i64,
+pub extern "C" fn explorer_thumbnail_folders_new() -> *mut ThumbnailFolders {
+    Box::into_raw(Box::new(ThumbnailFolders::default()))
+}
+
+/// # Safety
+/// Consume a live handle exactly once, or pass null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_folders_free(state: *mut ThumbnailFolders) {
+    if !state.is_null() {
+        drop(unsafe { Box::from_raw(state) });
+    }
+}
+
+/// # Safety
+/// State must be exclusive and path must be readable and separate from state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_folders_observe(
+    state: &mut ThumbnailFolders,
+    path: ExplorerDirectoryKey,
+    dwell_ms: i32,
+) -> i32 {
+    unsafe { path.units() }.map_or(-1, |path| state.observe(path, dwell_ms))
+}
+
+/// # Safety
+/// State must be exclusive. The view borrows state until its next use.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_folders_confirm(
+    state: &mut ThumbnailFolders,
+) -> ExplorerDirectoryKey {
+    let path = state.confirm();
+    ExplorerDirectoryKey {
+        data: path.as_ptr(),
+        len: path.len(),
+    }
+}
+
+/// # Safety
+/// State must be exclusive; roots and their keys must be readable and separate from state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_folders_schedule(
+    state: &mut ThumbnailFolders,
+    roots: *const ExplorerDirectoryKey,
     count: usize,
     now: i64,
     rescan: i32,
-) -> ThumbnailSchedule {
-    let deadlines = unsafe { array(deadlines, count) }.unwrap_or_default();
-    let index = deadlines
-        .iter()
-        .enumerate()
-        .filter(|(_, time)| **time <= now)
-        .min_by_key(|(_, time)| *time)
-        .map_or(count, |(index, _)| index);
-    let delay = deadlines
-        .iter()
-        .map(|time| time.saturating_sub(now).max(10))
-        .fold(i64::from(rescan.clamp(100, 60_000)), i64::min) as i32;
-    ThumbnailSchedule { index, delay }
+) -> ThumbnailFolderSchedule {
+    let roots = unsafe { array(roots, count) }.and_then(|roots| {
+        roots
+            .iter()
+            .map(|root| unsafe { root.units() }.ok())
+            .collect::<Option<Vec<_>>>()
+    });
+    roots.map_or(
+        ThumbnailFolderSchedule {
+            plan: ThumbnailSchedule {
+                index: count,
+                delay: 100,
+            },
+            offset: 0,
+        },
+        |roots| state.schedule(&roots, now, rescan),
+    )
+}
+
+/// # Safety
+/// State must be exclusive; path must be readable and separate from state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_folders_scanned(
+    state: &mut ThumbnailFolders,
+    path: ExplorerDirectoryKey,
+    now: i64,
+    rescan: i32,
+    offset: i32,
+) {
+    if let Ok(path) = unsafe { path.units() } {
+        state
+            .scans
+            .insert(path.to_vec(), (scan_rescan_deadline(now, rescan), offset));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_folders_reset_scans(state: &mut ThumbnailFolders) {
+    state.scans.clear();
 }
 
 #[repr(C)]
@@ -527,8 +650,7 @@ pub extern "C" fn explorer_thumbnail_scan_accept(enabled: bool, cancelled: bool)
     enabled && !cancelled
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn explorer_thumbnail_scan_rescan_deadline(now: i64, rescan_ms: i32) -> i64 {
+fn scan_rescan_deadline(now: i64, rescan_ms: i32) -> i64 {
     now.saturating_add(i64::from(rescan_ms.max(100)))
 }
 
@@ -639,6 +761,20 @@ mod tests {
         assert!(explorer_thumbnail_sync_candidate(256, 1024 * 1024));
         assert!(!explorer_thumbnail_sync_candidate(0, 512));
         assert!(!explorer_thumbnail_sync_image(true, 1025, 100));
+    }
+
+    #[test]
+    fn a_root_that_leaves_the_plan_loses_its_saved_cursor() {
+        let mut folders = ThumbnailFolders::default();
+        let root = [u16::from(b'a')];
+        let other = [u16::from(b'b')];
+        folders.scans.insert(root.to_vec(), (110, 17));
+
+        assert_eq!(folders.schedule(&[&root, &other], 100, 100).plan.index, 1);
+        assert_eq!(folders.schedule(&[&root], 110, 100).offset, 17);
+        folders.schedule(&[&other], 120, 100);
+        let returned = folders.schedule(&[&root], 130, 100);
+        assert_eq!((returned.plan.index, returned.offset), (0, 0));
     }
 
     #[test]

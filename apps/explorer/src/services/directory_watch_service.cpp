@@ -1,12 +1,18 @@
 #include "services/directory_watch_service.h"
+#include "directory_watch_core.h"
 
 namespace Astrea::Explorer::Native::Backend {
+namespace {
+ExplorerDirectoryKey pathKey(const QString &path)
+{
+    return {path.utf16(), size_t(path.size())};
+}
+} // namespace
 
 DirectoryWatchService::DirectoryWatchService(QObject *parent)
     : QObject(parent)
 {
     m_debounce.setSingleShot(true);
-    m_debounce.setInterval(260);
 
     connect(
         &m_watcher,
@@ -22,7 +28,8 @@ DirectoryWatchService::DirectoryWatchService(QObject *parent)
 
 void DirectoryWatchService::watchLocalDirectory(const QString &path)
 {
-    if (path == m_watchedPath && m_watcher.directories().contains(path)) {
+    if (explorer_directory_watch_unchanged(
+            pathKey(m_watchedPath), pathKey(path), m_watcher.directories().contains(path))) {
         return;
     }
 
@@ -58,10 +65,9 @@ QString DirectoryWatchService::watchedPath() const
 
 void DirectoryWatchService::handleDirectoryChanged(const QString &path)
 {
-    if (path != m_watchedPath) {
-        return;
-    }
-    m_debounce.start();
+    const auto delay = explorer_directory_watch_delay(pathKey(m_watchedPath), pathKey(path));
+    if (delay > 0)
+        m_debounce.start(delay);
 }
 
 } // namespace Astrea::Explorer::Native::Backend

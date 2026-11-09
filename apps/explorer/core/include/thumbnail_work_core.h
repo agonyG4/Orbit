@@ -23,6 +23,25 @@ typedef struct ExplorerThumbnailSchedule {
     size_t index;
     int32_t delay;
 } ExplorerThumbnailSchedule;
+/* UI-thread state. Paths are exact UTF-16; confirm borrows until the next call. */
+typedef struct ThumbnailFolders ThumbnailFolders;
+typedef struct ExplorerThumbnailFolderSchedule {
+    ExplorerThumbnailSchedule plan;
+    int32_t offset;
+} ExplorerThumbnailFolderSchedule;
+ThumbnailFolders *explorer_thumbnail_folders_new(void);
+void explorer_thumbnail_folders_free(ThumbnailFolders *state);
+/* Empty path clears observation. Return -1 to leave the timer, 0 to stop it,
+ * or a positive dwell interval to restart it. */
+int32_t explorer_thumbnail_folders_observe(ThumbnailFolders *state, ExplorerDirectoryKey path,
+                                           int32_t dwell_ms);
+ExplorerDirectoryKey explorer_thumbnail_folders_confirm(ThumbnailFolders *state);
+ExplorerThumbnailFolderSchedule explorer_thumbnail_folders_schedule(
+    ThumbnailFolders *state, const ExplorerDirectoryKey *roots, size_t count,
+    int64_t now, int32_t rescan);
+void explorer_thumbnail_folders_scanned(ThumbnailFolders *state, ExplorerDirectoryKey path,
+                                       int64_t now, int32_t rescan, int32_t offset);
+void explorer_thumbnail_folders_reset_scans(ThumbnailFolders *state);
 ExplorerThumbnailLimits explorer_thumbnail_limits(void);
 typedef struct ExplorerThumbnailScan ExplorerThumbnailScan;
 /* Copies paths. Null means the root is excluded or an input is invalid. */
@@ -39,8 +58,6 @@ bool explorer_thumbnail_supported(ExplorerCoreString value, bool filesystem);
 /* Output must hold min(count, 512) indices. */
 ExplorerThumbnailWindow explorer_thumbnail_window(const ExplorerThumbnailCandidate *candidates,
                                                    size_t count, size_t offset, size_t *output);
-ExplorerThumbnailSchedule explorer_thumbnail_schedule(const int64_t *deadlines, size_t count,
-                                                        int64_t now, int32_t rescan);
 /* Callback supplies the encoded path length, or zero for an ineligible item.
  * Output holds at least explorer_thumbnail_limits().batch indices. */
 typedef size_t (*ExplorerThumbnailBatchCandidate)(void *context, size_t index);
@@ -90,7 +107,6 @@ enum ExplorerThumbnailScanAction {
 uint8_t explorer_thumbnail_scan_entry(bool directory, bool file, bool readable, bool symlink,
                                       bool supported, bool prepared);
 bool explorer_thumbnail_scan_accept(bool enabled, bool cancelled);
-int64_t explorer_thumbnail_scan_rescan_deadline(int64_t now, int32_t rescan_ms);
 ExplorerBackendBuffer *explorer_thumbnail_decoded_key(ExplorerCoreString url, int64_t bytes,
                                                        int64_t modified, int32_t width, int32_t height);
 int32_t explorer_thumbnail_cache_budget(int32_t kib);

@@ -3,7 +3,7 @@
 #include "services/thumbnail_preparation_policy.h"
 #include <QElapsedTimer>
 #include <QFutureWatcher>
-#include <QHash>
+#include "thumbnail_work_core.h"
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -64,10 +64,8 @@ class ThumbnailPreparationController final : public QObject
     QFutureWatcher<ScanResult> m_scan;
     std::shared_ptr<std::atomic_bool> m_cancelled;
     QVector<Candidate> m_candidates;
-    QHash<QString, qint64> m_nextScan;
-    QHash<QString, int> m_scanOffsets;
-    QString m_observedPath;
-    QString m_confirmedPath;
+    std::unique_ptr<ThumbnailFolders, decltype(&explorer_thumbnail_folders_free)> m_folders{
+        explorer_thumbnail_folders_new(), &explorer_thumbnail_folders_free};
     BackendRequestId m_request = 0;
     bool m_scanning = false;
     bool m_enabled = false;

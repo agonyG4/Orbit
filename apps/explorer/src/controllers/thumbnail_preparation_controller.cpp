@@ -1,4 +1,3 @@
-#include "thumbnail_work_core.h"
 #include "controllers/thumbnail_preparation_controller.h"
 #include "controllers/preview_controller.h"
 #include <QDateTime>
@@ -83,12 +82,12 @@ ThumbnailPreparationController::ThumbnailPreparationController(
     connect(&m_visitTimer, &QTimer::timeout, this,
             [this]()
             {
-                if (m_observedPath.isEmpty() || m_observedPath == m_confirmedPath)
-                {
+                const auto path = explorer_thumbnail_folders_confirm(m_folders.get());
+                if (path.len == 0)
                     return;
-                }
-                m_confirmedPath = m_observedPath;
-                if (m_policy->recordVisit(m_confirmedPath, QDateTime::currentDateTimeUtc().date()))
+                QString confirmed(qsizetype(path.len), Qt::Uninitialized);
+                std::memcpy(confirmed.data(), path.data, path.len * sizeof(uint16_t));
+                if (m_policy->recordVisit(confirmed, QDateTime::currentDateTimeUtc().date()))
                 {
                     m_policy->save();
                     emit policyChanged();
@@ -151,27 +150,19 @@ void ThumbnailPreparationController::noteActivity()
 void ThumbnailPreparationController::observeFolder(const QString &path, bool eligible)
 {
     noteActivity();
-    if (!eligible)
+    QString canonical;
+    if (eligible && QDir::isAbsolutePath(path))
     {
+        const QFileInfo info(path);
+        if (!info.isSymLink() && info.isDir() && localFixedStorage(path))
+            canonical = info.canonicalFilePath();
+    }
+    const auto delay = explorer_thumbnail_folders_observe(
+        m_folders.get(), pathKey(canonical), m_options.visitDwellMs);
+    if (delay == 0)
         m_visitTimer.stop();
-        m_observedPath.clear();
-        return;
-    }
-    const QFileInfo info(path);
-    if (!QDir::isAbsolutePath(path) || info.isSymLink() || !info.isDir() ||
-        !localFixedStorage(path))
-    {
-        m_visitTimer.stop();
-        m_observedPath.clear();
-        return;
-    }
-    const auto canonical = info.canonicalFilePath();
-    if (canonical == m_observedPath)
-    {
-        return;
-    }
-    m_observedPath = canonical;
-    m_visitTimer.start(qMax(1, m_options.visitDwellMs));
+    else if (delay > 0)
+        m_visitTimer.start(delay);
 }
 bool ThumbnailPreparationController::setFolderMode(const QString &path, const QString &mode)
 {
@@ -196,8 +187,7 @@ bool ThumbnailPreparationController::setFolderMode(const QString &path, const QS
         m_cancelled->store(true);
     }
     m_candidates.clear();
-    m_nextScan.clear();
-    m_scanOffsets.clear();
+    explorer_thumbnail_folders_reset_scans(m_folders.get());
     m_policy->save();
     emit policyChanged();
     noteActivity();
@@ -258,37 +248,24 @@ void ThumbnailPreparationController::tick()
         return;
     }
     const auto roots = m_policy->preparedRoots(today);
-    const auto now = QDateTime::currentMSecsSinceEpoch();
-    QList<int64_t> deadlines;
-    deadlines.reserve(roots.size());
+    QList<ExplorerDirectoryKey> keys;
+    keys.reserve(roots.size());
     for (const auto &root : roots)
-        deadlines.append(m_nextScan.value(root, 0));
-    const auto plan = explorer_thumbnail_schedule(deadlines.constData(), size_t(deadlines.size()),
-                                                  now, m_options.rescanMs);
-    const QString chosen = plan.index < size_t(roots.size()) ? roots.at(qsizetype(plan.index)) : QString();
-    // Policy state may age out; keep scheduling without growing a tombstone map forever.
-    for (auto it = m_nextScan.begin(); it != m_nextScan.end();)
+        keys.append(pathKey(root));
+    const auto scan = explorer_thumbnail_folders_schedule(
+        m_folders.get(), keys.constData(), size_t(keys.size()),
+        QDateTime::currentMSecsSinceEpoch(), m_options.rescanMs);
+    if (scan.plan.index >= size_t(roots.size()))
     {
-        if (!roots.contains(it.key()))
-        {
-            m_scanOffsets.remove(it.key());
-            it = m_nextScan.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
-    if (chosen.isEmpty())
-    {
-        m_timer.start(plan.delay);
+        m_timer.start(scan.plan.delay);
         return;
     }
+    const QString chosen = roots.at(qsizetype(scan.plan.index));
     m_policy->save();
     m_cancelled = std::make_shared<std::atomic_bool>(false);
     const auto cancelled = m_cancelled;
     const auto policy = *m_policy;
-    const int offset = m_scanOffsets.value(chosen, 0);
+    const int offset = scan.offset;
     m_scanning = true;
     m_scan.setFuture(QtConcurrent::run([chosen, policy, offset, cancelled]()
                                        { return scanRoot(chosen, policy, offset, cancelled); }));
@@ -302,9 +279,9 @@ void ThumbnailPreparationController::scanFinished()
         schedule();
         return;
     }
-    m_nextScan.insert(result.root, explorer_thumbnail_scan_rescan_deadline(
-                                      QDateTime::currentMSecsSinceEpoch(), m_options.rescanMs));
-    m_scanOffsets.insert(result.root, result.nextOffset);
+    explorer_thumbnail_folders_scanned(
+        m_folders.get(), pathKey(result.root), QDateTime::currentMSecsSinceEpoch(),
+        m_options.rescanMs, result.nextOffset);
     m_candidates = result.files;
     schedule();
 }

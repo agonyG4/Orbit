@@ -892,6 +892,12 @@ void NavigationControllerTest::debouncesLocalWatcherChanges()
     watcher.watchLocalDirectory(directory.path());
     QCOMPARE(watcher.watchedPath(), directory.path());
 
+    QVERIFY(QMetaObject::invokeMethod(
+        &watcher, "handleDirectoryChanged", Qt::DirectConnection,
+        Q_ARG(QString, directory.filePath(QStringLiteral("unwatched")))));
+    QTest::qWait(300);
+    QCOMPARE(refreshSpy.count(), 0);
+
     for (int i = 0; i < 3; ++i) {
         QVERIFY(QMetaObject::invokeMethod(
             &watcher,
