@@ -223,8 +223,9 @@ void ThumbnailPreparationController::tick()
         return;
     }
     schedule();
-    if (m_foregroundBusy || (m_foreground && m_foreground->hasPendingWork()) ||
-        m_activity.elapsed() < m_options.idleMs || m_request != 0 || m_scanning)
+    if (!explorer_thumbnail_background_ready(
+            m_enabled, m_foregroundBusy, m_foreground && m_foreground->hasPendingWork(),
+            m_activity.elapsed(), m_options.idleMs, m_request != 0, m_scanning))
     {
         return;
     }
@@ -296,13 +297,13 @@ void ThumbnailPreparationController::scanFinished()
 {
     m_scanning = false;
     const auto result = m_scan.result();
-    if (!m_enabled || !m_cancelled || m_cancelled->load())
+    if (!explorer_thumbnail_scan_accept(m_enabled, !m_cancelled || m_cancelled->load()))
     {
         schedule();
         return;
     }
-    m_nextScan.insert(result.root,
-                      QDateTime::currentMSecsSinceEpoch() + qMax(100, m_options.rescanMs));
+    m_nextScan.insert(result.root, explorer_thumbnail_scan_rescan_deadline(
+                                      QDateTime::currentMSecsSinceEpoch(), m_options.rescanMs));
     m_scanOffsets.insert(result.root, result.nextOffset);
     m_candidates = result.files;
     schedule();
@@ -361,12 +362,16 @@ ThumbnailPreparationController::scanRoot(const QString &root,
         {
             it.next();
             const auto info = it.fileInfo();
-            if (info.isSymLink())
-                continue;
             const auto path = info.absoluteFilePath();
-            if (info.isDir())
+            const bool candidateFacts = info.isFile() && info.isReadable() && !info.isSymLink();
+            const bool supportedCandidate = candidateFacts && supported(info.fileName());
+            const bool preparedCandidate = supportedCandidate && prepared(path);
+            const auto action = explorer_thumbnail_scan_entry(
+                info.isDir(), info.isFile(), info.isReadable(), info.isSymLink(),
+                supportedCandidate, preparedCandidate);
+            if (action == ExplorerThumbnailScanTraverseDirectory)
                 explorer_thumbnail_scan_push(scan.get(), pathKey(path));
-            else if (info.isFile() && info.isReadable() && supported(info.fileName()) && prepared(path))
+            else if (action == ExplorerThumbnailScanQueueFile)
                 result.files.append({path, info.lastModified().toMSecsSinceEpoch()});
         }
     }

@@ -1,7 +1,8 @@
 //! Background scan and decoded thumbnail decisions shared by Qt adapters.
 use crate::backend_protocol::array;
 use crate::{ExplorerCoreString, directory_index_ffi::ExplorerDirectoryKey};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::c_void;
 
 pub struct ThumbnailScan {
     pending: VecDeque<(Vec<u16>, i32)>,
@@ -384,17 +385,7 @@ pub extern "C" fn explorer_thumbnail_decoded_cost(bytes: i64) -> i64 {
     (bytes.saturating_add(1023) / 1024).max(1)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn explorer_thumbnail_preserve(
-    same_source: bool,
-    missing: bool,
-    previous: u16,
-    incoming: u16,
-    previous_cached: bool,
-) -> bool {
-    same_source && (missing || (previous > incoming && previous_cached))
-}
-
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct ThumbnailSource {
     bytes: i64,
@@ -405,8 +396,7 @@ pub struct ThumbnailSource {
     broken: bool,
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn explorer_thumbnail_source_unchanged(
+fn thumbnail_source_unchanged(
     current: ThumbnailSource,
     previous: ThumbnailSource,
     same_modified: bool,
@@ -420,6 +410,69 @@ pub extern "C" fn explorer_thumbnail_source_unchanged(
         && current.broken == previous.broken
 }
 
+#[repr(C)]
+pub struct ThumbnailRefreshRow {
+    path: ExplorerDirectoryKey,
+    source: ThumbnailSource,
+    modified: i64,
+    has_modified: bool,
+    has_preview: bool,
+}
+
+/// # Safety
+/// Row arrays and nested UTF-16 keys must be readable; output must contain
+/// current_count writable slots and not overlap the inputs. Callbacks are
+/// synchronous and must not mutate these arrays or unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_refresh_plan(
+    previous: *const ThumbnailRefreshRow,
+    previous_count: usize,
+    current: *const ThumbnailRefreshRow,
+    current_count: usize,
+    context: *mut c_void,
+    tier: unsafe extern "C" fn(*mut c_void, bool, usize) -> u16,
+    cached: unsafe extern "C" fn(*mut c_void, usize) -> bool,
+    output: *mut usize,
+) {
+    // SAFETY: the adapter supplies aligned arrays of the specified lengths.
+    let Some(previous) = (unsafe { array(previous, previous_count) }) else {
+        return;
+    };
+    let Some(current) = (unsafe { array(current, current_count) }) else {
+        return;
+    };
+    let mut by_path = HashMap::new();
+    for (index, row) in previous
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.has_preview)
+    {
+        // SAFETY: nested keys borrow the rows' paths for the entire call.
+        if let Some(path) = unsafe { array(row.path.data, row.path.len) } {
+            // Match the previous QHash projection: the last row with a preview wins.
+            by_path.insert(path, index);
+        }
+    }
+    for (index, row) in current.iter().enumerate() {
+        // SAFETY: nested keys and callback context remain live during planning.
+        let retain = unsafe {
+            array(row.path.data, row.path.len)
+                .and_then(|path| by_path.get(path).copied())
+                .filter(|&old_index| {
+                    let old = &previous[old_index];
+                    let same_modified = row.has_modified == old.has_modified
+                        && (!row.has_modified || row.modified == old.modified);
+                    thumbnail_source_unchanged(row.source, old.source, same_modified)
+                        && (!row.has_preview
+                            || (tier(context, true, old_index) > tier(context, false, index)
+                                && cached(context, old_index)))
+                })
+        };
+        // SAFETY: the caller supplies a distinct slot per current row.
+        unsafe { output.add(index).write(retain.map_or(0, |old| old + 1)) };
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_thumbnail_preview_allowed(
     remote: bool,
@@ -427,6 +480,56 @@ pub extern "C" fn explorer_thumbnail_preview_allowed(
     broken: bool,
 ) -> bool {
     !remote && !directory && !broken
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_background_ready(
+    enabled: bool,
+    foreground_busy: bool,
+    foreground_pending: bool,
+    idle_elapsed_ms: i64,
+    idle_required_ms: i64,
+    request_pending: bool,
+    scan_running: bool,
+) -> bool {
+    enabled
+        && !foreground_busy
+        && !foreground_pending
+        && idle_elapsed_ms >= idle_required_ms
+        && !request_pending
+        && !scan_running
+}
+
+/// Returns 1 to queue a file, 2 to traverse a directory, and 0 to skip it.
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_scan_entry(
+    directory: bool,
+    file: bool,
+    readable: bool,
+    symlink: bool,
+    supported: bool,
+    prepared: bool,
+) -> u8 {
+    if symlink {
+        return 0;
+    }
+    if directory {
+        2
+    } else if file && readable && supported && prepared {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_scan_accept(enabled: bool, cancelled: bool) -> bool {
+    enabled && !cancelled
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_scan_rescan_deadline(now: i64, rescan_ms: i32) -> i64 {
+    now.saturating_add(i64::from(rescan_ms.max(100)))
 }
 
 /// # Safety
@@ -532,12 +635,55 @@ mod tests {
     }
 
     #[test]
-    fn decoded_image_bounds_and_preview_replacement_keep_policy_separate_from_qt() {
+    fn decoded_image_bounds_keep_policy_separate_from_qt() {
         assert!(explorer_thumbnail_sync_candidate(256, 1024 * 1024));
         assert!(!explorer_thumbnail_sync_candidate(0, 512));
         assert!(!explorer_thumbnail_sync_image(true, 1025, 100));
-        assert!(explorer_thumbnail_preserve(true, false, 512, 256, true));
-        assert!(!explorer_thumbnail_preserve(true, false, 512, 256, false));
-        assert!(!explorer_thumbnail_preserve(false, true, 512, 0, true));
+    }
+
+    #[test]
+    fn refresh_keeps_last_preview_for_duplicate_path_but_rejects_a_changed_timestamp() {
+        extern "C" fn tier(_: *mut c_void, _: bool, _: usize) -> u16 {
+            0
+        }
+        extern "C" fn cached(_: *mut c_void, _: usize) -> bool {
+            false
+        }
+
+        let path = [u16::from(b'x')];
+        let row = |has_modified, has_preview| ThumbnailRefreshRow {
+            path: ExplorerDirectoryKey {
+                data: path.as_ptr(),
+                len: path.len(),
+            },
+            source: ThumbnailSource {
+                bytes: 1,
+                remote: false,
+                limited: false,
+                directory: false,
+                symlink: false,
+                broken: false,
+            },
+            modified: 0,
+            has_modified,
+            has_preview,
+        };
+        let previous = [row(false, true), row(false, true), row(false, false)];
+        let current = [row(false, false), row(true, false)];
+        let mut plan = [0; 2];
+        // SAFETY: inputs, nested paths, and separate output all live through the call.
+        unsafe {
+            explorer_thumbnail_refresh_plan(
+                previous.as_ptr(),
+                previous.len(),
+                current.as_ptr(),
+                current.len(),
+                std::ptr::null_mut(),
+                tier,
+                cached,
+                plan.as_mut_ptr(),
+            );
+        }
+        assert_eq!(plan, [2, 0]);
     }
 }

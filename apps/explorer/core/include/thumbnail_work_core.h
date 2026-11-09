@@ -56,8 +56,6 @@ bool explorer_thumbnail_tier_recognized(ExplorerCoreString tier);
 bool explorer_thumbnail_sync_candidate(uint16_t tier, int64_t bytes);
 bool explorer_thumbnail_sync_image(bool png, int32_t width, int32_t height);
 int64_t explorer_thumbnail_decoded_cost(int64_t bytes);
-bool explorer_thumbnail_preserve(bool same_source, bool missing, uint16_t previous,
-                                 uint16_t incoming, bool previous_cached);
 typedef struct ExplorerThumbnailSource {
     int64_t bytes;
     bool remote;
@@ -66,9 +64,33 @@ typedef struct ExplorerThumbnailSource {
     bool symlink;
     bool broken;
 } ExplorerThumbnailSource;
-bool explorer_thumbnail_source_unchanged(ExplorerThumbnailSource current,
-                                        ExplorerThumbnailSource previous, bool same_modified);
+typedef struct ExplorerThumbnailRefreshRow {
+    ExplorerDirectoryKey path;
+    ExplorerThumbnailSource source;
+    int64_t modified;
+    bool has_modified, has_preview;
+} ExplorerThumbnailRefreshRow;
+/* Outputs are one-based indices into previous, or zero to keep the current row.
+ * Callbacks provide Qt URL facts synchronously for matched candidates only. */
+void explorer_thumbnail_refresh_plan(const ExplorerThumbnailRefreshRow *previous,
+                                      size_t previous_count,
+                                      const ExplorerThumbnailRefreshRow *current,
+                                      size_t current_count, void *context,
+                                      uint16_t (*tier)(void *, bool, size_t),
+                                      bool (*cached)(void *, size_t), size_t *output);
 bool explorer_thumbnail_preview_allowed(bool remote, bool directory, bool broken);
+bool explorer_thumbnail_background_ready(bool enabled, bool foreground_busy, bool foreground_pending,
+                                         int64_t idle_elapsed_ms, int64_t idle_required_ms,
+                                         bool request_pending, bool scan_running);
+enum ExplorerThumbnailScanAction {
+    ExplorerThumbnailScanSkip = 0,
+    ExplorerThumbnailScanQueueFile = 1,
+    ExplorerThumbnailScanTraverseDirectory = 2,
+};
+uint8_t explorer_thumbnail_scan_entry(bool directory, bool file, bool readable, bool symlink,
+                                      bool supported, bool prepared);
+bool explorer_thumbnail_scan_accept(bool enabled, bool cancelled);
+int64_t explorer_thumbnail_scan_rescan_deadline(int64_t now, int32_t rescan_ms);
 ExplorerBackendBuffer *explorer_thumbnail_decoded_key(ExplorerCoreString url, int64_t bytes,
                                                        int64_t modified, int32_t width, int32_t height);
 int32_t explorer_thumbnail_cache_budget(int32_t kib);

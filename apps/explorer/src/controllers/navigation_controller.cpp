@@ -13,6 +13,7 @@
 #include <QUrlQuery>
 #include <QVariantMap>
 #include <cstring>
+#include <vector>
 
 #include "controllers/preview_controller.h"
 #include "runtime/startup_trace.h"
@@ -61,25 +62,55 @@ void requireNavigation(int32_t status)
         qFatal("Explorer navigation core failed with status %d", status);
 }
 
-int previewTierRank(const QString &tier)
-{
-    return explorer_thumbnail_tier(coreString(tier.toUtf8()));
-}
-
 QString previewTier(const QUrl &url, const QString &fallback)
 {
     const QString tier = QUrlQuery(url).queryItemValue(QStringLiteral("cacheTier"));
     return explorer_thumbnail_tier_recognized(coreString(tier.toUtf8())) ? tier : fallback;
 }
 
-int previewTierRank(const QUrl &url, const QString &fallback)
+std::vector<ExplorerThumbnailRefreshRow> previewRows(const QVector<DirectoryEntry> &rows)
 {
-    return previewTierRank(previewTier(url, fallback));
+    std::vector<ExplorerThumbnailRefreshRow> result;
+    result.reserve(size_t(rows.size()));
+    for (const auto &row : rows) {
+        const bool hasModified = row.fileModified.isValid();
+        result.push_back({nativeString(row.filePath),
+            {row.fileSize, row.fileRemote, row.fileMetadataLimited, row.fileIsDir,
+             row.fileIsSymlink, row.fileSymlinkBroken},
+            hasModified ? row.fileModified.toMSecsSinceEpoch() : 0, hasModified,
+            !row.filePreviewUrl.isEmpty()});
+    }
+    return result;
 }
 
-bool hasLocalCachedPreview(const QUrl &url)
+void retainPreviews(const QVector<DirectoryEntry> &previous, QVector<DirectoryEntry> &current)
 {
-    return url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile();
+    struct Rows {
+        const QVector<DirectoryEntry> &previous;
+        const QVector<DirectoryEntry> &current;
+    } rows{previous, current};
+    const auto tier = [](void *context, bool previous, size_t index) {
+        const auto &rows = *static_cast<const Rows *>(context);
+        const auto &row = (previous ? rows.previous : rows.current).at(qsizetype(index));
+        return explorer_thumbnail_tier(coreString(previewTier(row.filePreviewUrl, row.filePreviewTier).toUtf8()));
+    };
+    const auto cached = [](void *context, size_t index) {
+        const auto &url = static_cast<const Rows *>(context)->previous.at(qsizetype(index)).filePreviewUrl;
+        return url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile();
+    };
+    const auto oldRows = previewRows(previous);
+    const auto newRows = previewRows(current);
+    std::vector<size_t> retained(newRows.size());
+    explorer_thumbnail_refresh_plan(oldRows.data(), oldRows.size(), newRows.data(), newRows.size(),
+                                    &rows, tier, cached, retained.data());
+    for (size_t index = 0; index < retained.size(); ++index) {
+        if (retained[index] == 0)
+            continue;
+        const auto &old = previous.at(qsizetype(retained[index] - 1));
+        auto &row = current[qsizetype(index)];
+        row.filePreviewUrl = old.filePreviewUrl;
+        row.filePreviewTier = previewTier(old.filePreviewUrl, old.filePreviewTier);
+    }
 }
 
 } // namespace
@@ -952,29 +983,7 @@ void NavigationController::handleListReady(
     const auto cacheKey = directoryCacheKey(pending.path);
     const auto *displayedKey = m_remoteDirectoryActive ? nullptr : cacheKey.get();
     if (explorer_listing_is_displayed(m_listingCache.get(), displayedKey)) {
-        QHash<QString, DirectoryEntry> previous;
-        for (const auto &entry : m_model->entries()) {
-            if (!entry.filePreviewUrl.isEmpty()) {
-                previous.insert(entry.filePath, entry);
-            }
-        }
-        for (auto &entry : refreshed) {
-            const auto old = previous.constFind(entry.filePath);
-            const auto source = [](const DirectoryEntry &row) -> ExplorerThumbnailSource {
-                return {row.fileSize, row.fileRemote, row.fileMetadataLimited,
-                        row.fileIsDir, row.fileIsSymlink, row.fileSymlinkBroken};
-            };
-            const bool sourceUnchanged = old != previous.cend() && explorer_thumbnail_source_unchanged(
-                source(entry), source(*old), entry.fileModified == old->fileModified);
-            const bool missing = entry.filePreviewUrl.isEmpty();
-            const auto oldTier = sourceUnchanged ? previewTierRank(old->filePreviewUrl, old->filePreviewTier) : 0;
-            const auto newTier = sourceUnchanged && !missing ? previewTierRank(entry.filePreviewUrl, entry.filePreviewTier) : 0;
-            const bool cached = oldTier > newTier && !missing && hasLocalCachedPreview(old->filePreviewUrl);
-            if (explorer_thumbnail_preserve(sourceUnchanged, missing, oldTier, newTier, cached)) {
-                entry.filePreviewUrl = old->filePreviewUrl;
-                entry.filePreviewTier = previewTier(old->filePreviewUrl, old->filePreviewTier);
-            }
-        }
+        retainPreviews(m_model->entries(), refreshed);
     }
     explorer_listing_set_displayed(m_listingCache.get(), displayedKey);
     m_model->applyEntries(std::move(refreshed), pending.generation);
