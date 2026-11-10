@@ -30,6 +30,52 @@ pub struct RowsPlan {
     pub removal: bool,
     cursor: usize,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MetadataFieldPatch {
+    pub field: i32,
+    pub role: i32,
+}
+
+const METADATA_FIELDS: [(&str, i32, i32); 22] = [
+    ("fileName", 1, 257),
+    ("fileUrl", 2, 259),
+    ("fileIsDir", 3, 260),
+    ("fileExecutable", 4, 261),
+    ("fileHidden", 5, 262),
+    ("fileSize", 6, 263),
+    ("fileModified", 7, 264),
+    ("fileKind", 8, 265),
+    ("filePreviewUrl", 9, 266),
+    ("fileRemote", 10, 267),
+    ("fileMetadataLimited", 11, 268),
+    ("fileFilesystem", 12, 269),
+    ("lastAccessed", 13, 270),
+    ("recentSource", 14, 271),
+    ("fileIconName", 15, 272),
+    ("fileIconNames", 16, 273),
+    ("fileIconFileUrl", 17, 274),
+    ("fileIconFileVersion", 18, 275),
+    ("fileEmblemNames", 19, 276),
+    ("fileIconMetadataReady", 20, 277),
+    ("fileIsSymlink", 21, 278),
+    ("fileSymlinkBroken", 22, 279),
+];
+
+pub fn metadata_patch_plan(keys: &[&str]) -> Vec<MetadataFieldPatch> {
+    let present: HashSet<&str> = keys.iter().copied().collect();
+    METADATA_FIELDS
+        .iter()
+        .filter_map(|(key, field, role)| {
+            present.contains(key).then_some(MetadataFieldPatch {
+                field: *field,
+                role: *role,
+            })
+        })
+        .collect()
+}
+
 impl DirectoryIndex {
     fn from_shared(keys: Vec<Rc<[u16]>>, generation: u64, epoch: u64) -> Self {
         let mut positions: HashMap<Rc<[u16]>, Locations> = HashMap::with_capacity(keys.len());
@@ -228,6 +274,33 @@ impl DirectoryIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_patch_plan_uses_only_present_supported_fields_in_stable_order() {
+        let plan = metadata_patch_plan(&[
+            "fileRemote",
+            "fileSize",
+            "filePath",
+            "filePreviewTier",
+            "trashItemId",
+            "fileKind",
+            "fileRemote",
+        ]);
+
+        assert_eq!(
+            plan.iter()
+                .map(|patch| (patch.field, patch.role))
+                .collect::<Vec<_>>(),
+            vec![(6, 263), (8, 265), (10, 267)]
+        );
+    }
+
+    #[test]
+    fn metadata_patch_plan_is_empty_for_absent_or_unsupported_fields() {
+        assert!(metadata_patch_plan(&[]).is_empty());
+        assert!(metadata_patch_plan(&["filePath", "filePreviewTier", "trashItemId"]).is_empty());
+    }
+
     fn key(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
     }

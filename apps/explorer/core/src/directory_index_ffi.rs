@@ -1,8 +1,11 @@
 //! Borrowed native UTF-16 inputs and independently owned directory mutation plans.
 #![deny(unsafe_op_in_unsafe_fn)]
-use crate::directory_index::{DirectoryIndex, Replacement, RowsPlan};
+use crate::directory_index::{
+    DirectoryIndex, MetadataFieldPatch, Replacement, RowsPlan, metadata_patch_plan,
+};
+use crate::ffi::ExplorerCoreString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::{ptr, slice};
+use std::{ptr, slice, str};
 pub struct ExplorerDirectoryIndex(DirectoryIndex);
 pub struct ExplorerDirectoryReplacement(Replacement);
 pub struct ExplorerDirectoryRows(RowsPlan);
@@ -40,6 +43,22 @@ unsafe fn array<'a, T>(p: *const T, len: usize) -> Result<&'a [T], i32> {
         // SAFETY: caller supplies readable aligned input for this length.
         Ok(unsafe { slice::from_raw_parts(p, len) })
     }
+}
+unsafe fn output_array<'a, T>(p: *mut T, len: usize) -> Result<&'a mut [T], i32> {
+    if len > isize::MAX as usize / size_of::<T>() || (p.is_null() && len != 0) {
+        return Err(1);
+    }
+    if len == 0 {
+        Ok(&mut [])
+    } else {
+        // SAFETY: caller supplies a separate writable output range for this length.
+        Ok(unsafe { slice::from_raw_parts_mut(p, len) })
+    }
+}
+unsafe fn utf8(value: &ExplorerCoreString) -> Result<&str, i32> {
+    // SAFETY: the caller provides each borrowed descriptor range for the call.
+    let bytes = unsafe { array(value.data, value.len)? };
+    str::from_utf8(bytes).map_err(|_| 1)
 }
 unsafe fn keys<'a>(
     paths: *const ExplorerDirectoryKey,
@@ -266,6 +285,40 @@ pub unsafe extern "C" fn explorer_directory_rows_view(
         epoch: plan.epoch,
     }
 }
+
+/// # Safety
+/// Keys and their UTF-8 ranges must be readable; output and output_len must be
+/// writable and separate from the inputs. The output capacity must cover all
+/// supported metadata fields.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_directory_metadata_patch_plan(
+    keys: *const ExplorerCoreString,
+    count: usize,
+    output: *mut MetadataFieldPatch,
+    output_capacity: usize,
+    output_len: *mut usize,
+) -> i32 {
+    status(|| {
+        if output_len.is_null() {
+            return Err(1);
+        }
+        // SAFETY: caller provides readable key descriptors and nested UTF-8 ranges.
+        let keys = unsafe { array(keys, count)? }
+            .iter()
+            .map(|key| unsafe { utf8(key) })
+            .collect::<Result<Vec<_>, _>>()?;
+        let plan = metadata_patch_plan(&keys);
+        if plan.len() > output_capacity {
+            return Err(1);
+        }
+        // SAFETY: output ranges are separate, writable, and sized by the caller.
+        let output = unsafe { output_array(output, output_capacity)? };
+        output[..plan.len()].copy_from_slice(&plan);
+        // SAFETY: checked non-null above; caller provides one writable usize.
+        unsafe { *output_len = plan.len() };
+        Ok(())
+    })
+}
 /// # Safety
 /// Live exclusive state and removal plan; separate writable output. See directory_index_core.h.
 #[unsafe(no_mangle)]
@@ -303,10 +356,99 @@ pub unsafe extern "C" fn explorer_directory_rows_free(plan: *mut ExplorerDirecto
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn utf8_key(value: &[u8]) -> ExplorerCoreString {
+        ExplorerCoreString {
+            data: value.as_ptr(),
+            len: value.len(),
+        }
+    }
     fn key(s: &[u16]) -> ExplorerDirectoryKey {
         ExplorerDirectoryKey {
             data: s.as_ptr(),
             len: s.len(),
+        }
+    }
+    #[test]
+    fn metadata_patch_ffi_returns_supported_field_role_pairs_in_order() {
+        // SAFETY: all key bytes, descriptors and output storage remain live for the call.
+        unsafe {
+            assert_eq!(std::mem::size_of::<MetadataFieldPatch>(), 8);
+            assert_eq!(std::mem::align_of::<MetadataFieldPatch>(), 4);
+            let names = [
+                b"fileRemote".as_slice(),
+                b"fileSize".as_slice(),
+                b"filePath".as_slice(),
+                b"fileKind".as_slice(),
+            ];
+            let keys: Vec<_> = names.iter().map(|name| utf8_key(name)).collect();
+            let mut output = [MetadataFieldPatch {
+                field: -1,
+                role: -1,
+            }; 22];
+            let mut output_len = usize::MAX;
+            assert_eq!(
+                explorer_directory_metadata_patch_plan(
+                    keys.as_ptr(),
+                    keys.len(),
+                    output.as_mut_ptr(),
+                    output.len(),
+                    &mut output_len,
+                ),
+                0
+            );
+            assert_eq!(output_len, 3);
+            assert_eq!(
+                output[..output_len]
+                    .iter()
+                    .map(|patch| (patch.field, patch.role))
+                    .collect::<Vec<_>>(),
+                vec![(6, 263), (8, 265), (10, 267)]
+            );
+        }
+    }
+    #[test]
+    fn metadata_patch_ffi_rejects_bad_capacity_and_utf8_without_writing_outputs() {
+        // SAFETY: malformed key data is intentional; all referenced storage remains live.
+        unsafe {
+            let name = b"fileName";
+            let keys = [utf8_key(name)];
+            let mut output = [MetadataFieldPatch {
+                field: -1,
+                role: -1,
+            }; 1];
+            let mut output_len = 77;
+            assert_eq!(
+                explorer_directory_metadata_patch_plan(
+                    keys.as_ptr(),
+                    keys.len(),
+                    output.as_mut_ptr(),
+                    0,
+                    &mut output_len,
+                ),
+                1
+            );
+            assert_eq!(
+                output[0],
+                MetadataFieldPatch {
+                    field: -1,
+                    role: -1
+                }
+            );
+            assert_eq!(output_len, 77);
+
+            let invalid = [0xff];
+            let bad_keys = [utf8_key(&invalid)];
+            assert_eq!(
+                explorer_directory_metadata_patch_plan(
+                    bad_keys.as_ptr(),
+                    bad_keys.len(),
+                    output.as_mut_ptr(),
+                    output.len(),
+                    &mut output_len,
+                ),
+                1
+            );
+            assert_eq!(output_len, 77);
         }
     }
     unsafe fn replacement(state: *mut ExplorerDirectoryIndex, paths: &[Vec<u16>], generation: u64) {

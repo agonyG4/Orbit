@@ -19,6 +19,7 @@ private slots:
     void acceptsSortOrderReplacement();
     void updatesOnlyMatchingPreview();
     void updatesMetadataWithoutResettingUnrelatedEntries();
+    void metadataPatchKeepsQtConversionPresenceAndRoleOrder();
     void emitsSingleContentChangedForMetadataBatch();
     void exposesVisualMetadataRolesAndPartialUpdates();
     void removesPathsWithStableRowsAndGenerationChecks();
@@ -274,6 +275,47 @@ void DirectoryModelTest::updatesMetadataWithoutResettingUnrelatedEntries()
     QVERIFY(changedSpy.constFirst().at(2).value<QVector<int>>().contains(
         DirectoryModel::FileKindRole));
     QVERIFY(model.updateMetadata({update}, 6) == 0);
+}
+
+void DirectoryModelTest::metadataPatchKeepsQtConversionPresenceAndRoleOrder()
+{
+    DirectoryModel model;
+    DirectoryEntry entry = makeEntry(QStringLiteral("before"), QStringLiteral("/tmp/patch"));
+    entry.fileKind = QStringLiteral("TXT");
+    entry.fileSize = 42;
+    entry.fileRemote = true;
+    entry.filePreviewTier = QStringLiteral("direct");
+    entry.trashItemId = QStringLiteral("existing-trash-id");
+    QVERIFY(model.applyEntries({entry}, 3));
+
+    QVariantMap update;
+    update.insert(QStringLiteral("filePath"), entry.filePath);
+    update.insert(QStringLiteral("fileRemote"), QVariant{});
+    update.insert(QStringLiteral("fileKind"), QVariant{});
+    update.insert(QStringLiteral("filePreviewTier"), QStringLiteral("large"));
+    update.insert(QStringLiteral("trashItemId"), QStringLiteral("new-trash-id"));
+    update.insert(QStringLiteral("fileSize"), QStringLiteral("84"));
+
+    QSignalSpy changedSpy(&model, &QAbstractItemModel::dataChanged);
+    QSignalSpy contentSpy(&model, &DirectoryModel::contentChanged);
+    QCOMPARE(model.updateMetadata({update}, 3), 1);
+    QCOMPARE(changedSpy.count(), 1);
+    QCOMPARE(contentSpy.count(), 1);
+    QCOMPARE(changedSpy.constFirst().at(2).value<QVector<int>>(),
+             QVector<int>({DirectoryModel::FileSizeRole, DirectoryModel::FileKindRole,
+                           DirectoryModel::FileRemoteRole}));
+    const DirectoryEntry patched = model.entries().constFirst();
+    QCOMPARE(patched.fileSize, 84);
+    QVERIFY(patched.fileKind.isEmpty());
+    QVERIFY(!patched.fileRemote);
+    QCOMPARE(patched.filePreviewTier, QStringLiteral("direct"));
+    QCOMPARE(patched.trashItemId, QStringLiteral("existing-trash-id"));
+
+    changedSpy.clear();
+    contentSpy.clear();
+    QCOMPARE(model.updateMetadata({update}, 3), 0);
+    QCOMPARE(changedSpy.count(), 0);
+    QCOMPARE(contentSpy.count(), 0);
 }
 
 void DirectoryModelTest::emitsSingleContentChangedForMetadataBatch()

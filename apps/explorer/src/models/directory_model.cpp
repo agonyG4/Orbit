@@ -4,6 +4,7 @@
 
 #include <QDateTime>
 #include <QScopedValueRollback>
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -116,164 +117,136 @@ DirectoryEntry entryFromVariant(const QVariantMap &item)
     return entry;
 }
 
-void assignMetadata(
-    DirectoryEntry *entry,
-    const QVariantMap &item,
-    QVector<int> *roles)
+QVector<ExplorerDirectoryMetadataFieldPatch> metadataPatchPlan(const QVariantMap &item)
 {
-    const auto assign = [roles](int role) { roles->append(role); };
-    if (item.contains(QStringLiteral("fileName"))) {
-        const QString value = item.value(QStringLiteral("fileName")).toString();
-        if (entry->fileName != value) {
-            entry->fileName = value;
-            assign(DirectoryModel::FileNameRole);
-        }
+    const QStringList names = item.keys();
+    QVector<QByteArray> encodedKeys;
+    QVector<ExplorerCoreString> keys;
+    encodedKeys.reserve(names.size());
+    keys.reserve(names.size());
+    for (const QString &name : names)
+    {
+        encodedKeys.append(name.toUtf8());
+        const QByteArray &encoded = encodedKeys.constLast();
+        keys.append({reinterpret_cast<const uint8_t *>(encoded.constData()), size_t(encoded.size())});
     }
-    if (item.contains(QStringLiteral("fileUrl"))) {
-        const QUrl value = variantUrl(item.value(QStringLiteral("fileUrl")));
-        if (entry->fileUrl != value) {
-            entry->fileUrl = value;
-            assign(DirectoryModel::FileUrlRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileIsDir"))) {
-        const bool value = item.value(QStringLiteral("fileIsDir")).toBool();
-        if (entry->fileIsDir != value) {
-            entry->fileIsDir = value;
-            assign(DirectoryModel::FileIsDirRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileExecutable"))) {
-        const bool value = item.value(QStringLiteral("fileExecutable")).toBool();
-        if (entry->fileExecutable != value) {
-            entry->fileExecutable = value;
-            assign(DirectoryModel::FileExecutableRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileHidden"))) {
-        const bool value = item.value(QStringLiteral("fileHidden")).toBool();
-        if (entry->fileHidden != value) {
-            entry->fileHidden = value;
-            assign(DirectoryModel::FileHiddenRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileSize"))) {
-        const qint64 value = item.value(QStringLiteral("fileSize")).toLongLong();
-        if (entry->fileSize != value) {
-            entry->fileSize = value;
-            assign(DirectoryModel::FileSizeRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileModified"))) {
-        const QDateTime value = variantDateTime(item.value(QStringLiteral("fileModified")));
-        if (entry->fileModified != value) {
-            entry->fileModified = value;
-            assign(DirectoryModel::FileModifiedRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileKind"))) {
-        const QString value = item.value(QStringLiteral("fileKind")).toString();
-        if (entry->fileKind != value) {
-            entry->fileKind = value;
-            assign(DirectoryModel::FileKindRole);
-        }
-    }
-    if (item.contains(QStringLiteral("filePreviewUrl"))) {
-        const QUrl value = variantUrl(item.value(QStringLiteral("filePreviewUrl")));
-        if (entry->filePreviewUrl != value) {
-            entry->filePreviewUrl = value;
-            assign(DirectoryModel::FilePreviewUrlRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileRemote"))) {
-        const bool value = item.value(QStringLiteral("fileRemote")).toBool();
-        if (entry->fileRemote != value) {
-            entry->fileRemote = value;
-            assign(DirectoryModel::FileRemoteRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileMetadataLimited"))) {
-        const bool value = item.value(QStringLiteral("fileMetadataLimited")).toBool();
-        if (entry->fileMetadataLimited != value) {
-            entry->fileMetadataLimited = value;
-            assign(DirectoryModel::FileMetadataLimitedRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileFilesystem"))) {
-        const QString value = item.value(QStringLiteral("fileFilesystem")).toString();
-        if (entry->fileFilesystem != value) {
-            entry->fileFilesystem = value;
-            assign(DirectoryModel::FileFilesystemRole);
-        }
-    }
-    if (item.contains(QStringLiteral("lastAccessed"))) {
-        const qint64 value = item.value(QStringLiteral("lastAccessed")).toLongLong();
-        if (entry->lastAccessed != value) {
-            entry->lastAccessed = value;
-            assign(DirectoryModel::LastAccessedRole);
-        }
-    }
-    if (item.contains(QStringLiteral("recentSource"))) {
-        const QString value = item.value(QStringLiteral("recentSource")).toString();
-        if (entry->recentSource != value) {
-            entry->recentSource = value;
-            assign(DirectoryModel::RecentSourceRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileIconName"))) {
-        const QString value = item.value(QStringLiteral("fileIconName")).toString();
-        if (entry->fileIconName != value) {
-            entry->fileIconName = value;
-            assign(DirectoryModel::FileIconNameRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileIconNames"))) {
-        const QStringList value = variantStringList(item.value(QStringLiteral("fileIconNames")));
-        if (entry->fileIconNames != value) {
-            entry->fileIconNames = value;
-            assign(DirectoryModel::FileIconNamesRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileIconFileUrl"))) {
-        const QUrl value = variantUrl(item.value(QStringLiteral("fileIconFileUrl")));
-        if (entry->fileIconFileUrl != value) {
-            entry->fileIconFileUrl = value;
-            assign(DirectoryModel::FileIconFileUrlRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileIconFileVersion"))) {
-        const QString value = item.value(QStringLiteral("fileIconFileVersion")).toString();
-        if (entry->fileIconFileVersion != value) {
-            entry->fileIconFileVersion = value;
-            assign(DirectoryModel::FileIconFileVersionRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileEmblemNames"))) {
-        const QStringList value = variantStringList(item.value(QStringLiteral("fileEmblemNames")));
-        if (entry->fileEmblemNames != value) {
-            entry->fileEmblemNames = value;
-            assign(DirectoryModel::FileEmblemNamesRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileIconMetadataReady"))) {
-        const bool value = item.value(QStringLiteral("fileIconMetadataReady")).toBool();
-        if (entry->fileIconMetadataReady != value) {
-            entry->fileIconMetadataReady = value;
-            assign(DirectoryModel::FileIconMetadataReadyRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileIsSymlink"))) {
-        const bool value = item.value(QStringLiteral("fileIsSymlink")).toBool();
-        if (entry->fileIsSymlink != value) {
-            entry->fileIsSymlink = value;
-            assign(DirectoryModel::FileIsSymlinkRole);
-        }
-    }
-    if (item.contains(QStringLiteral("fileSymlinkBroken"))) {
-        const bool value = item.value(QStringLiteral("fileSymlinkBroken")).toBool();
-        if (entry->fileSymlinkBroken != value) {
-            entry->fileSymlinkBroken = value;
-            assign(DirectoryModel::FileSymlinkBrokenRole);
+
+    std::array<ExplorerDirectoryMetadataFieldPatch, EXPLORER_DIRECTORY_METADATA_FIELD_COUNT> output{};
+    size_t outputLength = 0;
+    requireIndex(explorer_directory_metadata_patch_plan(keys.constData(), size_t(keys.size()), output.data(),
+                                                        output.size(), &outputLength));
+    QVector<ExplorerDirectoryMetadataFieldPatch> plan;
+    plan.reserve(qsizetype(outputLength));
+    for (size_t index = 0; index < outputLength; ++index)
+        plan.append(output[index]);
+    return plan;
+}
+
+template <typename T> void assignIfChanged(T *target, T value, int role, QVector<int> *roles)
+{
+    if (*target == value) return;
+    *target = std::move(value);
+    roles->append(role);
+}
+
+void assignMetadata(DirectoryEntry *entry, const QVariantMap &item, QVector<int> *roles)
+{
+    for (const ExplorerDirectoryMetadataFieldPatch &field : metadataPatchPlan(item))
+    {
+        switch (field.field)
+        {
+        case EXPLORER_DIRECTORY_FIELD_FILE_NAME:
+            assignIfChanged(&entry->fileName, item.value(QStringLiteral("fileName")).toString(), field.role,
+                            roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_URL:
+            assignIfChanged(&entry->fileUrl, variantUrl(item.value(QStringLiteral("fileUrl"))), field.role,
+                            roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_IS_DIR:
+            assignIfChanged(&entry->fileIsDir, item.value(QStringLiteral("fileIsDir")).toBool(), field.role,
+                            roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_EXECUTABLE:
+            assignIfChanged(&entry->fileExecutable, item.value(QStringLiteral("fileExecutable")).toBool(),
+                            field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_HIDDEN:
+            assignIfChanged(&entry->fileHidden, item.value(QStringLiteral("fileHidden")).toBool(), field.role,
+                            roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_SIZE:
+            assignIfChanged(&entry->fileSize, item.value(QStringLiteral("fileSize")).toLongLong(), field.role,
+                            roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_MODIFIED:
+            assignIfChanged(&entry->fileModified, variantDateTime(item.value(QStringLiteral("fileModified"))),
+                            field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_KIND:
+            assignIfChanged(&entry->fileKind, item.value(QStringLiteral("fileKind")).toString(), field.role,
+                            roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_PREVIEW_URL:
+            assignIfChanged(&entry->filePreviewUrl, variantUrl(item.value(QStringLiteral("filePreviewUrl"))),
+                            field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_REMOTE:
+            assignIfChanged(&entry->fileRemote, item.value(QStringLiteral("fileRemote")).toBool(), field.role,
+                            roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_METADATA_LIMITED:
+            assignIfChanged(&entry->fileMetadataLimited,
+                            item.value(QStringLiteral("fileMetadataLimited")).toBool(), field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_FILESYSTEM:
+            assignIfChanged(&entry->fileFilesystem, item.value(QStringLiteral("fileFilesystem")).toString(),
+                            field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_LAST_ACCESSED:
+            assignIfChanged(&entry->lastAccessed, item.value(QStringLiteral("lastAccessed")).toLongLong(),
+                            field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_RECENT_SOURCE:
+            assignIfChanged(&entry->recentSource, item.value(QStringLiteral("recentSource")).toString(),
+                            field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_ICON_NAME:
+            assignIfChanged(&entry->fileIconName, item.value(QStringLiteral("fileIconName")).toString(),
+                            field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_ICON_NAMES:
+            assignIfChanged(&entry->fileIconNames,
+                            variantStringList(item.value(QStringLiteral("fileIconNames"))), field.role,
+                            roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_ICON_FILE_URL:
+            assignIfChanged(&entry->fileIconFileUrl,
+                            variantUrl(item.value(QStringLiteral("fileIconFileUrl"))), field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_ICON_FILE_VERSION:
+            assignIfChanged(&entry->fileIconFileVersion,
+                            item.value(QStringLiteral("fileIconFileVersion")).toString(), field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_EMBLEM_NAMES:
+            assignIfChanged(&entry->fileEmblemNames,
+                            variantStringList(item.value(QStringLiteral("fileEmblemNames"))), field.role,
+                            roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_ICON_METADATA_READY:
+            assignIfChanged(&entry->fileIconMetadataReady,
+                            item.value(QStringLiteral("fileIconMetadataReady")).toBool(), field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_IS_SYMLINK:
+            assignIfChanged(&entry->fileIsSymlink, item.value(QStringLiteral("fileIsSymlink")).toBool(),
+                            field.role, roles);
+            break;
+        case EXPLORER_DIRECTORY_FIELD_FILE_SYMLINK_BROKEN:
+            assignIfChanged(&entry->fileSymlinkBroken,
+                            item.value(QStringLiteral("fileSymlinkBroken")).toBool(), field.role, roles);
+            break;
+        default:
+            qFatal("Explorer metadata planner returned an unknown field: %d", field.field);
         }
     }
 }
