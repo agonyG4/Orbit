@@ -13,11 +13,15 @@
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QTimer>
+#include <QFile>
+#include <QFileInfo>
 
 #include <memory>
 #include <QUrl>
 #include <QString>
 #include <QDebug>
+#include <algorithm>
+#include <cstring>
 #include <vector>
 
 #include <QtQml/qqml.h>
@@ -63,41 +67,33 @@
 #include "services/wallpaper_service.h"
 #include "services/settings_service.h"
 
-static ExplorerCoreStringList qtI18nCatalogNames(ExplorerCoreString directory)
+static QString qtI18nDecodeName(ExplorerI18nRawName name)
 {
-    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
-    struct Storage {
-        QStringList names;
-        std::vector<QByteArray> bytes;
-        std::vector<ExplorerCoreString> views;
-    };
-    thread_local Storage storage;
-    storage.names.clear();
-    const auto path = Bridge::string(directory);
-    const QDir catalogs(path);
-    for (const auto &file : catalogs.entryList({QStringLiteral("*.json")}, QDir::Files))
-        storage.names.append(QFileInfo(file).completeBaseName());
-    storage.bytes.clear();
-    storage.views.clear();
-    storage.bytes.reserve(size_t(storage.names.size()));
-    for (const auto &name : storage.names)
-        storage.bytes.push_back(name.toUtf8());
-    storage.views.reserve(storage.bytes.size());
-    for (const auto &name : storage.bytes)
-        storage.views.push_back(Bridge::bytes(name));
-    return {storage.views.data(), storage.views.size()};
+    return QFile::decodeName(QByteArray(reinterpret_cast<const char *>(name.data), qsizetype(name.len)));
 }
 
-static bool qtI18nCatalogNameMatches(ExplorerCoreString name)
+static void qtI18nSortCatalogNames(ExplorerI18nRawName *names, size_t count)
 {
-    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
-    return QDir::match({QStringLiteral("*.json")}, Bridge::string(name));
+    if (count < 2)
+        return;
+    std::sort(names, names + count, [](const auto &left, const auto &right) {
+        return QString::compare(qtI18nDecodeName(left), qtI18nDecodeName(right),
+                                Qt::CaseInsensitive) < 0;
+    });
 }
 
-static int32_t qtI18nCatalogNameCompare(ExplorerCoreString left, ExplorerCoreString right)
+static bool qtI18nCatalogNameMatches(ExplorerI18nRawName name)
 {
-    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
-    return QString::compare(Bridge::string(left), Bridge::string(right), Qt::CaseInsensitive);
+    return QDir::match({QStringLiteral("*.json")}, qtI18nDecodeName(name));
+}
+
+static size_t qtI18nCatalogNameStem(ExplorerI18nRawName name, uint8_t *output, size_t capacity)
+{
+    const auto stem = QFileInfo(qtI18nDecodeName(name)).completeBaseName().toUtf8();
+    const auto required = size_t(stem.size());
+    if (output != nullptr && capacity >= required)
+        std::memcpy(output, stem.constData(), required);
+    return required;
 }
 
 namespace {
@@ -173,8 +169,8 @@ I18nContext loadI18nContext(const QString &runtimeRoot)
     const auto config = configRoot.filePath(QStringLiteral("AstreaOS/system/settings.json")).toUtf8();
     const auto directory = catalogRoot.path().toUtf8();
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> decoded(
-        explorer_i18n_load(Bridge::bytes(config), Bridge::bytes(directory), &qtI18nCatalogNames,
-                           &qtI18nCatalogNameMatches, &qtI18nCatalogNameCompare),
+        explorer_i18n_load(Bridge::bytes(config), Bridge::bytes(directory), &qtI18nSortCatalogNames,
+                           &qtI18nCatalogNameMatches, &qtI18nCatalogNameStem),
         &explorer_backend_utility_free);
     const auto projection = Bridge::projectJson(decoded.get(), 0,
         explorer_backend_utility_node(decoded.get(), 0)).toObject();

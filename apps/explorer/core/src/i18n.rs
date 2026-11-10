@@ -3,13 +3,22 @@ use crate::backend_protocol::{Buffer, array, owned, strings, strip_bom};
 use crate::backend_utility::{Utility, from_value};
 use crate::{ExplorerCoreString, ExplorerCoreStringList};
 use serde_json::{Map, Value, json};
-use std::cmp::Ordering;
-use std::ffi::c_int;
+use std::os::unix::ffi::OsStrExt;
 
-pub type QtCatalogNames = unsafe extern "C" fn(ExplorerCoreString) -> ExplorerCoreStringList;
-pub type QtCatalogNameMatches = unsafe extern "C" fn(ExplorerCoreString) -> bool;
-pub type QtCatalogNameCompare =
-    unsafe extern "C" fn(ExplorerCoreString, ExplorerCoreString) -> c_int;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ExplorerI18nRawName {
+    pub data: *const u8,
+    pub len: usize,
+}
+
+pub type QtCatalogSort = unsafe extern "C" fn(*mut ExplorerI18nRawName, usize);
+pub type QtCatalogNameMatches = unsafe extern "C" fn(ExplorerI18nRawName) -> bool;
+pub type QtCatalogNameStem = unsafe extern "C" fn(ExplorerI18nRawName, *mut u8, usize) -> usize;
+
+struct CatalogCandidate {
+    stem: String,
+}
 
 const FALLBACK: &str = "en_US";
 
@@ -56,16 +65,18 @@ fn catalogs(language: &str, primary: &[u8], fallback: &[u8]) -> Value {
 fn load_catalogs(
     settings: &std::path::Path,
     directory: &std::path::Path,
-    candidates: &[&str],
+    candidates: &[CatalogCandidate],
 ) -> Value {
     let settings = std::fs::read(settings).unwrap_or_default();
-    let language = language(&settings, candidates);
+    let names: Vec<&str> = candidates
+        .iter()
+        .map(|candidate| candidate.stem.as_str())
+        .collect();
+    let language = language(&settings, &names);
     let fallback = std::fs::read(directory.join("en_US.json")).unwrap_or_default();
     let primary = if language == FALLBACK {
         &fallback
     } else {
-        // Candidate names originate from file names in the catalog directory.
-        // Preserve QDir's lexical joining behavior, including unusual names.
         return catalogs(
             &language,
             &std::fs::read(directory.join(format!("{language}.json"))).unwrap_or_default(),
@@ -75,93 +86,56 @@ fn load_catalogs(
     catalogs(&language, primary, &fallback)
 }
 
-fn qt_catalog_names(directory: &str, callback: QtCatalogNames) -> Vec<String> {
-    let directory = ExplorerCoreString {
-        data: directory.as_ptr(),
-        len: directory.len(),
-    };
-    // SAFETY: the callback returns a thread-local view valid until this call returns.
-    let names = unsafe { callback(directory) };
-    // SAFETY: the callback's descriptors and bytes remain readable for this call.
-    unsafe { strings(&names) }
-        .unwrap_or_default()
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-}
-
 fn discover_catalog_names(
     directory: &std::path::Path,
-    names_callback: QtCatalogNames,
+    sort_callback: QtCatalogSort,
     matches_callback: QtCatalogNameMatches,
-    compare_callback: QtCatalogNameCompare,
-) -> Vec<String> {
-    let Some(directory_text) = directory.to_str() else {
+    stem_callback: QtCatalogNameStem,
+) -> Vec<CatalogCandidate> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
         return Vec::new();
     };
-    let mut names = Vec::new();
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return names;
-    };
+    let mut files = Vec::new();
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            return qt_catalog_names(directory_text, names_callback);
-        };
-        // QDir::Files includes file symlinks and excludes directories and hidden names.
-        if name.starts_with('.') || !entry.path().is_file() {
+        let file_name = entry.file_name();
+        let raw = file_name.as_bytes();
+        if raw.starts_with(b".") || !entry.path().is_file() {
             continue;
         }
-        let view = ExplorerCoreString {
-            data: name.as_ptr(),
-            len: name.len(),
+        let view = ExplorerI18nRawName {
+            data: raw.as_ptr(),
+            len: raw.len(),
         };
-        // SAFETY: the UTF-8 filename remains alive for the callback.
+        // SAFETY: the owned OsString keeps the raw name alive through the callback.
         if unsafe { matches_callback(view) } {
-            names.push(name.to_owned());
+            files.push(file_name);
         }
     }
-    names.sort_by(|left, right| {
-        let left = ExplorerCoreString {
-            data: left.as_ptr(),
-            len: left.len(),
-        };
-        let right = ExplorerCoreString {
-            data: right.as_ptr(),
-            len: right.len(),
-        };
-        // SAFETY: both UTF-8 strings remain alive for the callback.
-        match unsafe { compare_callback(left, right) } {
-            value if value < 0 => Ordering::Less,
-            value if value > 0 => Ordering::Greater,
-            _ => Ordering::Equal,
-        }
-    });
-    if names.windows(2).any(|pair| {
-        if pair[0].eq_ignore_ascii_case(&pair[1]) {
-            return true;
-        }
-        let left = ExplorerCoreString {
-            data: pair[0].as_ptr(),
-            len: pair[0].len(),
-        };
-        let right = ExplorerCoreString {
-            data: pair[1].as_ptr(),
-            len: pair[1].len(),
-        };
-        // SAFETY: both strings remain alive for the callback.
-        unsafe { compare_callback(left, right) == 0 }
-    }) {
-        return qt_catalog_names(directory_text, names_callback);
-    }
-    names
-        .into_iter()
+    let mut views: Vec<_> = files
+        .iter()
         .map(|name| {
-            std::path::Path::new(&name)
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
+            let bytes = name.as_bytes();
+            ExplorerI18nRawName {
+                data: bytes.as_ptr(),
+                len: bytes.len(),
+            }
+        })
+        .collect();
+    // SAFETY: every view points into `files`, which remains alive and unchanged.
+    unsafe { sort_callback(views.as_mut_ptr(), views.len()) };
+    views
+        .into_iter()
+        .filter_map(|view| {
+            let mut stem = Vec::new();
+            let required = unsafe { stem_callback(view, std::ptr::null_mut(), 0) };
+            stem.resize(required, 0);
+            let written = unsafe { stem_callback(view, stem.as_mut_ptr(), stem.len()) };
+            if written > stem.len() {
+                return None;
+            }
+            stem.truncate(written);
+            let stem = String::from_utf8(stem).ok()?;
+            Some(CatalogCandidate { stem })
         })
         .collect()
 }
@@ -172,9 +146,9 @@ fn discover_catalog_names(
 pub unsafe extern "C" fn explorer_i18n_load(
     settings: ExplorerCoreString,
     directory: ExplorerCoreString,
-    names_callback: QtCatalogNames,
+    sort_callback: QtCatalogSort,
     matches_callback: QtCatalogNameMatches,
-    compare_callback: QtCatalogNameCompare,
+    stem_callback: QtCatalogNameStem,
 ) -> *mut Utility {
     let run = || -> Option<Utility> {
         // SAFETY: caller provides readable inputs for this call.
@@ -183,11 +157,10 @@ pub unsafe extern "C" fn explorer_i18n_load(
             std::str::from_utf8(unsafe { array(directory.data, directory.len) }?).ok()?;
         let candidates = discover_catalog_names(
             std::path::Path::new(directory),
-            names_callback,
+            sort_callback,
             matches_callback,
-            compare_callback,
+            stem_callback,
         );
-        let candidates: Vec<&str> = candidates.iter().map(String::as_str).collect();
         Some(from_value(load_catalogs(
             std::path::Path::new(settings),
             std::path::Path::new(directory),
@@ -248,12 +221,16 @@ mod tests {
             br#"{"common":"traduzido"}"#,
         )
         .unwrap();
-        let result = load_catalogs(&settings, &catalogs_dir, &["en_US", "pt_BR"]);
+        let candidates = ["en_US", "pt_BR"].map(|stem| CatalogCandidate { stem: stem.into() });
+        let result = load_catalogs(&settings, &catalogs_dir, &candidates);
         assert_eq!(result["language"], "pt_BR");
         assert_eq!(result["messages"]["common"], "traduzido");
         assert_eq!(result["messages"]["only"], "english");
         std::fs::remove_file(catalogs_dir.join("pt_BR.json")).unwrap();
-        let result = load_catalogs(&settings, &catalogs_dir, &["pt_BR"]);
+        let candidates = [CatalogCandidate {
+            stem: "pt_BR".into(),
+        }];
+        let result = load_catalogs(&settings, &catalogs_dir, &candidates);
         assert_eq!(result["language"], "en_US");
         assert_eq!(result["strings"]["common"], "fallback");
     }
