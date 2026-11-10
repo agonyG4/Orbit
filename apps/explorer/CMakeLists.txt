@@ -732,6 +732,7 @@ target_link_libraries(tst_clipboard_service PRIVATE
 )
 
 add_test(NAME clipboard_service COMMAND tst_clipboard_service)
+set_tests_properties(clipboard_service PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(tst_launch_service
     tests/cpp/tst_launch_service.cpp

@@ -1,4 +1,7 @@
 #include <QImage>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QFile>
 #include <QMimeData>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -18,6 +21,7 @@ private slots:
     void createsPngImageMimeData();
     void rejectsImageWithoutEncodedBytes();
     void rejectsPublishWithoutClipboard();
+    void pastesImagesUsingUniqueNames();
 };
 
 void ClipboardServiceTest::canonicalFileUriListPreservesEncodingAndOrder()
@@ -90,6 +94,30 @@ void ClipboardServiceTest::rejectsPublishWithoutClipboard()
     QVERIFY(!service.publishImage(QImage(1, 1, QImage::Format_RGBA8888)));
 }
 
-QTEST_GUILESS_MAIN(ClipboardServiceTest)
+void ClipboardServiceTest::pastesImagesUsingUniqueNames()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ClipboardService service(QGuiApplication::clipboard());
+    QImage original(2, 2, QImage::Format_RGBA8888);
+    original.fill(QColor(12, 34, 56, 255));
+    QVERIFY(service.publishImage(original));
+    const QString destination = directory.filePath(QStringLiteral("nested/images"));
+    const QString first = service.pasteImage(destination);
+    const QString second = service.pasteImage(destination);
+    QCOMPARE(first, destination + QStringLiteral("/pasted-image.png"));
+    QCOMPARE(second, destination + QStringLiteral("/pasted-image 2.png"));
+    QCOMPARE(QImage(first).convertToFormat(original.format()), original);
+    QCOMPARE(QImage(second).convertToFormat(original.format()), original);
+    QFile obstacle(directory.filePath(QStringLiteral("file")));
+    QVERIFY(obstacle.open(QIODevice::WriteOnly));
+    obstacle.close();
+    QString error;
+    QVERIFY(service.pasteImage(obstacle.fileName(), &error).isEmpty());
+    QCOMPARE(error, QStringLiteral("could not create image destination"));
+    service.clear();
+}
+
+QTEST_MAIN(ClipboardServiceTest)
 
 #include "tst_clipboard_service.moc"

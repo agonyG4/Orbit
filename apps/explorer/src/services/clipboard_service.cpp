@@ -6,8 +6,7 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QDir>
-#include <QFileInfo>
-#include <QSaveFile>
+#include <QScopeGuard>
 #include <QUrl>
 #include <QVariant>
 
@@ -123,36 +122,29 @@ QString ClipboardService::pasteImage(const QString &directory, QString *error) c
         }
         return {};
     }
-    QDir destination(directory);
-    if (!destination.exists() && !QDir().mkpath(directory)) {
-        if (error != nullptr) {
-            *error = QStringLiteral("could not create image destination");
-        }
-        return {};
-    }
-    const auto exists = [](void *context, ExplorerCoreString name) {
-        const auto &dir = *static_cast<const QDir *>(context);
-        return QFileInfo::exists(dir.filePath(QString::fromLatin1(
-            reinterpret_cast<const char *>(name.data), qsizetype(name.len))));
+    struct EncodeContext { const QImage &image; QByteArray bytes; } context{clipboardImage, {}};
+    const auto encode = [](void *opaque, ExplorerCoreString *out) {
+        auto &state = *static_cast<EncodeContext *>(opaque);
+        QBuffer buffer(&state.bytes);
+        if (!buffer.open(QIODevice::WriteOnly) || !state.image.save(&buffer, "PNG"))
+            return false;
+        *out = Backend::ProtocolBridge::bytes(state.bytes);
+        return true;
     };
-    const auto name = explorer_clipboard_image_name(exists, &destination);
-    if (name.len == 0) {
+    const auto path = directory.toUtf8();
+    ExplorerCoreBytes name{};
+    const auto result = explorer_clipboard_save_image(
+        Backend::ProtocolBridge::bytes(path), encode, &context, &name);
+    if (result != 0) {
         if (error != nullptr)
-            *error = QStringLiteral("could not choose a clipboard image filename");
+            *error = result == 1 ? QStringLiteral("could not create image destination")
+                : result == 2 ? QStringLiteral("could not choose a clipboard image filename")
+                              : QStringLiteral("could not write clipboard image");
         return {};
     }
-    const QString target = destination.filePath(QString::fromLatin1(
+    const auto release = qScopeGuard([name] { explorer_core_bytes_free(name); });
+    return QDir(directory).filePath(QString::fromLatin1(
         reinterpret_cast<const char *>(name.data), qsizetype(name.len)));
-    explorer_core_bytes_free(name);
-    QSaveFile output(target);
-    if (!output.open(QIODevice::WriteOnly) || !clipboardImage.save(&output, "PNG")
-        || !output.commit()) {
-        if (error != nullptr) {
-            *error = QStringLiteral("could not write clipboard image");
-        }
-        return {};
-    }
-    return target;
 }
 
 bool ClipboardService::publish(std::unique_ptr<QMimeData> mimeData) const

@@ -24,6 +24,17 @@ fn image_name(mut exists: impl FnMut(&str) -> bool) -> Option<String> {
         .find(|name| !exists(name))
 }
 
+fn save_image(directory: &str, encode: impl FnOnce() -> Option<Vec<u8>>) -> Result<String, i32> {
+    let path = std::path::Path::new(if directory.is_empty() { "." } else { directory });
+    if !path.is_dir() {
+        std::fs::create_dir_all(path).map_err(|_| 1)?;
+    }
+    let name = image_name(|name| path.join(name).exists()).ok_or(2)?;
+    let bytes = encode().ok_or(3)?;
+    crate::recent::save_atomic_existing_parent(&path.join(&name), &bytes).map_err(|_| 3)?;
+    Ok(name)
+}
+
 fn buffer(bytes: Vec<u8>) -> ExplorerCoreBytes {
     if bytes.is_empty() {
         return ExplorerCoreBytes {
@@ -40,6 +51,56 @@ fn buffer(bytes: Vec<u8>) -> ExplorerCoreBytes {
 }
 
 type Exists = unsafe extern "C" fn(*mut c_void, ExplorerCoreString) -> bool;
+type Encode = unsafe extern "C" fn(*mut c_void, *mut ExplorerCoreString) -> bool;
+
+/// # Safety
+/// Directory is readable UTF-8; encode synchronously returns a readable byte view;
+/// output is writable and separate. On success it owns a filename to free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_clipboard_save_image(
+    directory: ExplorerCoreString,
+    encode: Option<Encode>,
+    context: *mut c_void,
+    out: *mut ExplorerCoreBytes,
+) -> i32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if out.is_null() {
+            return 3;
+        }
+        // SAFETY: caller provides separate writable output.
+        unsafe { *out = buffer(Vec::new()) };
+        let Some(encode) = encode else {
+            return 3;
+        };
+        // SAFETY: caller provides a readable directory view.
+        let Some(directory) = (unsafe { array(directory.data, directory.len) }) else {
+            return 3;
+        };
+        let Ok(directory) = std::str::from_utf8(directory) else {
+            return 3;
+        };
+        let result = save_image(directory, || {
+            let mut data = ExplorerCoreString {
+                data: ptr::null(),
+                len: 0,
+            };
+            // SAFETY: caller guarantees the callback and returned view are live.
+            if !unsafe { encode(context, &mut data) } {
+                return None;
+            }
+            unsafe { array(data.data, data.len) }.map(|bytes| bytes.to_vec())
+        });
+        match result {
+            Ok(name) => {
+                // SAFETY: output belongs to the caller.
+                unsafe { *out = buffer(name.into_bytes()) };
+                0
+            }
+            Err(error) => error,
+        }
+    }))
+    .unwrap_or(3)
+}
 
 /// # Safety
 /// The input descriptors and encoded URL ranges must be readable.
@@ -115,6 +176,34 @@ pub unsafe extern "C" fn explorer_clipboard_decode_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saves_encoded_images_in_first_available_name() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("nested/images");
+        let directory = directory.to_str().unwrap();
+        let first = save_image(directory, || Some(b"first".to_vec())).unwrap();
+        let second = save_image(directory, || Some(b"second".to_vec())).unwrap();
+        assert_eq!(first, "pasted-image.png");
+        assert_eq!(second, "pasted-image 2.png");
+        assert_eq!(
+            std::fs::read(std::path::Path::new(directory).join(first)).unwrap(),
+            b"first"
+        );
+        assert_eq!(
+            std::fs::read(std::path::Path::new(directory).join(second)).unwrap(),
+            b"second"
+        );
+    }
+
+    #[test]
+    fn failed_image_encoding_leaves_no_partial_file() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("images");
+        assert_eq!(save_image(directory.to_str().unwrap(), || None), Err(3));
+        assert!(directory.is_dir());
+        assert_eq!(std::fs::read_dir(directory).unwrap().count(), 0);
+    }
 
     #[test]
     fn clipboard_tries_only_images_in_order_and_stops_at_first_decode() {
