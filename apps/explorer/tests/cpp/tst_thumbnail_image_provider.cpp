@@ -1,10 +1,15 @@
 #include <QImage>
+#include <QCache>
 #include <QFile>
 #include <QDateTime>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QtTest>
+#include <atomic>
+#include <thread>
+#include <vector>
 #include "runtime/thumbnail_image_provider.h"
 
 using Astrea::Explorer::Native::Runtime::ThumbnailImageProvider;
@@ -14,6 +19,8 @@ class ThumbnailImageProviderTest final : public QObject {
 private slots:
     void reusesDecodedPixels();
     void respectsVersionSizeAndMemoryBudget();
+    void lruEvictionMatchesQCacheReference();
+    void concurrentHitsAndMissesKeepCacheConsistent();
     void changedThumbnailInvalidatesDecodedPixels();
     void cachedLookupMatchesRequestedSize();
     void boundedDiskThumbnailsCanLoadSynchronously();
@@ -27,7 +34,87 @@ QUrl sourceUrl(const QString &file, const QString &version = QStringLiteral("1")
     return url;
 }
 
-QString sourceId(const QString &file, const QString &version = QStringLiteral("1"))
+QString sourceId(const QString &file, const QString &version = QStringLiteral("1"));
+
+void ThumbnailImageProviderTest::lruEvictionMatchesQCacheReference()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QStringList paths;
+    for (int i = 0; i < 3; ++i) {
+        const auto path = directory.filePath(QStringLiteral("lru-%1.png").arg(i));
+        QImage image(32, 32, QImage::Format_ARGB32);
+        image.fill(QColor::fromRgb(i, 0, 0));
+        QVERIFY(image.save(path));
+        paths.append(path);
+    }
+
+    ThumbnailImageProvider clearCache(0);
+    ThumbnailImageProvider provider(8);
+    QCache<QString, QImage> reference(8);
+    QSize size;
+    auto request = [&](int index) {
+        const auto url = sourceUrl(paths.at(index));
+        const QFileInfo info(paths.at(index));
+        const auto key = QString::fromLatin1(url.toEncoded(QUrl::FullyEncoded))
+            + QStringLiteral("|%1:%2|32x32").arg(info.size())
+                  .arg(info.lastModified().toMSecsSinceEpoch());
+        QImage image(32, 32, QImage::Format_ARGB32);
+        image.fill(QColor::fromRgb(index, 0, 0));
+        reference.insert(key, new QImage(image), 4);
+        return provider.requestImage(sourceId(paths.at(index)), &size, QSize(32, 32));
+    };
+
+    QVERIFY(!request(0).isNull());
+    QVERIFY(!request(1).isNull());
+    const auto referenceKey = [&](int index) {
+        const auto url = sourceUrl(paths.at(index));
+        const QFileInfo info(paths.at(index));
+        return QString::fromLatin1(url.toEncoded(QUrl::FullyEncoded))
+            + QStringLiteral("|%1:%2|32x32").arg(info.size())
+                  .arg(info.lastModified().toMSecsSinceEpoch());
+    };
+    QVERIFY(reference.object(referenceKey(0))); // Promote A before inserting C.
+    QVERIFY(!provider.requestImage(sourceId(paths.at(0)), &size, QSize(32, 32)).isNull());
+    QVERIFY(!request(2).isNull());
+    QCOMPARE(ThumbnailImageProvider::contains(sourceUrl(paths.at(0)), QSize(32, 32)),
+             reference.contains(referenceKey(0)));
+    QCOMPARE(ThumbnailImageProvider::contains(sourceUrl(paths.at(1)), QSize(32, 32)),
+             reference.contains(referenceKey(1)));
+    QCOMPARE(ThumbnailImageProvider::contains(sourceUrl(paths.at(2)), QSize(32, 32)),
+             reference.contains(referenceKey(2)));
+}
+
+void ThumbnailImageProviderTest::concurrentHitsAndMissesKeepCacheConsistent()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto file = directory.filePath(QStringLiteral("concurrent.png"));
+    QImage image(256, 256, QImage::Format_ARGB32);
+    image.fill(Qt::blue);
+    QVERIFY(image.save(file));
+
+    ThumbnailImageProvider provider;
+    const auto id = sourceId(file);
+    std::atomic_bool allValid = true;
+    std::vector<std::thread> workers;
+    for (int worker = 0; worker < 8; ++worker) {
+        workers.emplace_back([&] {
+            for (int request = 0; request < 20; ++request) {
+                QSize size;
+                const auto result = provider.requestImage(id, &size, QSize(256, 256));
+                if (result.isNull() || size != QSize(256, 256))
+                    allValid.store(false, std::memory_order_relaxed);
+            }
+        });
+    }
+    for (auto &worker : workers)
+        worker.join();
+    QVERIFY(allValid.load(std::memory_order_relaxed));
+    QVERIFY(ThumbnailImageProvider::contains(sourceUrl(file), QSize(256, 256)));
+}
+
+QString sourceId(const QString &file, const QString &version)
 {
     return QString::fromLatin1(QUrl::toPercentEncoding(sourceUrl(file, version).toString(QUrl::FullyEncoded)));
 }

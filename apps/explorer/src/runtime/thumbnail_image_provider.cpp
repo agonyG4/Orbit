@@ -3,9 +3,9 @@
 #include "backend/backend_protocol_bridge.h"
 #include "thumbnail_work_core.h"
 
-#include <QCache>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QHash>
 #include <QImage>
 #include <QImageReader>
 #include <QMutex>
@@ -19,7 +19,15 @@ namespace {
 // Process-wide so QML can ask whether a thumbnail is cached without a provider pointer.
 struct DecodedCache {
     QMutex mutex;
-    QCache<QString, QImage> images {64 * 1024};
+    QHash<QString, QImage *> images;
+    ThumbnailDecodedCache *policy {explorer_thumbnail_decoded_cache_new()};
+
+    ~DecodedCache()
+    {
+        for (QImage *image : images)
+            delete image;
+        explorer_thumbnail_decoded_cache_free(policy);
+    }
 };
 
 DecodedCache &decodedCache()
@@ -34,6 +42,16 @@ bool resolveLocalSource(const QUrl &source, QFileInfo *file)
         return false;
     *file = QFileInfo(source.toLocalFile());
     return file->isFile();
+}
+
+void removeCachedImage(void *context, ExplorerCoreString key)
+{
+    auto *images = static_cast<QHash<QString, QImage *> *>(context);
+    const auto found = images->find(Backend::ProtocolBridge::string(key));
+    if (found == images->end())
+        return;
+    delete found.value();
+    images->erase(found);
 }
 
 QString cacheKey(const QUrl &source, const QFileInfo &file, const QSize &requestedSize)
@@ -55,7 +73,8 @@ ThumbnailImageProvider::ThumbnailImageProvider(int cacheKilobytes)
 {
     auto &cache = decodedCache();
     QMutexLocker lock(&cache.mutex);
-    cache.images.setMaxCost(explorer_thumbnail_cache_budget(cacheKilobytes));
+    explorer_thumbnail_decoded_cache_set_budget(cache.policy,
+        explorer_thumbnail_cache_budget(cacheKilobytes), &cache.images, removeCachedImage);
 }
 
 bool ThumbnailImageProvider::contains(const QUrl &source, const QSize &requestedSize)
@@ -96,7 +115,11 @@ QImage ThumbnailImageProvider::requestImage(const QString &id, QSize *size, cons
     auto &cache = decodedCache();
     {
         QMutexLocker lock(&cache.mutex);
-        if (const QImage *cached = cache.images.object(key)) {
+        const auto found = cache.images.constFind(key);
+        if (found != cache.images.cend()) {
+            const auto encodedKey = key.toUtf8();
+            explorer_thumbnail_decoded_cache_touch(cache.policy, Backend::ProtocolBridge::bytes(encodedKey));
+            const QImage *cached = found.value();
             if (size)
                 *size = cached->size();
             return *cached;
@@ -115,12 +138,18 @@ QImage ThumbnailImageProvider::requestImage(const QString &id, QSize *size, cons
         return {};
     {
         QMutexLocker lock(&cache.mutex);
-        if (const QImage *cached = cache.images.object(key)) {
+        const auto found = cache.images.constFind(key);
+        if (found != cache.images.cend()) {
+            const auto encodedKey = key.toUtf8();
+            explorer_thumbnail_decoded_cache_touch(cache.policy, Backend::ProtocolBridge::bytes(encodedKey));
+            const QImage *cached = found.value();
             decoded = *cached;
         } else {
             const qint64 cost = explorer_thumbnail_decoded_cost(decoded.sizeInBytes());
-            if (explorer_thumbnail_cache_admit(cost, cache.images.maxCost()))
-                cache.images.insert(key, new QImage(decoded), int(cost));
+            const auto encodedKey = key.toUtf8();
+            if (explorer_thumbnail_decoded_cache_insert(cache.policy,
+                    Backend::ProtocolBridge::bytes(encodedKey), cost, &cache.images, removeCachedImage))
+                cache.images.insert(key, new QImage(decoded));
         }
     }
     if (size)

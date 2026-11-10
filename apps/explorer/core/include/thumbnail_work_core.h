@@ -146,6 +146,17 @@ ExplorerBackendBuffer *explorer_thumbnail_decoded_key(ExplorerCoreString url, in
                                                        int64_t modified, int32_t width, int32_t height);
 int32_t explorer_thumbnail_cache_budget(int32_t kib);
 bool explorer_thumbnail_cache_admit(int64_t cost, int64_t budget);
+typedef struct ThumbnailDecodedCache ThumbnailDecodedCache;
+typedef void (*ExplorerThumbnailCacheRemove)(void *context, ExplorerCoreString key);
+ThumbnailDecodedCache *explorer_thumbnail_decoded_cache_new(void);
+void explorer_thumbnail_decoded_cache_free(ThumbnailDecodedCache *cache);
+void explorer_thumbnail_decoded_cache_set_budget(ThumbnailDecodedCache *cache, int64_t budget,
+                                                  void *context,
+                                                  ExplorerThumbnailCacheRemove remove);
+bool explorer_thumbnail_decoded_cache_touch(ThumbnailDecodedCache *cache, ExplorerCoreString key);
+bool explorer_thumbnail_decoded_cache_insert(ThumbnailDecodedCache *cache, ExplorerCoreString key,
+                                             int64_t cost, void *context,
+                                             ExplorerThumbnailCacheRemove remove);
 #ifdef __cplusplus
 }
 #endif

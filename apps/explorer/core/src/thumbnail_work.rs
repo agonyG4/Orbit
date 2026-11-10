@@ -14,6 +14,115 @@ pub struct ThumbnailScan {
     prepared: Vec<Vec<u16>>,
 }
 
+#[derive(Default)]
+struct ThumbnailDecodedCacheEntry {
+    key: String,
+    cost: i64,
+    previous: Option<usize>,
+    next: Option<usize>,
+}
+
+#[derive(Default)]
+pub struct ThumbnailDecodedCache {
+    budget: i64,
+    cost: i64,
+    // Index-linked LRU keeps both lookup and recency updates O(1) on hits.
+    entries: HashMap<String, usize>,
+    nodes: Vec<Option<ThumbnailDecodedCacheEntry>>,
+    free_nodes: Vec<usize>,
+    oldest: Option<usize>,
+    newest: Option<usize>,
+}
+
+impl ThumbnailDecodedCache {
+    fn set_budget(&mut self, budget: i64) -> Vec<String> {
+        self.budget = budget.max(0);
+        self.evict_to_budget()
+    }
+
+    fn touch(&mut self, key: &str) -> bool {
+        let Some(&index) = self.entries.get(key) else {
+            return false;
+        };
+        if self.newest != Some(index) {
+            self.unlink(index);
+            self.push_newest(index);
+        }
+        true
+    }
+
+    fn insert(&mut self, key: String, cost: i64) -> Vec<String> {
+        let cost = cost.max(1);
+        if cost > self.budget {
+            return Vec::new();
+        }
+        if let Some(index) = self.entries.get(&key).copied() {
+            self.remove(index);
+        }
+        let index = self.free_nodes.pop().unwrap_or_else(|| {
+            self.nodes.push(None);
+            self.nodes.len() - 1
+        });
+        self.entries.insert(key.clone(), index);
+        self.nodes[index] = Some(ThumbnailDecodedCacheEntry {
+            key,
+            cost,
+            previous: None,
+            next: None,
+        });
+        self.push_newest(index);
+        self.cost = self.cost.saturating_add(cost);
+        self.evict_to_budget()
+    }
+
+    fn unlink(&mut self, index: usize) {
+        let Some(entry) = self.nodes[index].as_ref() else { return };
+        let (previous, next) = (entry.previous, entry.next);
+        if let Some(previous) = previous {
+            self.nodes[previous].as_mut().unwrap().next = next;
+        } else {
+            self.oldest = next;
+        }
+        if let Some(next) = next {
+            self.nodes[next].as_mut().unwrap().previous = previous;
+        } else {
+            self.newest = previous;
+        }
+        if let Some(entry) = self.nodes[index].as_mut() {
+            entry.previous = None;
+            entry.next = None;
+        }
+    }
+
+    fn push_newest(&mut self, index: usize) {
+        if let Some(previous) = self.newest {
+            self.nodes[previous].as_mut().unwrap().next = Some(index);
+            self.nodes[index].as_mut().unwrap().previous = Some(previous);
+        } else {
+            self.oldest = Some(index);
+        }
+        self.newest = Some(index);
+    }
+
+    fn remove(&mut self, index: usize) -> String {
+        self.unlink(index);
+        let entry = self.nodes[index].take().unwrap();
+        self.cost = self.cost.saturating_sub(entry.cost);
+        self.entries.remove(&entry.key);
+        self.free_nodes.push(index);
+        entry.key
+    }
+
+    fn evict_to_budget(&mut self) -> Vec<String> {
+        let mut evicted = Vec::new();
+        while self.cost > self.budget {
+            let Some(index) = self.oldest else { break };
+            evicted.push(self.remove(index));
+        }
+        evicted
+    }
+}
+
 fn under(path: &[u16], root: &[u16]) -> bool {
     !root.is_empty()
         && path
@@ -1234,6 +1343,87 @@ pub extern "C" fn explorer_thumbnail_cache_admit(cost: i64, budget: i64) -> bool
     cost <= budget
 }
 
+type ThumbnailCacheEvicted = unsafe extern "C" fn(*mut c_void, ExplorerCoreString);
+
+unsafe fn thumbnail_cache_remove_evictions(
+    evicted: Vec<String>,
+    context: *mut c_void,
+    remove: ThumbnailCacheEvicted,
+) {
+    for key in evicted {
+        // SAFETY: the adapter removes the matching Qt image synchronously.
+        unsafe { remove(context, scan_string(&key)) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_decoded_cache_new() -> *mut ThumbnailDecodedCache {
+    Box::into_raw(Box::default())
+}
+
+/// # Safety
+/// `cache` is null or a live cache handle consumed exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_free(
+    cache: *mut ThumbnailDecodedCache,
+) {
+    if !cache.is_null() {
+        drop(unsafe { Box::from_raw(cache) });
+    }
+}
+
+/// # Safety
+/// The handle is live. Eviction callbacks are synchronous and must not unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_set_budget(
+    cache: &mut ThumbnailDecodedCache,
+    budget: i64,
+    context: *mut c_void,
+    remove: ThumbnailCacheEvicted,
+) {
+    let run = || unsafe {
+        thumbnail_cache_remove_evictions(cache.set_budget(budget), context, remove)
+    };
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+}
+
+/// # Safety
+/// The key bytes and handle remain live through the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_touch(
+    cache: &mut ThumbnailDecodedCache,
+    key: ExplorerCoreString,
+) -> bool {
+    let Some(bytes) = (unsafe { array(key.data, key.len) }) else { return false };
+    let Ok(key) = std::str::from_utf8(bytes) else { return false };
+    cache.touch(key)
+}
+
+/// # Safety
+/// The key bytes and handle remain live through the call. Eviction callbacks
+/// are synchronous and must not unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_insert(
+    cache: &mut ThumbnailDecodedCache,
+    key: ExplorerCoreString,
+    cost: i64,
+    context: *mut c_void,
+    remove: ThumbnailCacheEvicted,
+) -> bool {
+    let Some(bytes) = (unsafe { array(key.data, key.len) }) else { return false };
+    let Ok(key) = std::str::from_utf8(bytes) else { return false };
+    let run = || {
+        if cost > cache.budget || cost <= 0 {
+            return false;
+        }
+        unsafe {
+            thumbnail_cache_remove_evictions(cache.insert(key.to_owned(), cost), context, remove)
+        };
+        true
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1583,6 +1773,43 @@ mod tests {
         assert!(!thumbnail_needs_downscale(512, 256, 1024, 1024));
         assert!(!thumbnail_needs_downscale(-1, 256, 1024, 1024));
         assert!(!thumbnail_needs_downscale(512, 256, 1024, -1));
+    }
+
+    #[test]
+    fn decoded_cache_matches_qcache_lru_hits_and_budget_changes() {
+        let mut cache = ThumbnailDecodedCache::default();
+        assert!(cache.set_budget(3).is_empty());
+        assert!(cache.insert("a".into(), 1).is_empty());
+        assert!(cache.insert("b".into(), 1).is_empty());
+        assert!(cache.insert("c".into(), 1).is_empty());
+        assert!(cache.touch("a"));
+        assert_eq!(cache.insert("d".into(), 2), ["b", "c"]);
+        assert_eq!(cache.set_budget(1), ["a", "d"]);
+        assert!(!cache.touch("d"));
+    }
+
+    #[test]
+    fn decoded_cache_rejects_over_budget_entries_and_preserves_exact_costs() {
+        let mut cache = ThumbnailDecodedCache::default();
+        cache.set_budget(2);
+        assert!(cache.insert("large".into(), 3).is_empty());
+        assert_eq!(cache.cost, 0);
+        cache.insert("a".into(), 2);
+        assert_eq!(cache.insert("b".into(), 1), ["a"]);
+        assert_eq!(cache.cost, 1);
+    }
+
+    #[test]
+    fn decoded_cache_replacing_a_key_updates_cost_without_duplicate_lru_nodes() {
+        let mut cache = ThumbnailDecodedCache::default();
+        cache.set_budget(3);
+        assert!(cache.insert("same".into(), 2).is_empty());
+        assert!(cache.insert("same".into(), 1).is_empty());
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.cost, 1);
+        assert_eq!(cache.insert("other".into(), 3), ["same"]);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.cost, 3);
     }
 
     #[test]
