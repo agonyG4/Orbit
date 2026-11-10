@@ -80,6 +80,17 @@ bool explorer_thumbnail_fixed_device(uint32_t major_number, uint32_t minor_numbe
 bool explorer_thumbnail_storage_eligible(bool valid, bool ready, ExplorerCoreString filesystem,
                                          ExplorerCoreString path);
 int32_t explorer_thumbnail_folder_mode_parse(ExplorerCoreString mode);
+typedef enum ExplorerThumbnailFolderFact {
+    ExplorerThumbnailFolderAbsolute = 0,
+    ExplorerThumbnailFolderDirectory = 1,
+    ExplorerThumbnailFolderSymlink = 2,
+    ExplorerThumbnailFolderStorage = 3
+} ExplorerThumbnailFolderFact;
+typedef bool (*ExplorerThumbnailFolderFactCallback)(void *context, int32_t fact);
+bool explorer_thumbnail_folder_observation_eligible(bool eligible, void *context,
+                                                    ExplorerThumbnailFolderFactCallback fact);
+int32_t explorer_thumbnail_folder_mode_request(ExplorerCoreString mode, void *context,
+                                               ExplorerThumbnailFolderFactCallback fact);
 ExplorerCoreString explorer_thumbnail_folder_mode_label(int32_t mode);
 uint16_t explorer_thumbnail_tier(ExplorerCoreString tier);
 bool explorer_thumbnail_tier_recognized(ExplorerCoreString tier);

@@ -33,6 +33,41 @@ bool localFixedStorage(const QString &path)
     return explorer_thumbnail_storage_eligible(storage.isValid(), storage.isReady(),
                                                bytes(filesystem), bytes(encodedPath));
 }
+
+struct FolderFacts
+{
+    const QString &path;
+    QFileInfo info;
+    bool hasInfo = false;
+
+    QFileInfo &fileInfo()
+    {
+        if (!hasInfo)
+        {
+            info.setFile(path);
+            hasInfo = true;
+        }
+        return info;
+    }
+};
+
+extern "C" bool folderFact(void *opaque, int32_t fact)
+{
+    auto &facts = *static_cast<FolderFacts *>(opaque);
+    switch (fact)
+    {
+    case ExplorerThumbnailFolderAbsolute:
+        return QDir::isAbsolutePath(facts.path);
+    case ExplorerThumbnailFolderDirectory:
+        return facts.fileInfo().isDir();
+    case ExplorerThumbnailFolderSymlink:
+        return facts.fileInfo().isSymLink();
+    case ExplorerThumbnailFolderStorage:
+        return localFixedStorage(facts.path);
+    default:
+        return false;
+    }
+}
 } // namespace
 ThumbnailPreparationController::ThumbnailPreparationController(
     IRustBackendClient *client, PreviewController *foreground,
@@ -132,12 +167,9 @@ void ThumbnailPreparationController::observeFolder(const QString &path, bool eli
 {
     noteActivity();
     QString canonical;
-    if (eligible && QDir::isAbsolutePath(path))
-    {
-        const QFileInfo info(path);
-        if (!info.isSymLink() && info.isDir() && localFixedStorage(path))
-            canonical = info.canonicalFilePath();
-    }
+    FolderFacts facts{path};
+    if (explorer_thumbnail_folder_observation_eligible(eligible, &facts, folderFact))
+        canonical = facts.fileInfo().canonicalFilePath();
     const auto delay = explorer_thumbnail_folders_observe(
         m_folders.get(), pathKey(canonical), m_options.visitDwellMs);
     if (delay == 0)
@@ -149,17 +181,14 @@ bool ThumbnailPreparationController::setFolderMode(const QString &path, const QS
 {
     using Mode = Services::ThumbnailPreparationPolicy::Mode;
     const auto modeBytes = mode.toUtf8();
-    const auto parsed = explorer_thumbnail_folder_mode_parse(bytes(modeBytes));
+    FolderFacts facts{path};
+    const auto parsed = explorer_thumbnail_folder_mode_request(
+        bytes(modeBytes), &facts, folderFact);
     if (parsed < 0)
     {
         return false;
     }
-    const QFileInfo info(path);
-    if (!info.isDir() || info.isSymLink() || !localFixedStorage(path))
-    {
-        return false;
-    }
-    if (!m_policy->setMode(info.canonicalFilePath(), Mode(parsed)))
+    if (!m_policy->setMode(facts.fileInfo().canonicalFilePath(), Mode(parsed)))
     {
         return false;
     }

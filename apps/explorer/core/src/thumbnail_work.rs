@@ -905,6 +905,65 @@ fn parse_folder_mode(mode: &[u8]) -> Option<u8> {
     }
 }
 
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderFact {
+    Absolute = 0,
+    Directory = 1,
+    Symlink = 2,
+    Storage = 3,
+}
+
+fn folder_observation_eligible(fact: &mut impl FnMut(FolderFact) -> bool, eligible: bool) -> bool {
+    eligible
+        && fact(FolderFact::Absolute)
+        && !fact(FolderFact::Symlink)
+        && fact(FolderFact::Directory)
+        && fact(FolderFact::Storage)
+}
+
+fn folder_mode_request(mode: &[u8], fact: &mut impl FnMut(FolderFact) -> bool) -> Option<u8> {
+    let mode = parse_folder_mode(mode)?;
+    (fact(FolderFact::Directory) && !fact(FolderFact::Symlink) && fact(FolderFact::Storage))
+        .then_some(mode)
+}
+
+unsafe fn folder_fact_callback(
+    context: *mut std::ffi::c_void,
+    callback: Option<unsafe extern "C" fn(*mut std::ffi::c_void, i32) -> bool>,
+) -> impl FnMut(FolderFact) -> bool {
+    move |fact| callback.is_some_and(|callback| unsafe { callback(context, fact as i32) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_folder_observation_eligible(
+    eligible: bool,
+    context: *mut std::ffi::c_void,
+    callback: Option<unsafe extern "C" fn(*mut std::ffi::c_void, i32) -> bool>,
+) -> bool {
+    folder_observation_eligible(
+        &mut unsafe { folder_fact_callback(context, callback) },
+        eligible,
+    )
+}
+
+/// # Safety
+/// Mode must be a readable UTF-8 byte range.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_folder_mode_request(
+    mode: ExplorerCoreString,
+    context: *mut std::ffi::c_void,
+    callback: Option<unsafe extern "C" fn(*mut std::ffi::c_void, i32) -> bool>,
+) -> i32 {
+    unsafe { array(mode.data, mode.len) }
+        .and_then(|mode| {
+            folder_mode_request(mode, &mut unsafe {
+                folder_fact_callback(context, callback)
+            })
+        })
+        .map_or(-1, i32::from)
+}
+
 /// # Safety
 /// Filesystem and path byte ranges must be readable; path is UTF-8.
 #[unsafe(no_mangle)]
@@ -1218,6 +1277,98 @@ mod tests {
                 Some(expected as u8)
             );
         }
+    }
+
+    #[test]
+    fn folder_observation_requires_absolute_real_directory_on_eligible_storage() {
+        let mut calls = Vec::new();
+        let mut fact = |kind| {
+            calls.push(kind);
+            match kind {
+                FolderFact::Absolute | FolderFact::Directory | FolderFact::Storage => true,
+                FolderFact::Symlink => false,
+            }
+        };
+        assert!(folder_observation_eligible(&mut fact, true));
+        assert_eq!(
+            calls,
+            [
+                FolderFact::Absolute,
+                FolderFact::Symlink,
+                FolderFact::Directory,
+                FolderFact::Storage
+            ]
+        );
+
+        calls.clear();
+        let mut fact = |kind| {
+            calls.push(kind);
+            kind == FolderFact::Absolute || kind == FolderFact::Symlink
+        };
+        assert!(!folder_observation_eligible(&mut fact, true));
+        assert_eq!(calls, [FolderFact::Absolute, FolderFact::Symlink]);
+
+        calls.clear();
+        let mut fact = |kind| {
+            calls.push(kind);
+            false
+        };
+        assert!(!folder_observation_eligible(&mut fact, true));
+        assert_eq!(calls, [FolderFact::Absolute]);
+
+        calls.clear();
+        let mut fact = |kind| {
+            calls.push(kind);
+            true
+        };
+        assert!(!folder_observation_eligible(&mut fact, false));
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn folder_mode_request_requires_valid_mode_and_eligible_directory() {
+        let mut calls = Vec::new();
+        let mut fact = |kind| {
+            calls.push(kind);
+            match kind {
+                FolderFact::Directory | FolderFact::Storage => true,
+                FolderFact::Symlink => false,
+                FolderFact::Absolute => false,
+            }
+        };
+        assert_eq!(folder_mode_request(b"always", &mut fact), Some(1));
+        assert_eq!(
+            calls,
+            [
+                FolderFact::Directory,
+                FolderFact::Symlink,
+                FolderFact::Storage
+            ]
+        );
+
+        calls.clear();
+        let mut fact = |kind| {
+            calls.push(kind);
+            kind == FolderFact::Directory || kind == FolderFact::Symlink
+        };
+        assert_eq!(folder_mode_request(b"always", &mut fact), None);
+        assert_eq!(calls, [FolderFact::Directory, FolderFact::Symlink]);
+
+        calls.clear();
+        let mut fact = |kind| {
+            calls.push(kind);
+            false
+        };
+        assert_eq!(folder_mode_request(b"Always", &mut fact), None);
+        assert!(calls.is_empty());
+
+        calls.clear();
+        let mut fact = |kind| {
+            calls.push(kind);
+            false
+        };
+        assert_eq!(folder_mode_request(b"always", &mut fact), None);
+        assert_eq!(calls, [FolderFact::Directory]);
     }
 
     #[test]
