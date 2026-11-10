@@ -863,6 +863,94 @@ pub extern "C" fn explorer_thumbnail_fixed_device(major_number: u32, minor_numbe
         })
 }
 
+fn storage_eligible(valid: bool, ready: bool, filesystem: &[u8], path: &str) -> bool {
+    if !valid
+        || !ready
+        || !unsafe {
+            explorer_thumbnail_supported(
+                ExplorerCoreString {
+                    data: filesystem.as_ptr(),
+                    len: filesystem.len(),
+                },
+                true,
+            )
+        }
+    {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(metadata) = std::fs::metadata(path) else {
+            return false;
+        };
+        let device = metadata.dev();
+        let major = (((device >> 8) & 0xfff) | ((device >> 32) & 0xfffff000)) as u32;
+        let minor = ((device & 0xff) | ((device >> 12) & 0xffffff00)) as u32;
+        explorer_thumbnail_fixed_device(major, minor)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        true
+    }
+}
+
+fn parse_folder_mode(mode: &[u8]) -> Option<u8> {
+    match mode {
+        b"automatic" => Some(0),
+        b"always" => Some(1),
+        b"on-open" => Some(2),
+        _ => None,
+    }
+}
+
+/// # Safety
+/// Filesystem and path byte ranges must be readable; path is UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_storage_eligible(
+    valid: bool,
+    ready: bool,
+    filesystem: ExplorerCoreString,
+    path: ExplorerCoreString,
+) -> bool {
+    std::panic::catch_unwind(|| {
+        let Some(filesystem) = (unsafe { array(filesystem.data, filesystem.len) }) else {
+            return false;
+        };
+        let Some(path) = (unsafe { array(path.data, path.len) }) else {
+            return false;
+        };
+        let Ok(path) = std::str::from_utf8(path) else {
+            return false;
+        };
+        storage_eligible(valid, ready, filesystem, path)
+    })
+    .unwrap_or(false)
+}
+
+/// # Safety
+/// Mode must be a readable UTF-8 byte range.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_folder_mode_parse(mode: ExplorerCoreString) -> i32 {
+    unsafe { array(mode.data, mode.len) }
+        .and_then(parse_folder_mode)
+        .map_or(-1, i32::from)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_folder_mode_label(mode: i32) -> ExplorerCoreString {
+    let label: &'static [u8] = match mode {
+        1 => b"always",
+        2 => b"on-open",
+        _ => b"automatic",
+    };
+    ExplorerCoreString {
+        data: label.as_ptr(),
+        len: label.len(),
+    }
+}
+
 // Direct images have a recognized tier but no cached thumbnail size.
 pub(crate) fn preview_tier_pixels(tier: &[u8]) -> Option<u16> {
     match tier {
@@ -1090,6 +1178,47 @@ pub extern "C" fn explorer_thumbnail_cache_admit(cost: i64, budget: i64) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn storage_eligibility_requires_valid_ready_supported_existing_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        assert!(!storage_eligible(false, true, b"ext4", path));
+        assert!(!storage_eligible(true, false, b"ext4", path));
+        assert!(!storage_eligible(true, true, b"nfs", path));
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert!(!storage_eligible(
+                true,
+                true,
+                b"ext4",
+                &format!("{path}/missing")
+            ));
+            let device = std::fs::metadata(path).unwrap().dev();
+            let major = (((device >> 8) & 0xfff) | ((device >> 32) & 0xfffff000)) as u32;
+            let minor = ((device & 0xff) | ((device >> 12) & 0xffffff00)) as u32;
+            assert_eq!(
+                storage_eligible(true, true, b"ext4", path),
+                explorer_thumbnail_fixed_device(major, minor)
+            );
+        }
+    }
+
+    #[test]
+    fn folder_modes_are_exact_and_round_trip() {
+        assert_eq!(parse_folder_mode(b"automatic"), Some(0));
+        assert_eq!(parse_folder_mode(b"always"), Some(1));
+        assert_eq!(parse_folder_mode(b"on-open"), Some(2));
+        assert_eq!(parse_folder_mode(b" Always "), None);
+        for expected in 0..=2 {
+            let label = explorer_thumbnail_folder_mode_label(expected);
+            assert_eq!(
+                parse_folder_mode(unsafe { array(label.data, label.len) }.unwrap()),
+                Some(expected as u8)
+            );
+        }
+    }
 
     #[test]
     fn filesystem_scan_filters_hidden_links_and_disabled_children() {

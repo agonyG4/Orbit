@@ -7,6 +7,10 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
+#ifdef Q_OS_LINUX
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#endif
 using namespace Astrea::Explorer::Native::Backend;
 using namespace Astrea::Explorer::Native::Services;
 class ThumbnailPreparationControllerTest : public QObject
@@ -20,6 +24,7 @@ class ThumbnailPreparationControllerTest : public QObject
     void foregroundRequestPreventsWarmDispatch();
     void excludesSharedThumbnailCache();
     void prioritizesNewestImages();
+    void resolvesDeviceFromPath();
 };
 static void touch(const QString &path)
 {
@@ -30,6 +35,23 @@ static void touch(const QString &path)
 static ThumbnailPreparationOptions fastOptions()
 {
     return {40, 30, 300, 30};
+}
+void ThumbnailPreparationControllerTest::resolvesDeviceFromPath()
+{
+#ifdef Q_OS_LINUX
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray path = QFile::encodeName(dir.path());
+    struct stat info{};
+    QCOMPARE(::stat(path.constData(), &info), 0);
+    const QByteArray type("ext4");
+    const auto str = [](const QByteArray &s) -> ExplorerCoreString {
+        return {reinterpret_cast<const uint8_t *>(s.constData()), size_t(s.size())};
+    };
+    QCOMPARE(explorer_thumbnail_storage_eligible(true, true, str(type), str(path)),
+             explorer_thumbnail_fixed_device(major(info.st_dev), minor(info.st_dev)));
+    QVERIFY(!explorer_thumbnail_storage_eligible(false, true, str(type), str(path)));
+#endif
 }
 void ThumbnailPreparationControllerTest::prioritizesNewestImages()
 {
@@ -98,11 +120,15 @@ void ThumbnailPreparationControllerTest::disabledAndOnOpenDoNotWarm()
     ThumbnailPreparationController c(&client, nullptr, &policy, fastOptions());
     QTest::qWait(100);
     QCOMPARE(client.utilityRequests().size(), 0);
+    QVERIFY(!c.setFolderMode(dir.path(), "ALWAYS"));
+    QCOMPARE(c.folderMode(dir.path()), QStringLiteral("automatic"));
     QVERIFY(c.setFolderMode(dir.path(), "on-open"));
+    QCOMPARE(c.folderMode(dir.path()), QStringLiteral("on-open"));
     c.setEnabled(true);
     QTest::qWait(150);
     QCOMPARE(client.utilityRequests().size(), 0);
     QVERIFY(c.setFolderMode(dir.path(), "always"));
+    QCOMPARE(c.folderMode(dir.path()), QStringLiteral("always"));
     QTRY_COMPARE(client.utilityRequests().size(), 1);
     c.setEnabled(false);
 }

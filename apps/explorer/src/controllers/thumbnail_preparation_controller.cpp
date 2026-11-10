@@ -3,7 +3,6 @@
 #include "backend/backend_protocol_bridge.h"
 #include <QDateTime>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QPointer>
 #include <QStandardPaths>
@@ -11,10 +10,6 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <cstring>
 #include <vector>
-#ifdef Q_OS_LINUX
-#include <sys/stat.h>
-#include <sys/sysmacros.h>
-#endif
 
 namespace Astrea::Explorer::Native::Backend
 {
@@ -33,21 +28,10 @@ ExplorerDirectoryKey pathKey(const QString &path)
 bool localFixedStorage(const QString &path)
 {
     const QStorageInfo storage(path);
-    if (!storage.isValid() || !storage.isReady()
-        || !explorer_thumbnail_supported(bytes(storage.fileSystemType()), true))
-    {
-        return false;
-    }
-#ifdef Q_OS_LINUX
-    struct stat st{};
-    if (::stat(QFile::encodeName(path).constData(), &st) != 0)
-    {
-        return false;
-    }
-    return explorer_thumbnail_fixed_device(major(st.st_dev), minor(st.st_dev));
-#else
-    return true;
-#endif
+    const auto filesystem = storage.fileSystemType();
+    const auto encodedPath = path.toUtf8();
+    return explorer_thumbnail_storage_eligible(storage.isValid(), storage.isReady(),
+                                               bytes(filesystem), bytes(encodedPath));
 }
 } // namespace
 ThumbnailPreparationController::ThumbnailPreparationController(
@@ -164,7 +148,9 @@ void ThumbnailPreparationController::observeFolder(const QString &path, bool eli
 bool ThumbnailPreparationController::setFolderMode(const QString &path, const QString &mode)
 {
     using Mode = Services::ThumbnailPreparationPolicy::Mode;
-    if (mode != "automatic" && mode != "always" && mode != "on-open")
+    const auto modeBytes = mode.toUtf8();
+    const auto parsed = explorer_thumbnail_folder_mode_parse(bytes(modeBytes));
+    if (parsed < 0)
     {
         return false;
     }
@@ -173,9 +159,7 @@ bool ThumbnailPreparationController::setFolderMode(const QString &path, const QS
     {
         return false;
     }
-    const auto selected =
-        mode == "always" ? Mode::Always : (mode == "on-open" ? Mode::OnOpen : Mode::Automatic);
-    if (!m_policy->setMode(info.canonicalFilePath(), selected))
+    if (!m_policy->setMode(info.canonicalFilePath(), Mode(parsed)))
     {
         return false;
     }
@@ -192,16 +176,7 @@ bool ThumbnailPreparationController::setFolderMode(const QString &path, const QS
 }
 QString ThumbnailPreparationController::folderMode(const QString &path) const
 {
-    using Mode = Services::ThumbnailPreparationPolicy::Mode;
-    switch (m_policy->mode(path))
-    {
-    case Mode::Always:
-        return QStringLiteral("always");
-    case Mode::OnOpen:
-        return QStringLiteral("on-open");
-    default:
-        return QStringLiteral("automatic");
-    }
+    return ProtocolBridge::string(explorer_thumbnail_folder_mode_label(int32_t(m_policy->mode(path))));
 }
 void ThumbnailPreparationController::tick()
 {
