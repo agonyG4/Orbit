@@ -18,11 +18,25 @@ class ClipboardServiceTest final : public QObject
 private slots:
     void canonicalFileUriListPreservesEncodingAndOrder();
     void createsFileUriListMimeData();
+    void preservesTextPathsAndSkipsEmptyEntries();
     void createsPngImageMimeData();
     void rejectsImageWithoutEncodedBytes();
     void rejectsPublishWithoutClipboard();
     void pastesImagesUsingUniqueNames();
 };
+
+void ClipboardServiceTest::preservesTextPathsAndSkipsEmptyEntries()
+{
+    ClipboardService service;
+    QVERIFY(!service.fileMimeData({QString(), QString()}));
+    const QString unusual = QString::fromUtf16(u"/tmp/line\nfile");
+    const QStringList paths {QString(), unusual, QStringLiteral(" "), unusual, QString()};
+    const auto mime = service.fileMimeData(paths);
+    QVERIFY(mime);
+    QCOMPARE(mime->urls().size(), 3);
+    QCOMPARE(mime->text(), unusual + QStringLiteral("\n \n") + unusual);
+    QCOMPARE(mime->data(QStringLiteral("text/uri-list")), fileUriListData(paths));
+}
 
 void ClipboardServiceTest::canonicalFileUriListPreservesEncodingAndOrder()
 {

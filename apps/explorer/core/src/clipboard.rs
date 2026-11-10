@@ -1,7 +1,83 @@
 //! Serialization for file transfers and naming for clipboard images.
 use crate::backend_protocol::array;
+use crate::directory_index_ffi::ExplorerDirectoryKey;
 use crate::{ExplorerCoreBytes, ExplorerCoreString, ExplorerCoreStringList};
 use std::{ffi::c_void, ptr};
+
+pub struct ClipboardPaths {
+    indices: Vec<usize>,
+    text: Vec<u16>,
+}
+
+fn prepare_paths<'a>(paths: impl IntoIterator<Item = &'a [u16]>) -> ClipboardPaths {
+    let mut result = ClipboardPaths {
+        indices: Vec::new(),
+        text: Vec::new(),
+    };
+    for (index, path) in paths.into_iter().enumerate() {
+        if path.is_empty() {
+            continue;
+        }
+        if !result.indices.is_empty() {
+            result.text.push(u16::from(b'\n'));
+        }
+        result.indices.push(index);
+        result.text.extend_from_slice(path);
+    }
+    result
+}
+
+/// # Safety
+/// All descriptors and UTF-16 ranges are readable for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_clipboard_paths_new(
+    paths: *const ExplorerDirectoryKey,
+    len: usize,
+) -> *mut ClipboardPaths {
+    std::panic::catch_unwind(|| {
+        let paths = unsafe { array(paths, len) }?;
+        let paths = paths
+            .iter()
+            .map(|key| unsafe { key.units() })
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        Some(Box::into_raw(Box::new(prepare_paths(paths))))
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// The plan must be live; returned ranges borrow from it until freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_clipboard_paths_view(
+    plan: *const ClipboardPaths,
+) -> ClipboardPathsView {
+    let plan = unsafe { &*plan };
+    ClipboardPathsView {
+        indices: plan.indices.as_ptr(),
+        len: plan.indices.len(),
+        text: ExplorerDirectoryKey {
+            data: plan.text.as_ptr(),
+            len: plan.text.len(),
+        },
+    }
+}
+
+#[repr(C)]
+pub struct ClipboardPathsView {
+    indices: *const usize,
+    len: usize,
+    text: ExplorerDirectoryKey,
+}
+
+/// # Safety
+/// The pointer is null or an owned plan and must only be freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_clipboard_paths_free(plan: *mut ClipboardPaths) {
+    drop(unsafe { Box::from_raw(plan) });
+}
 
 fn uri_list<'a>(uris: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -176,6 +252,16 @@ pub unsafe extern "C" fn explorer_clipboard_decode_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_paths_preserve_exact_utf16_order_duplicates_and_newlines() {
+        let a = [b'/' as u16, 0xd800, 0, b'\n' as u16];
+        let b = [b' ' as u16];
+        let plan = prepare_paths([&[][..], &a, &b, &a, &[]]);
+        assert_eq!(plan.indices, [1, 2, 3]);
+        assert_eq!(plan.text, [&a[..], &[10], &b, &[10], &a].concat());
+        assert!(prepare_paths([&[][..]]).indices.is_empty());
+    }
 
     #[test]
     fn saves_encoded_images_in_first_available_name() {

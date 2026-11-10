@@ -19,24 +19,15 @@ ClipboardService::ClipboardService(QClipboard *clipboard)
 
 std::unique_ptr<QMimeData> ClipboardService::fileMimeData(const QStringList &paths) const
 {
-    QList<QUrl> urls;
-    QStringList textPaths;
-    for (const QString &path : paths) {
-        if (path.isEmpty()) {
-            continue;
-        }
-        const QUrl url = QUrl::fromLocalFile(path);
-        urls.append(url);
-        textPaths.append(path);
-    }
-    if (urls.isEmpty()) {
+    const auto prepared = prepareFilePaths(paths);
+    if (prepared.urls.isEmpty()) {
         return nullptr;
     }
 
     auto mimeData = std::make_unique<QMimeData>();
-    mimeData->setUrls(urls);
-    mimeData->setData(QStringLiteral("text/uri-list"), fileUriListData(paths));
-    mimeData->setText(textPaths.join(QLatin1Char('\n')));
+    mimeData->setUrls(prepared.urls);
+    mimeData->setData(QStringLiteral("text/uri-list"), prepared.uriList);
+    mimeData->setText(prepared.text);
     return mimeData;
 }
 

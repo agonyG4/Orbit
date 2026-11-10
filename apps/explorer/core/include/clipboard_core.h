@@ -1,11 +1,23 @@
 #ifndef ASTREA_EXPLORER_CLIPBOARD_CORE_H
 #define ASTREA_EXPLORER_CLIPBOARD_CORE_H
 #include "explorer_core.h"
+#include "directory_index_core.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef bool (*ExplorerClipboardNameExists)(void *context, ExplorerCoreString name);
+
+typedef struct ExplorerClipboardPaths ExplorerClipboardPaths;
+typedef struct ExplorerClipboardPathsView {
+    const size_t *indices;
+    size_t len;
+    ExplorerDirectoryKey text;
+} ExplorerClipboardPathsView;
+/* Paths are exact UTF-16. Views borrow from the plan until it is freed. */
+ExplorerClipboardPaths *explorer_clipboard_paths_new(const ExplorerDirectoryKey *paths, size_t len);
+ExplorerClipboardPathsView explorer_clipboard_paths_view(const ExplorerClipboardPaths *plan);
+void explorer_clipboard_paths_free(ExplorerClipboardPaths *plan);
 
 /* Output buffers are owned and freed with explorer_core_bytes_free. The
  * existence probe borrows an ASCII filename for the duration of the call. */
