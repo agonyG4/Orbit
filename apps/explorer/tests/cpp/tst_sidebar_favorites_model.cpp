@@ -11,6 +11,7 @@ class SidebarFavoritesModelTest final : public QObject
 
 private slots:
     void exposesFavoriteRoles();
+    void findsFirstFavoriteByCleanedPath();
     void movesRowsWithQtMoveSignals();
     void commitsOnlyAfterExplicitCommit();
     void cancelsBackToOriginalOrder();
@@ -37,6 +38,18 @@ void SidebarFavoritesModelTest::exposesFavoriteRoles()
     QCOMPARE(
         model.data(model.index(0, 0), SidebarFavoritesModel::PathRole).toString(),
         QStringLiteral("/one"));
+}
+
+void SidebarFavoritesModelTest::findsFirstFavoriteByCleanedPath()
+{
+    SidebarFavoritesModel model;
+    model.setItems({favorite(QStringLiteral("/favorite/../one"), QStringLiteral("First")),
+                    favorite(QStringLiteral("/one"), QStringLiteral("Second")),
+                    favorite(QStringLiteral("relative/../one"), QStringLiteral("Relative"))});
+
+    QCOMPARE(model.indexOfPath(QStringLiteral("/one")), 0);
+    QCOMPARE(model.indexOfPath(QStringLiteral("relative/../one")), 2);
+    QCOMPARE(model.indexOfPath(QStringLiteral("/missing")), -1);
 }
 
 void SidebarFavoritesModelTest::movesRowsWithQtMoveSignals()

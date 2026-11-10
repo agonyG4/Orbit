@@ -1,6 +1,14 @@
 //! Transaction state for sidebar favorite reordering.
 use crate::directory_index_ffi::ExplorerDirectoryKey;
 
+pub type FavoritePathAt = Option<
+    unsafe extern "C" fn(
+        context: *mut std::ffi::c_void,
+        row: isize,
+        out_path: *mut ExplorerDirectoryKey,
+    ) -> bool,
+>;
+
 #[derive(Default)]
 pub struct FavoriteDrag {
     path: Option<Vec<u16>>,
@@ -23,6 +31,40 @@ pub unsafe extern "C" fn explorer_favorite_drag_free(state: *mut FavoriteDrag) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_favorite_drag_active(state: *const FavoriteDrag) -> bool {
     unsafe { &*state }.path.is_some()
+}
+
+/// # Safety
+/// `path_at` must synchronously return a readable UTF-16 key whose storage remains
+/// valid until the next callback. The context and path must remain live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorite_index_of_path(
+    path: ExplorerDirectoryKey,
+    count: isize,
+    path_at: FavoritePathAt,
+    context: *mut std::ffi::c_void,
+) -> isize {
+    if count <= 0 {
+        return -1;
+    }
+    let Some(path_at) = path_at else { return -1 };
+    let Ok(path) = (unsafe { path.units() }) else {
+        return -1;
+    };
+    let mut candidate = ExplorerDirectoryKey {
+        data: std::ptr::null(),
+        len: 0,
+    };
+    for row in 0..count {
+        // SAFETY: callback and context satisfy the synchronous contract above.
+        if !unsafe { path_at(context, row, &mut candidate) } {
+            continue;
+        }
+        // SAFETY: callback returns a valid key for the duration of this iteration.
+        if unsafe { candidate.units() }.is_ok_and(|units| units == path) {
+            return row;
+        }
+    }
+    -1
 }
 
 /// # Safety

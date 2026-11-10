@@ -16,6 +16,24 @@ QString normalizedPath(const QString &path)
     return path.startsWith(QLatin1Char('/')) ? QDir::cleanPath(path) : path;
 }
 
+struct FavoritePathContext
+{
+    const QVariantList *items = nullptr;
+    QString candidate;
+};
+
+bool favoritePathAt(void *context, intptr_t row, ExplorerDirectoryKey *outPath)
+{
+    auto *paths = static_cast<FavoritePathContext *>(context);
+    if (!paths || !paths->items || !outPath || row < 0 || row >= paths->items->size())
+        return false;
+
+    paths->candidate = normalizedPath(
+        paths->items->at(int(row)).toMap().value(QStringLiteral("path")).toString());
+    *outPath = nativeString(paths->candidate);
+    return true;
+}
+
 } // namespace
 
 SidebarFavoritesModel::SidebarFavoritesModel(QObject *parent)
@@ -80,11 +98,9 @@ void SidebarFavoritesModel::setItems(const QVariantList &items)
 int SidebarFavoritesModel::indexOfPath(const QString &path) const
 {
     const QString normalized = normalizedPath(path);
-    for (int index = 0; index < m_items.size(); ++index) {
-        if (normalizedPath(m_items.at(index).toMap().value(QStringLiteral("path")).toString()) == normalized)
-            return index;
-    }
-    return -1;
+    FavoritePathContext context{&m_items, {}};
+    return int(explorer_favorite_index_of_path(nativeString(normalized), m_items.size(),
+                                               &favoritePathAt, &context));
 }
 
 bool SidebarFavoritesModel::dragActive() const
