@@ -6,6 +6,7 @@ pub struct NavigationPresentation {
     active: bool,
     visible: bool,
     ready: bool,
+    remote: bool,
     query: Vec<u16>,
     root: Vec<u16>,
     listing: ListingOptions,
@@ -188,6 +189,23 @@ pub unsafe extern "C" fn explorer_nav_set_ready(
     ready: bool,
 ) -> bool {
     std::mem::replace(&mut unsafe { &mut *state }.ready, ready) != ready
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// State must be a live `NavigationPresentation`.
+pub unsafe extern "C" fn explorer_nav_remote_state(state: *const NavigationPresentation) -> bool {
+    unsafe { &*state }.remote
+}
+
+/// # Safety
+/// State must be live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_remote_set(
+    state: *mut NavigationPresentation,
+    remote: bool,
+) -> bool {
+    std::mem::replace(&mut unsafe { &mut *state }.remote, remote) != remote
 }
 
 #[repr(C)]
@@ -453,6 +471,20 @@ mod tests {
                 true,
                 view(&[])
             ));
+        }
+    }
+
+    #[test]
+    fn remote_state_is_authoritative_and_reports_transitions() {
+        let mut state = NavigationPresentation::default();
+        // SAFETY: state is live and exclusive for each operation.
+        unsafe {
+            assert!(!explorer_nav_remote_state(&state));
+            assert!(explorer_nav_remote_set(&mut state, true));
+            assert!(explorer_nav_remote_state(&state));
+            assert!(!explorer_nav_remote_set(&mut state, true));
+            assert!(explorer_nav_remote_set(&mut state, false));
+            assert!(!explorer_nav_remote_state(&state));
         }
     }
 

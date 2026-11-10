@@ -48,6 +48,7 @@
 #include "runtime/explorer_runtime_paths.h"
 #include "runtime_paths_core.h"
 #include "runtime/startup_trace.h"
+#include "startup_trace_core.h"
 #include "services/clipboard_service.h"
 #include "services/archive_operation_service.h"
 #include "services/directory_metrics_service.h"
@@ -86,9 +87,9 @@ void traceNavigationFrames(
     if (window == nullptr) {
         return;
     }
-    auto lastState = std::make_shared<QString>();
+    const std::shared_ptr<FrameTrace> trace(explorer_frame_trace_new(), &explorer_frame_trace_free);
     QObject::connect(window, &QQuickWindow::frameSwapped, window,
-        [&navigation, &model, lastState] {
+        [&navigation, &model, trace] {
             int named = 0;
             int refined = 0;
             const int count = model.count();
@@ -104,16 +105,12 @@ void traceNavigationFrames(
                     ++refined;
                 }
             }
-            const QString state = QStringLiteral("path=%1 rows=%2 iconsNamed=%3 metadataRefined=%4 loading=%5")
-                .arg(navigation.currentPath())
-                .arg(count)
-                .arg(named)
-                .arg(refined)
-                .arg(navigation.loading() ? 1 : 0);
-            if (state != *lastState) {
-                *lastState = state;
-                mark(QStringLiteral("frame.state"), state);
-            }
+            namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+            const auto path = navigation.currentPath().toUtf8();
+            const auto detail = explorer_frame_trace_observe(
+                trace.get(), Bridge::bytes(path), count, named, refined, navigation.loading());
+            if (detail.len != 0)
+                mark(QStringLiteral("frame.state"), Bridge::string(detail));
         });
 
     // Main.qml drives the navigation through AppState.navigateTo so the cold-navigation cover is exercised.

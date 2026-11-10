@@ -1,5 +1,6 @@
 //! Remote and virtual location classification for navigation and watching.
 use crate::directory_index_ffi::ExplorerDirectoryKey;
+use std::ffi::c_void;
 
 const SLASH: u16 = b'/' as u16;
 const COLON: u16 = b':' as u16;
@@ -69,6 +70,36 @@ fn remote(
         })
 }
 
+#[repr(C)]
+pub struct RemoteListingPlan {
+    pub remote: bool,
+    pub changed: bool,
+    pub discard_cache: bool,
+}
+
+/// # Safety
+/// `row_is_remote` must be callable with `context` for each requested index.
+/// No row will be read when the path is already remote, and iteration stops
+/// as soon as a remote row is found.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_location_remote_listing_plan(
+    path_remote: bool,
+    current_remote: bool,
+    row_count: usize,
+    context: *const c_void,
+    row_is_remote: Option<unsafe extern "C" fn(*const c_void, usize) -> bool>,
+) -> RemoteListingPlan {
+    let remote = path_remote
+        || row_is_remote.is_some_and(|read_row| {
+            (0..row_count).any(|index| unsafe { read_row(context, index) })
+        });
+    RemoteListingPlan {
+        remote,
+        changed: current_remote != remote,
+        discard_cache: remote,
+    }
+}
+
 /// # Safety
 /// All descriptors must refer to readable UTF-16 for the call. Folded uses
 /// Qt's case folding and the scheme flag comes from its URL parser.
@@ -110,6 +141,14 @@ pub unsafe extern "C" fn explorer_location_should_watch(
 mod tests {
     use super::*;
 
+    unsafe extern "C" fn remote_row(context: *const c_void, index: usize) -> bool {
+        unsafe { *context.cast::<bool>().add(index) }
+    }
+
+    unsafe extern "C" fn invalid_if_read(_: *const c_void, _: usize) -> bool {
+        panic!("rows must not be read when the path is already remote")
+    }
+
     fn classify(path: &str, prefixes: &str) -> bool {
         remote(
             &path.encode_utf16().collect::<Vec<_>>(),
@@ -137,5 +176,33 @@ mod tests {
         assert!(classify("/mount/rclone-photos", ""));
         assert!(!classify("/mount/my-rclone/photos", ""));
         assert!(!classify("/mount/rclone2/photos", ""));
+    }
+
+    #[test]
+    fn remote_listing_plan_aggregates_rows_and_short_circuits() {
+        let rows = [false, true, false];
+        // SAFETY: callback reads exactly the three boolean rows above.
+        let plan = unsafe {
+            explorer_location_remote_listing_plan(
+                false,
+                false,
+                rows.len(),
+                rows.as_ptr().cast(),
+                Some(remote_row),
+            )
+        };
+        assert!(plan.remote && plan.changed && plan.discard_cache);
+
+        // SAFETY: path classification alone is sufficient; callback is never called.
+        let path_only = unsafe {
+            explorer_location_remote_listing_plan(
+                true,
+                true,
+                usize::MAX,
+                std::ptr::null(),
+                Some(invalid_if_read),
+            )
+        };
+        assert!(path_only.remote && !path_only.changed && path_only.discard_cache);
     }
 }

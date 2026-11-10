@@ -45,6 +45,7 @@ mod request_tracker;
 mod runtime_paths;
 mod selection;
 mod settings;
+mod startup_trace;
 mod thumbnail_policy;
 mod thumbnail_policy_ffi;
 mod thumbnail_work;

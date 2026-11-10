@@ -31,6 +31,8 @@ ExplorerNavigationPresentationView explorer_nav_presentation_view(const Explorer
 uint8_t explorer_nav_search_apply(ExplorerNavigationPresentation *state, uint8_t operation,
                                   ExplorerDirectoryKey root, ExplorerDirectoryKey query);
 bool explorer_nav_set_ready(ExplorerNavigationPresentation *state, bool ready);
+bool explorer_nav_remote_state(const ExplorerNavigationPresentation *state);
+bool explorer_nav_remote_set(ExplorerNavigationPresentation *state, bool remote);
 typedef struct ExplorerNavigationListingOptions {
     ExplorerDirectoryKey sort_field;
     bool show_hidden;

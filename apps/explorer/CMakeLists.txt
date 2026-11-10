@@ -183,10 +183,12 @@ add_library(astrea_explorer_startup_trace STATIC
 
 target_include_directories(astrea_explorer_startup_trace PUBLIC
     src
+    PRIVATE "${ASTREA_EXPLORER_CORE_ROOT}/include"
 )
 
 target_link_libraries(astrea_explorer_startup_trace PUBLIC
     Qt6::Core
+    PRIVATE astrea_explorer_core_link
 )
 
 add_library(astrea_explorer_native_runtime STATIC

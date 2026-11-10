@@ -7,6 +7,7 @@
 #include <memory>
 #include "directory_cache_core.h"
 #include "navigation_core.h"
+#include "navigation_location_core.h"
 #include "navigation_presentation_core.h"
 #include "navigation_requests_core.h"
 
@@ -163,7 +164,7 @@ private:
     void applySearchState(uint8_t operation, const QString &root = {}, const QString &query = {});
     BackendRequestId applyNavigation(int operation, const QString &path = {}, int first = 0, int second = 0);
     void updateWatcher();
-    void updateRemoteState(const QVector<DirectoryEntry> &entries);
+    ExplorerRemoteListingPlan updateRemoteState(const QVector<DirectoryEntry> &entries);
     void syncPreviewGeneration();
     static bool isRemotePath(const QString &path);
     void setLoading(bool loading);
@@ -193,7 +194,6 @@ private:
     quint64 m_navigationEpoch = 0;
     bool m_loading = false;
     QString m_loadError;
-    bool m_remoteDirectoryActive = false;
     RecentController *m_recentController = nullptr;
     RecentSourcePaths m_recentSourcePaths;
 };

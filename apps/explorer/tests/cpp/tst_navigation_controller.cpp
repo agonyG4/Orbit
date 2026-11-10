@@ -1308,7 +1308,9 @@ void NavigationControllerTest::remoteListingCannotCompleteNavigationStartedByIts
     QVERIFY(model.paths().isEmpty());
 
     client.completeList(second, {navigationEntry(QStringLiteral("new.txt"), QStringLiteral("/second/new.txt"))});
+    QVERIFY(!navigation.remoteDirectoryActive());
     QTRY_VERIFY(!navigation.loading());
+    QVERIFY(!navigation.remoteDirectoryActive());
     QVERIFY(navigation.initialContentReady());
     QCOMPARE(model.paths(), QVector<QString>{QStringLiteral("/second/new.txt")});
 }

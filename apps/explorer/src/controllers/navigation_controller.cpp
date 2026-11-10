@@ -56,6 +56,11 @@ QStringList qtStrings(ExplorerCoreStringList values)
         result.append(qtString(values.items[index]));
     return result;
 }
+extern "C" bool remoteListingRowIsRemote(const void *context, size_t index)
+{
+    const auto &entries = *static_cast<const QVector<DirectoryEntry> *>(context);
+    return entries.at(qsizetype(index)).fileRemote;
+}
 void requireNavigation(int32_t status)
 {
     if (status != EXPLORER_CORE_OK)
@@ -276,7 +281,7 @@ QString NavigationController::searchQuery() const
 
 bool NavigationController::remoteDirectoryActive() const
 {
-    return m_remoteDirectoryActive;
+    return explorer_nav_remote_state(m_presentation.get());
 }
 
 bool NavigationController::showHidden() const
@@ -375,7 +380,7 @@ void NavigationController::setPreviewController(PreviewController *controller)
 {
     m_previewController = controller;
     if (m_previewController != nullptr) {
-        m_previewController->beginGeneration(generation(), m_remoteDirectoryActive);
+        m_previewController->beginGeneration(generation(), remoteDirectoryActive());
         m_previewController->setEnabled(previews());
     }
 }
@@ -471,7 +476,7 @@ BackendRequestId NavigationController::refreshCurrentFolder()
 BackendRequestId NavigationController::refresh(const QString &changed, bool fromWatcher)
 {
     const auto plan = explorer_nav_refresh_plan(m_presentation.get(), nativeString(m_currentPath),
-                                               nativeString(changed), fromWatcher, m_remoteDirectoryActive);
+                                               nativeString(changed), fromWatcher, remoteDirectoryActive());
     if (plan.action == EXPLORER_REFRESH_IGNORE) {
         return 0;
     }
@@ -484,7 +489,7 @@ BackendRequestId NavigationController::refresh(const QString &changed, bool from
     // Cancelling a request can notify Qt clients. Resolve the dispatch again
     // before using any views of the presentation state.
     const auto dispatch = explorer_nav_refresh_plan(m_presentation.get(), nativeString(m_currentPath),
-                                                   {}, false, m_remoteDirectoryActive);
+                                                   {}, false, remoteDirectoryActive());
     if (dispatch.action == EXPLORER_REFRESH_SEARCH)
         return startSearch(qtString(dispatch.path), qtString(dispatch.query));
     if (dispatch.action == EXPLORER_REFRESH_LIST)
@@ -504,7 +509,7 @@ int NavigationController::updateFileModelMetadata(const QVariantList &items)
 
 void NavigationController::requestFileVisualMetadata(int firstIndex, int lastIndex)
 {
-    const auto range = explorer_nav_metadata_range(!m_currentPath.isEmpty(), m_remoteDirectoryActive,
+    const auto range = explorer_nav_metadata_range(!m_currentPath.isEmpty(), remoteDirectoryActive(),
                                                    m_model->count(), firstIndex, lastIndex);
     if (range.first == range.end) {
         return;
@@ -612,7 +617,7 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
     setLoadError(QString());
     if (superseded())
         return 0;
-    m_remoteDirectoryActive = isRemotePath(path);
+    explorer_nav_remote_set(m_presentation.get(), isRemotePath(path));
     emit remoteStateChanged();
     if (superseded())
         return 0;
@@ -723,7 +728,7 @@ BackendRequestId NavigationController::startSearch(QString root, QString query)
     setLoadError(QString());
     if (superseded())
         return 0;
-    m_remoteDirectoryActive = isRemotePath(root);
+    explorer_nav_remote_set(m_presentation.get(), isRemotePath(root));
     emit remoteStateChanged();
     if (superseded())
         return 0;
@@ -797,7 +802,7 @@ void NavigationController::cancelVisualMetadata()
 
 void NavigationController::dispatchVisualMetadata()
 {
-    auto *batch = explorer_nav_metadata_reserve(m_requests.get(), m_remoteDirectoryActive);
+    auto *batch = explorer_nav_metadata_reserve(m_requests.get(), remoteDirectoryActive());
     if (!batch)
         return;
     const auto release = qScopeGuard([batch] { explorer_nav_metadata_free(batch); });
@@ -834,40 +839,37 @@ void NavigationController::syncPreviewGeneration()
     if (m_previewController != nullptr) {
         m_previewController->beginGeneration(
             generation(),
-            m_remoteDirectoryActive);
+            remoteDirectoryActive());
     }
 }
 
 void NavigationController::updateWatcher()
 {
-    if (explorer_location_should_watch(nativeString(m_currentPath), m_remoteDirectoryActive, searchActive()))
+    if (explorer_location_should_watch(nativeString(m_currentPath), remoteDirectoryActive(), searchActive()))
         m_watcher->watchLocalDirectory(m_currentPath);
     else
         m_watcher->clear();
 }
 
-void NavigationController::updateRemoteState(const QVector<DirectoryEntry> &entries)
+ExplorerRemoteListingPlan NavigationController::updateRemoteState(const QVector<DirectoryEntry> &entries)
 {
-    bool remote = isRemotePath(m_currentPath);
-    for (const DirectoryEntry &entry : entries) {
-        if (entry.fileRemote) {
-            remote = true;
-            break;
-        }
-    }
-    if (m_remoteDirectoryActive == remote) {
+    const auto plan = explorer_location_remote_listing_plan(
+        isRemotePath(m_currentPath), remoteDirectoryActive(), size_t(entries.size()), &entries,
+        &remoteListingRowIsRemote);
+    if (!plan.changed) {
         updateWatcher();
-        return;
+        return plan;
     }
-    m_remoteDirectoryActive = remote;
+    explorer_nav_remote_set(m_presentation.get(), plan.remote);
     const auto activeGeneration = generation();
     const QPointer<NavigationController> self(this);
     emit remoteStateChanged();
     if (!self || generation() != activeGeneration)
-        return;
+        return plan;
     syncPreviewGeneration();
     if (self && generation() == activeGeneration)
         updateWatcher();
+    return plan;
 }
 
 bool NavigationController::isRemotePath(const QString &path)
@@ -936,15 +938,15 @@ void NavigationController::handleListReady(
     Astrea::Explorer::Native::Runtime::StartupTrace::markFirst(
         QStringLiteral("list.first_applied"),
         QStringLiteral("path=%1 entries=%2").arg(pending.path).arg(entries.size()));
-    updateRemoteState(entries);
+    const auto listingPlan = updateRemoteState(entries);
     if (!current())
         return;
     QVector<DirectoryEntry> refreshed = entries;
-    if (m_remoteDirectoryActive) {
+    if (listingPlan.discard_cache) {
         discardCachedDirectory(directoryCacheKey(pending.path));
     }
     const auto cacheKey = directoryCacheKey(pending.path);
-    const auto *displayedKey = m_remoteDirectoryActive ? nullptr : cacheKey.get();
+    const auto *displayedKey = listingPlan.remote ? nullptr : cacheKey.get();
     if (explorer_listing_is_displayed(m_listingCache.get(), displayedKey)) {
         retainPreviews(m_model->entries(), refreshed);
     }

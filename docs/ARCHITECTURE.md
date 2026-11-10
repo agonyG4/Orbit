@@ -60,7 +60,7 @@ image.
   search or Recent request and rejects stale completions. It keeps the latest
   visible metadata queue, deduplicates paths and reserves one bounded batch at
   a time. Qt reads the model, runs timers, calls the backend and applies accepted
-  responses. Rust also classifies remote and virtual locations and decides
+  responses. Rust also owns the remote listing state, classifies remote and virtual locations and decides
   whether the directory watcher should run. Qt parses URL schemes and operates
   the native watcher.
   The facade uses Rust for directory metrics and network request state, stale
@@ -85,7 +85,8 @@ image.
   storage, checks local cache files, decodes and caches images, and applies
   the retention plan to model rows. Rust filters directory watcher events
   and supplies the debounce interval; Qt registers filesystem watches and
-  runs the timer. Favorite drag
+  runs the timer. Startup trace timing and first-frame deduplication live in
+  Rust; Qt observes frames and writes the log. Favorite drag
   transactions keep their active identity in Rust while Qt moves and restores
   model rows.
   Launch arguments, wallpaper provider selection, utility request routing,
