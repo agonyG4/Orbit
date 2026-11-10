@@ -3,6 +3,10 @@
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <algorithm>
+#include <fcntl.h>
+#include <unistd.h>
+#include <vector>
 
 #include "runtime/explorer_runtime_paths.h"
 #include "backend/backend_json_bridge.h"
@@ -12,6 +16,34 @@ using Astrea::Explorer::Native::Runtime::ExplorerRuntimePaths;
 using Astrea::Explorer::Native::Runtime::ExplorerRuntimeResolver;
 
 namespace {
+
+ExplorerCoreStringList qtCatalogNames(ExplorerCoreString directory)
+{
+    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+    struct Storage { std::vector<QByteArray> bytes; std::vector<ExplorerCoreString> views; };
+    thread_local Storage storage;
+    storage.bytes.clear();
+    storage.views.clear();
+    const QDir root(Bridge::string(directory));
+    for (const auto &file : root.entryList({QStringLiteral("*.json")}, QDir::Files))
+        storage.bytes.push_back(QFileInfo(file).completeBaseName().toUtf8());
+    storage.views.reserve(storage.bytes.size());
+    for (const auto &name : storage.bytes)
+        storage.views.push_back(Bridge::bytes(name));
+    return {storage.views.data(), storage.views.size()};
+}
+
+bool qtCatalogNameMatches(ExplorerCoreString name)
+{
+    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+    return QDir::match({QStringLiteral("*.json")}, Bridge::string(name));
+}
+
+int32_t qtCatalogNameCompare(ExplorerCoreString left, ExplorerCoreString right)
+{
+    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+    return QString::compare(Bridge::string(left), Bridge::string(right), Qt::CaseInsensitive);
+}
 
 void createRuntimeRoot(const QString &root, bool optionalFiles = true)
 {
@@ -121,6 +153,7 @@ private slots:
     void missingBackendDoesNotReportNormalRuntimeReady();
     void missingFileDialogIsRejected();
     void loadsTranslationCatalogsWithFallback();
+    void i18nDiscoveryMatchesQDirOrderingAndFiltering();
 };
 
 void RuntimePathsTest::explicitRootPreservesWhitespaceAndCleansSegments()
@@ -152,15 +185,119 @@ void RuntimePathsTest::loadsTranslationCatalogsWithFallback()
     namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
     const auto settings = root.filePath(QStringLiteral("settings.json")).toUtf8();
     const auto catalog = root.filePath(QStringLiteral("i18n")).toUtf8();
-    const Bridge::Strings names({QStringLiteral("en_US"), QStringLiteral("pt_BR")});
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> result(
-        explorer_i18n_load(Bridge::bytes(settings), Bridge::bytes(catalog), names.view()),
+        explorer_i18n_load(Bridge::bytes(settings), Bridge::bytes(catalog), qtCatalogNames,
+                           qtCatalogNameMatches, qtCatalogNameCompare),
         &explorer_backend_utility_free);
     QVERIFY(result != nullptr);
     const auto object = Bridge::projectJson(result.get(), 0, explorer_backend_utility_node(result.get(), 0)).toObject();
     QCOMPARE(object.value(QStringLiteral("language")).toString(), QStringLiteral("pt_BR"));
     QCOMPARE(object.value(QStringLiteral("messages")).toObject().value(QStringLiteral("fallback")).toString(), QStringLiteral("yes"));
     QCOMPARE(object.value(QStringLiteral("messages")).toObject().value(QStringLiteral("translated")).toString(), QStringLiteral("sim"));
+}
+
+void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkdir(QStringLiteral("i18n")));
+    const QDir directory(root.filePath(QStringLiteral("i18n")));
+    for (const auto &name : {QStringLiteral("pt_BR.json"), QStringLiteral("PT_br.json"),
+                             QStringLiteral("Åland.json"), QStringLiteral(".hidden.json"),
+                             QStringLiteral("notes.JSON")}) {
+        QFile file(directory.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        if (name.endsWith(QStringLiteral(".json")) && !name.startsWith(QLatin1Char('.')))
+            QVERIFY(file.write(QByteArrayLiteral("{\"winner\":true}")) > 0);
+    }
+    QVERIFY(directory.mkdir(QStringLiteral("folder.json")));
+    const auto encoded = directory.path().toUtf8();
+    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+    const auto actualViews = qtCatalogNames(Bridge::bytes(encoded));
+    QStringList actual;
+    for (size_t index = 0; index < actualViews.len; ++index)
+        actual.append(Bridge::string(actualViews.items[index]));
+    QStringList expected;
+    for (const auto &file : directory.entryList({QStringLiteral("*.json")}, QDir::Files))
+        expected.append(QFileInfo(file).completeBaseName());
+    QCOMPARE(actual, expected);
+
+    QFile settingsFile(root.filePath(QStringLiteral("settings.json")));
+    QVERIFY(settingsFile.open(QIODevice::WriteOnly));
+    QVERIFY(settingsFile.write(QByteArrayLiteral("{\"locale\":\"pt_br\"}")) > 0);
+    settingsFile.close();
+    const auto settings = settingsFile.fileName().toUtf8();
+    const auto catalog = directory.path().toUtf8();
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> result(
+        explorer_i18n_load(Bridge::bytes(settings), Bridge::bytes(catalog), qtCatalogNames,
+                           qtCatalogNameMatches, qtCatalogNameCompare),
+        &explorer_backend_utility_free);
+    QVERIFY(result != nullptr);
+    const auto decoded = Bridge::projectJson(result.get(), 0,
+        explorer_backend_utility_node(result.get(), 0)).toObject();
+    const auto expectedWinner = *std::find_if(expected.cbegin(), expected.cend(), [](const QString &name) {
+        return name.compare(QStringLiteral("pt_br"), Qt::CaseInsensitive) == 0;
+    });
+    QCOMPARE(decoded.value(QStringLiteral("language")).toString(), expectedWinner);
+
+    QVERIFY(root.mkdir(QStringLiteral("ordinary")));
+    const QDir ordinary(root.filePath(QStringLiteral("ordinary")));
+    const auto write = [](const QString &path, const QByteArray &bytes) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    QVERIFY(write(ordinary.filePath(QStringLiteral("en_US.json")), QByteArrayLiteral("{\"fallback\":true}")));
+    QVERIFY(write(ordinary.filePath(QStringLiteral("source.json")), QByteArrayLiteral("{\"translated\":true}")));
+    QVERIFY(QFile::link(ordinary.filePath(QStringLiteral("source.json")),
+                        ordinary.filePath(QStringLiteral("pt_BR.json"))));
+    QVERIFY(write(ordinary.filePath(QStringLiteral(".hidden.json")), QByteArrayLiteral("{}")));
+    QVERIFY(write(ordinary.filePath(QStringLiteral("UPPER.JSON")), QByteArrayLiteral("{}")));
+    QVERIFY(ordinary.mkdir(QStringLiteral("folder.json")));
+    const auto ordinaryPath = ordinary.path().toUtf8();
+    const auto qtNames = qtCatalogNames(Bridge::bytes(ordinaryPath));
+    QStringList ordinaryActual;
+    for (size_t index = 0; index < qtNames.len; ++index)
+        ordinaryActual.append(Bridge::string(qtNames.items[index]));
+    QStringList ordinaryExpected;
+    for (const auto &file : ordinary.entryList({QStringLiteral("*.json")}, QDir::Files))
+        ordinaryExpected.append(QFileInfo(file).completeBaseName());
+    QCOMPARE(ordinaryActual, ordinaryExpected);
+
+    auto loadLanguage = [&](const QString &locale) {
+        const auto settingsPath = root.filePath(QStringLiteral("ordinary-settings.json"));
+        QFile file(settingsPath);
+        const QByteArray settingsContents = QByteArrayLiteral("{\"locale\":\"")
+            + locale.toUtf8() + QByteArrayLiteral("\"}");
+        if (!file.open(QIODevice::WriteOnly)
+            || file.write(settingsContents) != settingsContents.size())
+            return QString();
+        file.close();
+        const auto settingsBytes = settingsPath.toUtf8();
+        const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> loaded(
+            explorer_i18n_load(Bridge::bytes(settingsBytes), Bridge::bytes(ordinaryPath),
+                               qtCatalogNames, qtCatalogNameMatches, qtCatalogNameCompare),
+            &explorer_backend_utility_free);
+        if (!loaded)
+            return QString();
+        return Bridge::projectJson(loaded.get(), 0,
+            explorer_backend_utility_node(loaded.get(), 0)).toObject()
+            .value(QStringLiteral("language")).toString();
+    };
+    QCOMPARE(loadLanguage(QStringLiteral("pt-br")), QStringLiteral("pt_BR"));
+    QCOMPARE(loadLanguage(QStringLiteral("hidden")), QStringLiteral("en_US"));
+    // QDir may match the uppercase extension, but Rust retains the existing .json join behavior.
+    QCOMPARE(loadLanguage(QStringLiteral("UPPER")), QStringLiteral("en_US"));
+
+    const QByteArray invalidPath = ordinaryPath + QByteArrayLiteral("/invalid")
+        + QByteArray(1, char(0xff)) + QByteArrayLiteral(".json");
+    const int invalidFd = ::open(invalidPath.constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    QVERIFY(invalidFd >= 0);
+    const QByteArray invalidContents = QByteArrayLiteral("{\"ignored\":true}");
+    QCOMPARE(::write(invalidFd, invalidContents.constData(), size_t(invalidContents.size())),
+             ssize_t(invalidContents.size()));
+    QCOMPARE(::close(invalidFd), 0);
+    QCOMPARE(loadLanguage(QStringLiteral("pt-br")), QStringLiteral("pt_BR"));
 }
 
 void RuntimePathsTest::explicitRootWins()

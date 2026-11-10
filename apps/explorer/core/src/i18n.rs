@@ -3,6 +3,13 @@ use crate::backend_protocol::{Buffer, array, owned, strings, strip_bom};
 use crate::backend_utility::{Utility, from_value};
 use crate::{ExplorerCoreString, ExplorerCoreStringList};
 use serde_json::{Map, Value, json};
+use std::cmp::Ordering;
+use std::ffi::c_int;
+
+pub type QtCatalogNames = unsafe extern "C" fn(ExplorerCoreString) -> ExplorerCoreStringList;
+pub type QtCatalogNameMatches = unsafe extern "C" fn(ExplorerCoreString) -> bool;
+pub type QtCatalogNameCompare =
+    unsafe extern "C" fn(ExplorerCoreString, ExplorerCoreString) -> c_int;
 
 const FALLBACK: &str = "en_US";
 
@@ -68,20 +75,119 @@ fn load_catalogs(
     catalogs(&language, primary, &fallback)
 }
 
+fn qt_catalog_names(directory: &str, callback: QtCatalogNames) -> Vec<String> {
+    let directory = ExplorerCoreString {
+        data: directory.as_ptr(),
+        len: directory.len(),
+    };
+    // SAFETY: the callback returns a thread-local view valid until this call returns.
+    let names = unsafe { callback(directory) };
+    // SAFETY: the callback's descriptors and bytes remain readable for this call.
+    unsafe { strings(&names) }
+        .unwrap_or_default()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn discover_catalog_names(
+    directory: &std::path::Path,
+    names_callback: QtCatalogNames,
+    matches_callback: QtCatalogNameMatches,
+    compare_callback: QtCatalogNameCompare,
+) -> Vec<String> {
+    let Some(directory_text) = directory.to_str() else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return names;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return qt_catalog_names(directory_text, names_callback);
+        };
+        // QDir::Files includes file symlinks and excludes directories and hidden names.
+        if name.starts_with('.') || !entry.path().is_file() {
+            continue;
+        }
+        let view = ExplorerCoreString {
+            data: name.as_ptr(),
+            len: name.len(),
+        };
+        // SAFETY: the UTF-8 filename remains alive for the callback.
+        if unsafe { matches_callback(view) } {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort_by(|left, right| {
+        let left = ExplorerCoreString {
+            data: left.as_ptr(),
+            len: left.len(),
+        };
+        let right = ExplorerCoreString {
+            data: right.as_ptr(),
+            len: right.len(),
+        };
+        // SAFETY: both UTF-8 strings remain alive for the callback.
+        match unsafe { compare_callback(left, right) } {
+            value if value < 0 => Ordering::Less,
+            value if value > 0 => Ordering::Greater,
+            _ => Ordering::Equal,
+        }
+    });
+    if names.windows(2).any(|pair| {
+        if pair[0].eq_ignore_ascii_case(&pair[1]) {
+            return true;
+        }
+        let left = ExplorerCoreString {
+            data: pair[0].as_ptr(),
+            len: pair[0].len(),
+        };
+        let right = ExplorerCoreString {
+            data: pair[1].as_ptr(),
+            len: pair[1].len(),
+        };
+        // SAFETY: both strings remain alive for the callback.
+        unsafe { compare_callback(left, right) == 0 }
+    }) {
+        return qt_catalog_names(directory_text, names_callback);
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            std::path::Path::new(&name)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
 /// # Safety
-/// All string ranges and candidate descriptors are readable during the call.
+/// The settings and directory string ranges are readable during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_i18n_load(
     settings: ExplorerCoreString,
     directory: ExplorerCoreString,
-    candidates: ExplorerCoreStringList,
+    names_callback: QtCatalogNames,
+    matches_callback: QtCatalogNameMatches,
+    compare_callback: QtCatalogNameCompare,
 ) -> *mut Utility {
     let run = || -> Option<Utility> {
         // SAFETY: caller provides readable inputs for this call.
         let settings = std::str::from_utf8(unsafe { array(settings.data, settings.len) }?).ok()?;
         let directory =
             std::str::from_utf8(unsafe { array(directory.data, directory.len) }?).ok()?;
-        let candidates = unsafe { strings(&candidates) }?;
+        let candidates = discover_catalog_names(
+            std::path::Path::new(directory),
+            names_callback,
+            matches_callback,
+            compare_callback,
+        );
+        let candidates: Vec<&str> = candidates.iter().map(String::as_str).collect();
         Some(from_value(load_catalogs(
             std::path::Path::new(settings),
             std::path::Path::new(directory),

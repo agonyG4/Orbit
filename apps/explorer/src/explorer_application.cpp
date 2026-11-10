@@ -18,6 +18,7 @@
 #include <QUrl>
 #include <QString>
 #include <QDebug>
+#include <vector>
 
 #include <QtQml/qqml.h>
 #include <QQuickWindow>
@@ -53,6 +54,7 @@
 #include "services/directory_metrics_service.h"
 #include "services/directory_watch_service.h"
 #include "services/desktop_application_catalog.h"
+
 #include "services/file_operation_service.h"
 #include "services/filesystem_service.h"
 #include "services/icon_theme_service.h"
@@ -60,6 +62,43 @@
 #include "services/windows_launch_controller.h"
 #include "services/wallpaper_service.h"
 #include "services/settings_service.h"
+
+static ExplorerCoreStringList qtI18nCatalogNames(ExplorerCoreString directory)
+{
+    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+    struct Storage {
+        QStringList names;
+        std::vector<QByteArray> bytes;
+        std::vector<ExplorerCoreString> views;
+    };
+    thread_local Storage storage;
+    storage.names.clear();
+    const auto path = Bridge::string(directory);
+    const QDir catalogs(path);
+    for (const auto &file : catalogs.entryList({QStringLiteral("*.json")}, QDir::Files))
+        storage.names.append(QFileInfo(file).completeBaseName());
+    storage.bytes.clear();
+    storage.views.clear();
+    storage.bytes.reserve(size_t(storage.names.size()));
+    for (const auto &name : storage.names)
+        storage.bytes.push_back(name.toUtf8());
+    storage.views.reserve(storage.bytes.size());
+    for (const auto &name : storage.bytes)
+        storage.views.push_back(Bridge::bytes(name));
+    return {storage.views.data(), storage.views.size()};
+}
+
+static bool qtI18nCatalogNameMatches(ExplorerCoreString name)
+{
+    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+    return QDir::match({QStringLiteral("*.json")}, Bridge::string(name));
+}
+
+static int32_t qtI18nCatalogNameCompare(ExplorerCoreString left, ExplorerCoreString right)
+{
+    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+    return QString::compare(Bridge::string(left), Bridge::string(right), Qt::CaseInsensitive);
+}
 
 namespace {
 constexpr auto kApplicationName = "Explorer";
@@ -133,12 +172,9 @@ I18nContext loadI18nContext(const QString &runtimeRoot)
     const QDir configRoot(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation));
     const auto config = configRoot.filePath(QStringLiteral("AstreaOS/system/settings.json")).toUtf8();
     const auto directory = catalogRoot.path().toUtf8();
-    QStringList names;
-    for (const auto &file : catalogRoot.entryList({QStringLiteral("*.json")}, QDir::Files))
-        names.append(QFileInfo(file).completeBaseName());
-    const Bridge::Strings candidates(names);
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> decoded(
-        explorer_i18n_load(Bridge::bytes(config), Bridge::bytes(directory), candidates.view()),
+        explorer_i18n_load(Bridge::bytes(config), Bridge::bytes(directory), &qtI18nCatalogNames,
+                           &qtI18nCatalogNameMatches, &qtI18nCatalogNameCompare),
         &explorer_backend_utility_free);
     const auto projection = Bridge::projectJson(decoded.get(), 0,
         explorer_backend_utility_node(decoded.get(), 0)).toObject();
