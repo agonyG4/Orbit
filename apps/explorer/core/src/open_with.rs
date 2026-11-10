@@ -1,5 +1,6 @@
 //! Open With discovery lifetime, ordering, selection and launch feedback.
 use crate::directory_index_ffi::ExplorerDirectoryKey;
+use std::collections::HashMap;
 use std::slice;
 
 #[derive(Default)]
@@ -103,10 +104,29 @@ pub extern "C" fn explorer_open_with_entry_lookup_plan(
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ranked {
     index: usize,
     is_default: bool,
+}
+
+struct CatalogCandidate<'a> {
+    lookup_id: &'a [u16],
+    catalog_index: usize,
+}
+
+fn resolve_associations(associations: &[&[u16]], catalog: &[CatalogCandidate<'_>]) -> Vec<usize> {
+    let mut by_lookup_id = HashMap::with_capacity(catalog.len());
+    for entry in catalog {
+        by_lookup_id.entry(entry.lookup_id).or_insert(entry);
+    }
+    let mut candidates = Vec::new();
+    for id in associations {
+        if let Some(entry) = by_lookup_id.get(*id) {
+            candidates.push(entry.catalog_index);
+        }
+    }
+    candidates
 }
 
 fn order<'a>(
@@ -129,6 +149,11 @@ pub struct Choice {
     id: ExplorerDirectoryKey,
     sort_key: ExplorerDirectoryKey,
     is_default: bool,
+}
+
+#[repr(C)]
+pub struct CatalogChoice {
+    lookup_id: ExplorerDirectoryKey,
 }
 
 #[repr(C)]
@@ -305,6 +330,83 @@ pub unsafe extern "C" fn explorer_open_with_order(
     true
 }
 
+/// # Safety
+/// Inputs must be readable and output must hold at least `association_len` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_open_with_discover(
+    associations: *const ExplorerDirectoryKey,
+    association_len: usize,
+    catalog: *const CatalogChoice,
+    catalog_len: usize,
+    output: *mut usize,
+    output_len: *mut usize,
+) -> bool {
+    if output_len.is_null()
+        || association_len > isize::MAX as usize / size_of::<usize>()
+        || (association_len > 0 && output.is_null())
+    {
+        return false;
+    }
+    let (Some(associations), Some(catalog)) = (
+        unsafe { directory_keys(associations, association_len) },
+        unsafe { catalog_inputs(catalog, catalog_len) },
+    ) else {
+        return false;
+    };
+    let Some(associations): Option<Vec<_>> = associations
+        .iter()
+        .map(|key| unsafe { key.units() }.ok())
+        .collect()
+    else {
+        return false;
+    };
+    let Some(catalog): Option<Vec<_>> = catalog
+        .iter()
+        .enumerate()
+        .map(|(catalog_index, entry)| {
+            Some(CatalogCandidate {
+                lookup_id: unsafe { entry.lookup_id.units() }.ok()?,
+                catalog_index,
+            })
+        })
+        .collect()
+    else {
+        return false;
+    };
+    let selected = resolve_associations(&associations, &catalog);
+    for (index, catalog_index) in selected.iter().enumerate() {
+        unsafe { output.add(index).write(*catalog_index) };
+    }
+    unsafe { output_len.write(selected.len()) };
+    true
+}
+
+unsafe fn directory_keys<'a>(
+    keys: *const ExplorerDirectoryKey,
+    len: usize,
+) -> Option<&'a [ExplorerDirectoryKey]> {
+    if len == 0 {
+        Some(&[])
+    } else if keys.is_null() || len > isize::MAX as usize / size_of::<ExplorerDirectoryKey>() {
+        None
+    } else {
+        Some(unsafe { slice::from_raw_parts(keys, len) })
+    }
+}
+
+unsafe fn catalog_inputs<'a>(
+    entries: *const CatalogChoice,
+    len: usize,
+) -> Option<&'a [CatalogChoice]> {
+    if len == 0 {
+        Some(&[])
+    } else if entries.is_null() || len > isize::MAX as usize / size_of::<CatalogChoice>() {
+        None
+    } else {
+        Some(unsafe { slice::from_raw_parts(entries, len) })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +456,28 @@ mod tests {
             .map(|item| (item.index, item.is_default))
             .collect();
         assert_eq!(ordered, [(2, false), (0, false), (1, true)]);
+    }
+
+    #[test]
+    fn association_merge_skips_missing_ids_and_preserves_duplicates_in_input_order() {
+        let catalog = [
+            CatalogCandidate {
+                lookup_id: &[b'b' as u16],
+                catalog_index: 0,
+            },
+            CatalogCandidate {
+                lookup_id: &[b'a' as u16],
+                catalog_index: 1,
+            },
+        ];
+        let associations = [
+            &[b'b' as u16][..],
+            &[b'm' as u16],
+            &[b'a' as u16],
+            &[b'b' as u16],
+        ];
+        let result = resolve_associations(&associations, &catalog);
+        assert_eq!(result, [0, 1, 0]);
     }
 
     fn choice<'a>(id: &'a [u16], sort_key: &'a [u16], index: usize) -> Candidate<'a> {

@@ -236,30 +236,55 @@ void OpenWithController::discover(const QString &path)
             ? QStringList {}
             : m_mimeAppsService->defaultsForMime(mime);
         const QString defaultId = defaults.value(0);
-        QList<const OpenWithApplication *> candidates;
-        QStringList sortKeys;
-        candidates.reserve(associated.size());
-        sortKeys.reserve(associated.size());
-        for (const auto &id : associated) {
-            const auto found = m_catalog.constFind(id);
-            if (found != m_catalog.constEnd()) {
-                candidates.append(&found.value());
-                sortKeys.append(found->name.toCaseFolded());
-            }
-        }
-        QList<ExplorerOpenWithChoice> choices;
-        choices.reserve(candidates.size());
-        for (qsizetype i = 0; i < candidates.size(); ++i)
-            choices.append({nativeString(candidates.at(i)->id), nativeString(sortKeys.at(i)), false});
+        QList<ExplorerDirectoryKey> associationKeys;
+        associationKeys.reserve(associated.size());
+        for (const auto &id : associated)
+            associationKeys.append(nativeString(id));
 
-        QList<ExplorerOpenWithRanked> ranked(choices.size());
+        QList<ExplorerOpenWithCatalogChoice> catalogChoices;
+        QVector<const OpenWithApplication *> catalogApplications;
+        QStringList catalogLookupIds;
+        QStringList catalogSortKeys;
+        catalogChoices.reserve(m_catalog.size());
+        catalogApplications.reserve(m_catalog.size());
+        catalogLookupIds.reserve(m_catalog.size());
+        for (auto it = m_catalog.cbegin(); it != m_catalog.cend(); ++it) {
+            catalogApplications.append(&it.value());
+            catalogLookupIds.append(it.key());
+        }
+        for (qsizetype i = 0; i < catalogApplications.size(); ++i)
+            catalogChoices.append({nativeString(catalogLookupIds.at(i))});
+
+        QList<size_t> selectedIndexes(associated.size());
+        size_t selectedSize = 0;
+        if (!explorer_open_with_discover(associationKeys.constData(), size_t(associationKeys.size()),
+                                         catalogChoices.constData(), size_t(catalogChoices.size()),
+                                         selectedIndexes.data(), &selectedSize))
+            qFatal("Invalid Open With ordering input");
+
+        QVector<OpenWithApplication> candidates;
+        candidates.reserve(qsizetype(selectedSize));
+        for (size_t i = 0; i < selectedSize; ++i)
+            candidates.append(*catalogApplications.at(qsizetype(selectedIndexes.at(qsizetype(i)))));
+        catalogSortKeys.reserve(qsizetype(selectedSize));
+        QList<ExplorerOpenWithChoice> choices;
+        choices.reserve(qsizetype(selectedSize));
+        for (const auto &candidate : std::as_const(candidates)) {
+            catalogSortKeys.append(candidate.name.toCaseFolded());
+        }
+        for (qsizetype i = 0; i < candidates.size(); ++i)
+            choices.append({nativeString(candidates.at(i).id), nativeString(catalogSortKeys.at(i)), false});
+
+        QList<ExplorerOpenWithRanked> ranked;
+        ranked.resize(qsizetype(selectedSize));
         if (!explorer_open_with_order(choices.constData(), size_t(choices.size()),
                                       nativeString(defaultId), ranked.data()))
             qFatal("Invalid Open With ordering input");
         QVector<OpenWithApplication> discovered;
         discovered.reserve(ranked.size());
-        for (const auto &row : std::as_const(ranked)) {
-            auto application = *candidates.at(qsizetype(row.index));
+        for (qsizetype i = 0; i < ranked.size(); ++i) {
+            const auto &row = ranked.at(i);
+            auto application = candidates.at(qsizetype(row.index));
             application.isDefault = row.is_default;
             discovered.append(std::move(application));
         }

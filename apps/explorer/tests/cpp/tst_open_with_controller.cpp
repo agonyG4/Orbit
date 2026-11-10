@@ -185,13 +185,13 @@ void OpenWithControllerTest::reentrantDiscoveryKeepsNewestListAndDefault()
             "[Desktop Entry]\nType=Application\nExec=fixture\nName=" + name + "\nMimeType=" + mime + ";\n");
     };
     QVERIFY(desktop(QStringLiteral("text.desktop"), "Editor", "text/plain"));
-    QVERIFY(desktop(QStringLiteral("a-image.desktop"), "alpha", "image/png"));
-    QVERIFY(desktop(QStringLiteral("b-image.desktop"), "Alpha", "image/png"));
+    QVERIFY(desktop(QStringLiteral("a-image.desktop"), "Stra\xc3\x9f" "e", "image/png"));
+    QVERIFY(desktop(QStringLiteral("b-image.desktop"), "STRASSE", "image/png"));
     QVERIFY(desktop(QStringLiteral("z-image.desktop"), "Zulu", "image/png"));
     const QString preferences = fixture.filePath(QStringLiteral("mimeapps.list"));
     QVERIFY(write(preferences,
         "[Default Applications]\nimage/png=z-image.desktop;\n"
-        "[Added Associations]\nimage/png=b-image.desktop;missing.desktop;a-image.desktop;\n"));
+        "[Added Associations]\nimage/png=b-image.desktop;missing.desktop;a-image.desktop;b-image.desktop;\n"));
 
     Services::DesktopApplicationCatalog catalog(paths);
     Services::MimeAppsService mimeApps(preferences, 5000, paths);
@@ -212,8 +212,8 @@ void OpenWithControllerTest::reentrantDiscoveryKeepsNewestListAndDefault()
 
     const auto apps = controller.applications();
     QCOMPARE(apps.size(), 3);
-    QCOMPARE(apps.at(0).id, QStringLiteral("a-image.desktop"));
-    QCOMPARE(apps.at(1).id, QStringLiteral("b-image.desktop"));
+    QCOMPARE(apps.at(0).id, QStringLiteral("b-image.desktop"));
+    QCOMPARE(apps.at(1).id, QStringLiteral("a-image.desktop"));
     QCOMPARE(apps.at(2).id, QStringLiteral("z-image.desktop"));
     QVERIFY(apps.at(2).isDefault);
     QCOMPARE(controller.selectedApplicationId(), apps.at(2).id);

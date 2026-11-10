@@ -13,6 +13,9 @@ typedef struct ExplorerOpenWithChoice {
     ExplorerDirectoryKey sort_key;
     bool is_default;
 } ExplorerOpenWithChoice;
+typedef struct ExplorerOpenWithCatalogChoice {
+    ExplorerDirectoryKey lookup_id;
+} ExplorerOpenWithCatalogChoice;
 typedef struct ExplorerOpenWithRanked {
     size_t index;
     bool is_default;
@@ -47,6 +50,10 @@ bool explorer_open_with_prepare_launch(ExplorerOpenWith *state, bool has_desktop
 void explorer_open_with_launch_error(ExplorerOpenWith *state, ExplorerDirectoryKey error);
 bool explorer_open_with_order(const ExplorerOpenWithChoice *choices, size_t len,
                               ExplorerDirectoryKey default_id, ExplorerOpenWithRanked *output);
+/* Resolve association IDs to catalog indices, skipping missing IDs and preserving duplicates/order. */
+bool explorer_open_with_discover(const ExplorerDirectoryKey *associations, size_t association_len,
+                                 const ExplorerOpenWithCatalogChoice *catalog, size_t catalog_len,
+                                 size_t *output, size_t *output_len);
 #ifdef __cplusplus
 }
 #endif
