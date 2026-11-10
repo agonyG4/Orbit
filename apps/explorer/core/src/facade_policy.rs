@@ -1,6 +1,91 @@
 //! Directory metrics projection and trash routing policy for the Explorer facade.
 use crate::directory_index_ffi::ExplorerDirectoryKey;
 
+fn qt_file_path(base: &[u16], name: &[u16]) -> Vec<u16> {
+    let mut path = Vec::with_capacity(base.len() + name.len() + 1);
+    if base.is_empty() {
+        path.push(u16::from(b'.'));
+    } else {
+        path.extend_from_slice(base);
+    }
+    if base.is_empty() || base.last() != Some(&u16::from(b'/')) {
+        path.push(u16::from(b'/'));
+    }
+    path.extend_from_slice(name);
+    path
+}
+
+fn facade_path(
+    kind: u8,
+    runtime: &[u16],
+    uid: &[u16],
+    xdg_data: &[u16],
+    home: &[u16],
+) -> Option<Vec<u16>> {
+    match kind {
+        0 => {
+            let base = if runtime.is_empty() {
+                let mut fallback = u16s("/run/user/");
+                fallback.extend_from_slice(uid);
+                fallback
+            } else {
+                runtime.to_vec()
+            };
+            Some(qt_file_path(&base, &u16s("gvfs")))
+        }
+        1 | 2 => {
+            let data_home = if xdg_data.starts_with(&[u16::from(b'/')]) {
+                xdg_data.to_vec()
+            } else {
+                qt_file_path(home, &u16s(".local/share"))
+            };
+            let trash = qt_file_path(&data_home, &u16s("Trash"));
+            let leaf = if kind == 1 {
+                u16s("files")
+            } else {
+                u16s("info")
+            };
+            Some(qt_file_path(&trash, &leaf))
+        }
+        _ => None,
+    }
+}
+
+/// Returns the required UTF-16 output length, or `usize::MAX` for invalid input.
+/// When capacity is sufficient, writes the path into the caller's buffer.
+/// # Safety
+/// Inputs must be readable; output must be writable for `capacity` units.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_path(
+    kind: u8,
+    runtime: ExplorerDirectoryKey,
+    uid: ExplorerDirectoryKey,
+    xdg_data: ExplorerDirectoryKey,
+    home: ExplorerDirectoryKey,
+    output: *mut u16,
+    capacity: usize,
+) -> usize {
+    let (Ok(runtime), Ok(uid), Ok(xdg_data), Ok(home)) = (
+        unsafe { runtime.units() },
+        unsafe { uid.units() },
+        unsafe { xdg_data.units() },
+        unsafe { home.units() },
+    ) else {
+        return usize::MAX;
+    };
+    let Some(path) = facade_path(kind, runtime, uid, xdg_data, home) else {
+        return usize::MAX;
+    };
+    if capacity < path.len() || (output.is_null() && !path.is_empty()) {
+        return path.len();
+    }
+    if !path.is_empty() {
+        // SAFETY: caller promises an output range of `capacity` writable units.
+        unsafe { std::ptr::copy_nonoverlapping(path.as_ptr(), output, path.len()) };
+    }
+    path.len()
+}
+
 #[derive(Default)]
 pub struct Actions {
     appimage: bool,
@@ -464,6 +549,31 @@ pub extern "C" fn explorer_facade_drop_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facade_paths_match_qt_file_path_joining_and_xdg_fallback() {
+        assert_eq!(
+            facade_path(0, &u16s("/run/user/1000/"), &[], &[], &[]).unwrap(),
+            u16s("/run/user/1000/gvfs")
+        );
+        assert_eq!(
+            facade_path(0, &[], &u16s("1000"), &[], &[]).unwrap(),
+            u16s("/run/user/1000/gvfs")
+        );
+        assert_eq!(
+            facade_path(1, &[], &[], &u16s("relative"), &u16s("/home/é")).unwrap(),
+            u16s("/home/é/.local/share/Trash/files")
+        );
+        assert_eq!(
+            facade_path(1, &[], &[], &[], &[]).unwrap(),
+            u16s("./.local/share/Trash/files")
+        );
+        assert_eq!(
+            facade_path(2, &[], &[], &u16s("/data/"), &[]).unwrap(),
+            u16s("/data/Trash/info")
+        );
+        assert!(facade_path(3, &[], &[], &[], &[]).is_none());
+    }
 
     #[test]
     fn facade_actions_follow_service_starts_and_matching_completions() {

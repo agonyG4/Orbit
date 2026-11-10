@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 #include "controllers/archive_controller.h"
@@ -65,11 +66,21 @@ ExplorerFacadeCounts metricsCounts(const T &value)
             value.scannedEntryCount};
 }
 
-QString trashDataHome(const QString &home)
+QString facadePath(uint8_t kind, const QString &runtime, const QString &uid,
+                   const QString &xdgData, const QString &home)
 {
-    const auto xdg = qEnvironmentVariable("XDG_DATA_HOME");
-    return explorer_facade_trash_uses_xdg(nativeString(xdg))
-        ? xdg : QDir(home).filePath(QStringLiteral(".local/share"));
+    const auto runtimeKey = nativeString(runtime);
+    const auto uidKey = nativeString(uid);
+    const auto xdgKey = nativeString(xdgData);
+    const auto homeKey = nativeString(home);
+    const size_t length = explorer_facade_path(kind, runtimeKey, uidKey, xdgKey, homeKey, nullptr, 0);
+    if (length == std::numeric_limits<size_t>::max())
+        return {};
+    QString path(qsizetype(length), Qt::Uninitialized);
+    if (explorer_facade_path(kind, runtimeKey, uidKey, xdgKey, homeKey,
+                             reinterpret_cast<uint16_t *>(path.data()), length) != length)
+        return {};
+    return path;
 }
 
 } // namespace
@@ -609,21 +620,17 @@ QString AppStateFacade::directoryMetricsError() const
 
 QString AppStateFacade::networkRootPath() const
 {
-    const QString runtimeDirectory = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    return QDir(runtimeDirectory.isEmpty()
-                    ? QStringLiteral("/run/user/%1").arg(qEnvironmentVariable("UID"))
-                    : runtimeDirectory)
-        .filePath(QStringLiteral("gvfs"));
+    return facadePath(0, qEnvironmentVariable("XDG_RUNTIME_DIR"), qEnvironmentVariable("UID"), {}, {});
 }
 
 QString AppStateFacade::trashFilesPath() const
 {
-    return QDir(trashDataHome(homePath())).filePath(QStringLiteral("Trash/files"));
+    return facadePath(1, {}, {}, qEnvironmentVariable("XDG_DATA_HOME"), homePath());
 }
 
 QString AppStateFacade::trashInfoPath() const
 {
-    return QDir(trashDataHome(homePath())).filePath(QStringLiteral("Trash/info"));
+    return facadePath(2, {}, {}, qEnvironmentVariable("XDG_DATA_HOME"), homePath());
 }
 
 QString AppStateFacade::trashVirtualPath() const

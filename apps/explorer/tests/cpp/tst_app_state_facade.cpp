@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <QJsonDocument>
+#include <QDir>
 #include <QFile>
 #include <QRegularExpression>
 #include <QScopeGuard>
@@ -49,6 +50,7 @@ private slots:
     void exposesTransactionalFavoriteModel();
     void exposesCoreQmlContract();
     void locksPublicQmlContract();
+    void facadePathsMatchQtPathJoining();
     void routesAndPersistsFolderPreparationMode();
     void exposesResolverAndDialogCompatibility();
     void writesPortalResultUsingConfiguredPaths();
@@ -75,6 +77,50 @@ private slots:
     void reportsDirectoryMetricsStartFailureImmediately();
     void reentrantMetricsStartKeepsNewerRequest();
 };
+
+void AppStateFacadeTest::facadePathsMatchQtPathJoining()
+{
+    const auto key = [](const QString &value) -> ExplorerDirectoryKey {
+        return {value.utf16(), size_t(value.size())};
+    };
+    const auto path = [&](uint8_t kind, const QString &runtime, const QString &uid,
+                          const QString &xdg, const QString &home) {
+        const auto runtimeKey = key(runtime);
+        const auto uidKey = key(uid);
+        const auto xdgKey = key(xdg);
+        const auto homeKey = key(home);
+        const size_t length = explorer_facade_path(kind, runtimeKey, uidKey, xdgKey, homeKey, nullptr, 0);
+        QString result(qsizetype(length), Qt::Uninitialized);
+        if (explorer_facade_path(kind, runtimeKey, uidKey, xdgKey, homeKey,
+                                 reinterpret_cast<uint16_t *>(result.data()), length) != length)
+            qFatal("facade path size changed while writing its output");
+        return result;
+    };
+
+    for (const QString &base : {QString(), QStringLiteral("/"), QStringLiteral("/run//user/"),
+                                QStringLiteral("relative"), QStringLiteral("."), QStringLiteral(".."),
+                                QStringLiteral("/home/../x")}) {
+        if (base.isEmpty())
+            continue; // An empty runtime path selects the specified UID fallback.
+        QCOMPARE(path(0, base, {}, {}, {}), QDir(base).filePath(QStringLiteral("gvfs")));
+    }
+    QCOMPARE(path(0, {}, QStringLiteral("1000"), {}, {}),
+             QDir(QStringLiteral("/run/user/1000")).filePath(QStringLiteral("gvfs")));
+
+    for (const QString &home : {QString(), QStringLiteral("/"), QStringLiteral("/home//user/"),
+                                QStringLiteral("relative"), QStringLiteral("."), QStringLiteral(".."),
+                                QStringLiteral("/home/../x")}) {
+        const auto dataHome = QDir(home).filePath(QStringLiteral(".local/share"));
+        QCOMPARE(path(1, {}, {}, QStringLiteral("relative-xdg"), home),
+                 QDir(dataHome).filePath(QStringLiteral("Trash/files")));
+    }
+    const QString xdg = QStringLiteral("/data//user/");
+    QCOMPARE(path(2, {}, {}, xdg, {}), QDir(xdg).filePath(QStringLiteral("Trash/info")));
+
+    QString invalidUtf16;
+    invalidUtf16.append(QChar(0xd800));
+    QCOMPARE(path(0, invalidUtf16, {}, {}, {}), QDir(invalidUtf16).filePath(QStringLiteral("gvfs")));
+}
 
 struct FacadeFixture
 {

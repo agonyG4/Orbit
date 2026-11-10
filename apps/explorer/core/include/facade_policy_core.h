@@ -56,6 +56,9 @@ bool explorer_facade_metrics_update(ExplorerFacadeMetrics *state, uint64_t id, b
                                     ExplorerDirectoryKey error);
 bool explorer_facade_metrics_failed(ExplorerFacadeMetrics *state, uint64_t id, ExplorerDirectoryKey error);
 bool explorer_facade_trash_uses_xdg(ExplorerDirectoryKey path);
+size_t explorer_facade_path(uint8_t kind, ExplorerDirectoryKey runtime, ExplorerDirectoryKey uid,
+                            ExplorerDirectoryKey xdg_data, ExplorerDirectoryKey home,
+                            uint16_t *output, size_t capacity);
 bool explorer_facade_is_trash(ExplorerDirectoryKey path, ExplorerDirectoryKey files);
 bool explorer_facade_is_virtual_trash(ExplorerDirectoryKey path);
 uint8_t explorer_facade_trash_completion(const uint8_t *data, size_t len);
