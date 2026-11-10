@@ -5,6 +5,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QtConcurrent/QtConcurrentRun>
@@ -103,18 +104,18 @@ ThumbnailPreparationController::~ThumbnailPreparationController()
 }
 void ThumbnailPreparationController::schedule()
 {
-    if (m_enabled && !m_timer.isActive())
+    const auto delay = explorer_thumbnail_work_delay(m_work.get(), m_options.batchDelayMs);
+    if (delay > 0 && !m_timer.isActive())
     {
-        m_timer.start(qMax(10, m_options.batchDelayMs));
+        m_timer.start(delay);
     }
 }
 void ThumbnailPreparationController::setEnabled(bool enabled)
 {
-    if (m_enabled == enabled)
+    if (!explorer_thumbnail_work_set_enabled(m_work.get(), enabled))
     {
         return;
     }
-    m_enabled = enabled;
     if (!enabled)
     {
         m_timer.stop();
@@ -132,19 +133,19 @@ void ThumbnailPreparationController::setEnabled(bool enabled)
 }
 void ThumbnailPreparationController::setForegroundBusy(bool busy)
 {
-    if (m_foregroundBusy == busy)
+    if (!explorer_thumbnail_work_set_foreground_busy(m_work.get(), busy))
     {
         return;
     }
-    m_foregroundBusy = busy;
     noteActivity();
 }
 void ThumbnailPreparationController::noteActivity()
 {
     m_activity.restart();
-    if (m_enabled)
+    const auto delay = explorer_thumbnail_work_delay(m_work.get(), m_options.idleMs);
+    if (delay > 0)
     {
-        m_timer.start(qMax(10, m_options.idleMs));
+        m_timer.start(delay);
     }
 }
 void ThumbnailPreparationController::observeFolder(const QString &path, bool eligible)
@@ -208,14 +209,10 @@ QString ThumbnailPreparationController::folderMode(const QString &path) const
 }
 void ThumbnailPreparationController::tick()
 {
-    if (!m_enabled)
-    {
-        return;
-    }
     schedule();
-    if (!explorer_thumbnail_background_ready(
-            m_enabled, m_foregroundBusy, m_foreground && m_foreground->hasPendingWork(),
-            m_activity.elapsed(), m_options.idleMs, m_request != 0, m_scanning))
+    if (!explorer_thumbnail_work_ready(
+            m_work.get(), m_foreground && m_foreground->hasPendingWork(), m_activity.elapsed(),
+            m_options.idleMs, m_scanning))
     {
         return;
     }
@@ -243,7 +240,13 @@ void ThumbnailPreparationController::tick()
         m_candidates.remove(0, qsizetype(plan.consumed));
         if (request.arguments.size() > 1)
         {
-            m_request = m_client->utility(request);
+            if (!explorer_thumbnail_work_start_request(m_work.get()))
+                return;
+            QPointer<ThumbnailPreparationController> guard(this);
+            const auto id = m_client->utility(request);
+            if (!guard)
+                return;
+            explorer_thumbnail_work_bind_request(m_work.get(), id);
         }
         return;
     }
@@ -274,7 +277,7 @@ void ThumbnailPreparationController::scanFinished()
 {
     m_scanning = false;
     const auto result = m_scan.result();
-    if (!explorer_thumbnail_scan_accept(m_enabled, !m_cancelled || m_cancelled->load()))
+    if (!explorer_thumbnail_work_accept_scan(m_work.get(), !m_cancelled || m_cancelled->load()))
     {
         schedule();
         return;
@@ -287,12 +290,8 @@ void ThumbnailPreparationController::scanFinished()
 }
 void ThumbnailPreparationController::finishRequest(BackendRequestId id)
 {
-    if (m_request != id || id == 0)
-    {
-        return;
-    }
-    m_request = 0;
-    schedule();
+    if (explorer_thumbnail_work_finish_request(m_work.get(), id))
+        schedule();
 }
 ThumbnailPreparationController::ScanResult
 ThumbnailPreparationController::scanRoot(const QString &root,

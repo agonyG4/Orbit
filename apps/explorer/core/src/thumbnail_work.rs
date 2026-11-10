@@ -258,6 +258,182 @@ pub struct ThumbnailFolders {
     scans: HashMap<Vec<u16>, (i64, i32)>,
 }
 
+/// Background preparation lifecycle decisions shared with the Qt adapter.
+#[derive(Default)]
+pub struct ThumbnailPreparationWork {
+    enabled: bool,
+    foreground_busy: bool,
+    request: u64,
+    request_pending: bool,
+}
+
+impl ThumbnailPreparationWork {
+    fn set_enabled(&mut self, enabled: bool) -> bool {
+        if self.enabled == enabled {
+            return false;
+        }
+        self.enabled = enabled;
+        true
+    }
+
+    fn set_foreground_busy(&mut self, busy: bool) -> bool {
+        if self.foreground_busy == busy {
+            return false;
+        }
+        self.foreground_busy = busy;
+        true
+    }
+
+    fn ready(
+        &self,
+        foreground_pending: bool,
+        idle_elapsed_ms: i64,
+        idle_required_ms: i64,
+        scan_running: bool,
+    ) -> bool {
+        self.enabled
+            && !self.foreground_busy
+            && !foreground_pending
+            && idle_elapsed_ms >= idle_required_ms
+            && !self.request_pending
+            && !scan_running
+    }
+
+    fn finish_request(&mut self, request: u64) -> bool {
+        if request == 0 || !self.request_pending || self.request != request {
+            return false;
+        }
+        self.request = 0;
+        self.request_pending = false;
+        true
+    }
+
+    fn begin_request(&mut self) -> bool {
+        if self.request_pending {
+            return false;
+        }
+        self.request_pending = true;
+        self.request = 0;
+        true
+    }
+
+    fn bind_request(&mut self, request: u64) {
+        if !self.request_pending {
+            return;
+        }
+        if request == 0 {
+            self.request_pending = false;
+        } else {
+            self.request = request;
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_thumbnail_work_new() -> *mut ThumbnailPreparationWork {
+    Box::into_raw(Box::default())
+}
+
+/// # Safety
+/// Consume a live handle exactly once, or pass null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_free(state: *mut ThumbnailPreparationWork) {
+    if !state.is_null() {
+        drop(unsafe { Box::from_raw(state) });
+    }
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_set_enabled(
+    state: &mut ThumbnailPreparationWork,
+    enabled: bool,
+) -> bool {
+    state.set_enabled(enabled)
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_set_foreground_busy(
+    state: &mut ThumbnailPreparationWork,
+    busy: bool,
+) -> bool {
+    state.set_foreground_busy(busy)
+}
+
+/// # Safety
+/// State must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_delay(
+    state: *const ThumbnailPreparationWork,
+    requested_ms: i32,
+) -> i32 {
+    if unsafe { &*state }.enabled {
+        requested_ms.max(10)
+    } else {
+        0
+    }
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_ready(
+    state: *const ThumbnailPreparationWork,
+    foreground_pending: bool,
+    idle_elapsed_ms: i64,
+    idle_required_ms: i64,
+    scan_running: bool,
+) -> bool {
+    unsafe { &*state }.ready(
+        foreground_pending,
+        idle_elapsed_ms,
+        idle_required_ms,
+        scan_running,
+    )
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_start_request(
+    state: &mut ThumbnailPreparationWork,
+) -> bool {
+    state.begin_request()
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_bind_request(
+    state: &mut ThumbnailPreparationWork,
+    request: u64,
+) {
+    state.bind_request(request);
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_finish_request(
+    state: &mut ThumbnailPreparationWork,
+    request: u64,
+) -> bool {
+    state.finish_request(request)
+}
+
+/// # Safety
+/// State must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_accept_scan(
+    state: *const ThumbnailPreparationWork,
+    cancelled: bool,
+) -> bool {
+    unsafe { &*state }.enabled && !cancelled
+}
+
 impl ThumbnailFolders {
     fn observe(&mut self, path: &[u16], dwell_ms: i32) -> i32 {
         if path.is_empty() {
@@ -633,24 +809,6 @@ pub extern "C" fn explorer_thumbnail_preview_allowed(
     !remote && !directory && !broken
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn explorer_thumbnail_background_ready(
-    enabled: bool,
-    foreground_busy: bool,
-    foreground_pending: bool,
-    idle_elapsed_ms: i64,
-    idle_required_ms: i64,
-    request_pending: bool,
-    scan_running: bool,
-) -> bool {
-    enabled
-        && !foreground_busy
-        && !foreground_pending
-        && idle_elapsed_ms >= idle_required_ms
-        && !request_pending
-        && !scan_running
-}
-
 /// Returns 1 to queue a file, 2 to traverse a directory, and 0 to skip it.
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_thumbnail_scan_entry(
@@ -671,11 +829,6 @@ pub extern "C" fn explorer_thumbnail_scan_entry(
     } else {
         0
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn explorer_thumbnail_scan_accept(enabled: bool, cancelled: bool) -> bool {
-    enabled && !cancelled
 }
 
 fn scan_rescan_deadline(now: i64, rescan_ms: i32) -> i64 {
@@ -713,6 +866,43 @@ pub extern "C" fn explorer_thumbnail_cache_admit(cost: i64, budget: i64) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preparation_work_gates_foreground_idle_scan_and_request_lifecycle() {
+        let mut work = ThumbnailPreparationWork::default();
+        assert!(!work.ready(false, 100, 100, false));
+        assert!(work.set_enabled(true));
+        assert!(work.ready(false, 100, 100, false));
+        assert!(!work.ready(true, 100, 100, false));
+        assert!(!work.ready(false, 99, 100, false));
+        assert!(!work.ready(false, 100, 100, true));
+        assert!(work.set_foreground_busy(true));
+        assert!(!work.ready(false, 100, 100, false));
+        assert!(work.set_foreground_busy(false));
+        assert!(work.begin_request());
+        work.bind_request(7);
+        assert!(!work.ready(false, 100, 100, false));
+        assert!(!work.finish_request(6));
+        assert!(!work.ready(false, 100, 100, false));
+        assert!(work.finish_request(7));
+        assert!(work.ready(false, 100, 100, false));
+        assert!(work.set_enabled(false));
+        assert!(!work.ready(false, 100, 100, false));
+    }
+
+    #[test]
+    fn preparation_work_ignores_zero_and_duplicate_request_starts() {
+        let mut work = ThumbnailPreparationWork::default();
+        assert!(work.set_enabled(true));
+        assert!(work.begin_request());
+        work.bind_request(0);
+        assert!(work.ready(false, 100, 100, false));
+        assert!(work.begin_request());
+        work.bind_request(12);
+        assert!(!work.begin_request());
+        assert!(!work.finish_request(13));
+        assert!(work.finish_request(12));
+    }
 
     #[test]
     fn scan_keeps_breadth_first_order_and_excludes_the_thumbnail_cache() {

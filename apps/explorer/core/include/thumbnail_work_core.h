@@ -98,9 +98,19 @@ void explorer_thumbnail_refresh_plan(const ExplorerThumbnailRefreshRow *previous
                                       uint16_t (*tier)(void *, bool, size_t),
                                       bool (*cached)(void *, size_t), size_t *output);
 bool explorer_thumbnail_preview_allowed(bool remote, bool directory, bool broken);
-bool explorer_thumbnail_background_ready(bool enabled, bool foreground_busy, bool foreground_pending,
-                                         int64_t idle_elapsed_ms, int64_t idle_required_ms,
-                                         bool request_pending, bool scan_running);
+typedef struct ThumbnailPreparationWork ThumbnailPreparationWork;
+ThumbnailPreparationWork *explorer_thumbnail_work_new(void);
+void explorer_thumbnail_work_free(ThumbnailPreparationWork *state);
+bool explorer_thumbnail_work_set_enabled(ThumbnailPreparationWork *state, bool enabled);
+bool explorer_thumbnail_work_set_foreground_busy(ThumbnailPreparationWork *state, bool busy);
+int32_t explorer_thumbnail_work_delay(const ThumbnailPreparationWork *state, int32_t requested_ms);
+bool explorer_thumbnail_work_ready(const ThumbnailPreparationWork *state, bool foreground_pending,
+                                   int64_t idle_elapsed_ms, int64_t idle_required_ms,
+                                   bool scan_running);
+bool explorer_thumbnail_work_start_request(ThumbnailPreparationWork *state);
+void explorer_thumbnail_work_bind_request(ThumbnailPreparationWork *state, uint64_t request);
+bool explorer_thumbnail_work_finish_request(ThumbnailPreparationWork *state, uint64_t request);
+bool explorer_thumbnail_work_accept_scan(const ThumbnailPreparationWork *state, bool cancelled);
 enum ExplorerThumbnailScanAction {
     ExplorerThumbnailScanSkip = 0,
     ExplorerThumbnailScanQueueFile = 1,
@@ -108,7 +118,6 @@ enum ExplorerThumbnailScanAction {
 };
 uint8_t explorer_thumbnail_scan_entry(bool directory, bool file, bool readable, bool symlink,
                                       bool supported, bool prepared);
-bool explorer_thumbnail_scan_accept(bool enabled, bool cancelled);
 ExplorerBackendBuffer *explorer_thumbnail_decoded_key(ExplorerCoreString url, int64_t bytes,
                                                        int64_t modified, int32_t width, int32_t height);
 int32_t explorer_thumbnail_cache_budget(int32_t kib);

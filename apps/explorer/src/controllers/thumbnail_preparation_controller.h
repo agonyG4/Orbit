@@ -64,11 +64,10 @@ class ThumbnailPreparationController final : public QObject
     QFutureWatcher<ScanResult> m_scan;
     std::shared_ptr<std::atomic_bool> m_cancelled;
     QVector<Candidate> m_candidates;
+    std::unique_ptr<ThumbnailPreparationWork, decltype(&explorer_thumbnail_work_free)> m_work{
+        explorer_thumbnail_work_new(), &explorer_thumbnail_work_free};
     std::unique_ptr<ThumbnailFolders, decltype(&explorer_thumbnail_folders_free)> m_folders{
         explorer_thumbnail_folders_new(), &explorer_thumbnail_folders_free};
-    BackendRequestId m_request = 0;
     bool m_scanning = false;
-    bool m_enabled = false;
-    bool m_foregroundBusy = false;
 };
 } // namespace Astrea::Explorer::Native::Backend
