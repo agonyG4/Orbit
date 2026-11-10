@@ -2,7 +2,6 @@
 
 #include <utility>
 
-#include <QDateTime>
 #include <QPointer>
 
 namespace Astrea::Explorer::Native::Backend {
@@ -66,10 +65,8 @@ void RecentController::recordAccess(const DirectoryEntry &entry)
     }
     RecentRecord record;
     record.entry = entry;
-    record.lastAccessed = QDateTime::currentMSecsSinceEpoch();
-    record.entry.lastAccessed = record.lastAccessed;
-    record.entry.fileModified = QDateTime::fromMSecsSinceEpoch(record.lastAccessed);
-    record.source = QStringLiteral("finder");
+    // RecentStore/Rust owns access source and timestamp normalization. Keep
+    // this controller at the Qt-to-domain handoff boundary.
     m_store->recordAccess(record);
 }
 

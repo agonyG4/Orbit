@@ -1,7 +1,63 @@
 //! Launch command construction and provider selection.
 use crate::backend_protocol::{Arguments, array, owned, strings};
 use crate::{ExplorerCoreString, ExplorerCoreStringList};
-use std::{ptr, str};
+use std::{collections::HashSet, ptr, str};
+
+#[derive(Default)]
+struct WallpaperRequests {
+    next_id: u64,
+    active: HashSet<u64>,
+}
+
+impl WallpaperRequests {
+    fn begin(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        self.active.insert(id);
+        id
+    }
+
+    fn terminal(
+        &mut self,
+        id: u64,
+        normal_exit: bool,
+        exit_code: i32,
+        has_error_text: bool,
+    ) -> ExplorerWallpaperTerminal {
+        if !self.active.remove(&id) {
+            return ExplorerWallpaperTerminal {
+                accepted: false,
+                ok: false,
+                error_kind: 0,
+            };
+        }
+        let ok = explorer_wallpaper_exit(normal_exit, exit_code);
+        let error_kind = if ok {
+            0
+        } else if has_error_text {
+            1
+        } else {
+            2
+        };
+        ExplorerWallpaperTerminal {
+            accepted: true,
+            ok,
+            error_kind,
+        }
+    }
+}
+
+#[repr(C)]
+pub struct ExplorerWallpaperRequests(WallpaperRequests);
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ExplorerWallpaperTerminal {
+    pub accepted: bool,
+    pub ok: bool,
+    /// 0 = no error, 1 = use the supplied stderr/process error, 2 = fallback text.
+    pub error_kind: u8,
+}
 
 fn arguments(kind: u8, path: &str, files: &[&str], urls: &[&str]) -> Option<Arguments> {
     let flag = match kind {
@@ -89,6 +145,65 @@ pub extern "C" fn explorer_wallpaper_exit(normal: bool, code: i32) -> bool {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn explorer_wallpaper_requests_new() -> *mut ExplorerWallpaperRequests {
+    Box::into_raw(Box::new(ExplorerWallpaperRequests(WallpaperRequests {
+        next_id: 1,
+        active: HashSet::new(),
+    })))
+}
+
+/// # Safety
+/// `state` must be a pointer returned by `explorer_wallpaper_requests_new`, used only on its owning thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_wallpaper_requests_free(state: *mut ExplorerWallpaperRequests) {
+    if !state.is_null() {
+        drop(unsafe { Box::from_raw(state) });
+    }
+}
+
+/// # Safety
+/// `state` must be a live request state returned by `explorer_wallpaper_requests_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_wallpaper_request_begin(
+    state: *mut ExplorerWallpaperRequests,
+) -> u64 {
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return 0;
+    };
+    state.0.begin()
+}
+
+/// # Safety
+/// `state` must be a live request state; serialized calls on its owning thread are required.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_wallpaper_request_terminal(
+    state: *mut ExplorerWallpaperRequests,
+    id: u64,
+    normal_exit: bool,
+    exit_code: i32,
+    has_error_text: bool,
+) -> ExplorerWallpaperTerminal {
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return ExplorerWallpaperTerminal {
+            accepted: false,
+            ok: false,
+            error_kind: 0,
+        };
+    };
+    state.0.terminal(id, normal_exit, exit_code, has_error_text)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_wallpaper_unavailable_error() -> ExplorerCoreString {
+    crate::backend_protocol::view(b"no supported wallpaper command is installed")
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_wallpaper_failure_error() -> ExplorerCoreString {
+    crate::backend_protocol::view(b"wallpaper command failed")
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn explorer_launch_error(valid: bool, missing: bool) -> ExplorerCoreString {
     crate::backend_protocol::view(if !valid {
         b"invalid_launch_spec"
@@ -124,5 +239,38 @@ mod tests {
             ]
         );
         assert!(arguments(4, "app.desktop", &[""], &[]).is_none());
+    }
+
+    #[test]
+    fn wallpaper_request_ids_are_unique_and_terminal_is_published_once() {
+        let mut requests = WallpaperRequests {
+            next_id: 1,
+            active: HashSet::new(),
+        };
+        let first = requests.begin();
+        let second = requests.begin();
+        assert_ne!(first, second);
+        assert!(requests.terminal(first, true, 0, false).accepted);
+        assert!(!requests.terminal(first, true, 0, false).accepted);
+        assert!(requests.active.contains(&second));
+    }
+
+    #[test]
+    fn wallpaper_terminal_selects_error_fallback_and_success_policy() {
+        let mut requests = WallpaperRequests {
+            next_id: 1,
+            active: HashSet::new(),
+        };
+        let success = requests.begin();
+        let stderr_failure = requests.begin();
+        let fallback_failure = requests.begin();
+        assert_eq!(requests.terminal(success, true, 0, false).error_kind, 0);
+        assert_eq!(
+            requests.terminal(stderr_failure, true, 1, true).error_kind,
+            1
+        );
+        let result = requests.terminal(fallback_failure, false, 0, false);
+        assert!(!result.ok);
+        assert_eq!(result.error_kind, 2);
     }
 }

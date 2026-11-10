@@ -8,6 +8,7 @@ pub struct Portal {
     active: bool,
     multiple: bool,
     directory_only: bool,
+    selected_paths: Vec<Vec<u16>>,
 }
 
 #[repr(C)]
@@ -27,21 +28,22 @@ fn decision(reason: &'static str, accepted_count: usize) -> PortalDecision {
 }
 
 impl Portal {
-    fn accept(
-        &mut self,
-        count: usize,
-        mut is_directory: impl FnMut(usize) -> bool,
-    ) -> PortalDecision {
+    fn accept(&mut self, mut is_directory: impl FnMut(usize) -> bool) -> PortalDecision {
         if !self.active {
             return decision("", 0);
         }
         self.active = false;
-        let count = if self.multiple { count } else { count.min(1) };
+        let count = if self.multiple {
+            self.selected_paths.len()
+        } else {
+            self.selected_paths.len().min(1)
+        };
         if count == 0 {
             decision("selection_required", 0)
         } else if self.directory_only && !(0..count).all(&mut is_directory) {
             decision("directory_required", 0)
         } else {
+            self.selected_paths.truncate(count);
             decision("accepted", count)
         }
     }
@@ -73,7 +75,78 @@ pub unsafe extern "C" fn explorer_portal_begin(
         active: true,
         multiple,
         directory_only,
+        selected_paths: Vec::new(),
     };
+}
+
+pub type SelectionItem =
+    unsafe extern "C" fn(*mut c_void, usize, *mut *const u16, *mut usize) -> bool;
+
+/// # Safety
+/// Portal and callback context must be live for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_portal_set_selection(
+    portal: *mut Portal,
+    count: usize,
+    item: Option<SelectionItem>,
+    context: *mut c_void,
+) -> bool {
+    let portal = unsafe { &mut *portal };
+    if !portal.active {
+        return false;
+    }
+    let Some(item) = item else {
+        return false;
+    };
+    let mut paths = Vec::with_capacity(count);
+    for index in 0..count {
+        let mut data = std::ptr::null();
+        let mut len = 0;
+        if !unsafe { item(context, index, &mut data, &mut len) }
+            || len > (isize::MAX as usize) / std::mem::size_of::<u16>()
+            || (data.is_null() && len != 0)
+        {
+            return false;
+        }
+        let path = if len == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(data, len) }.to_vec()
+        };
+        paths.push(path);
+    }
+    if portal.selected_paths == paths {
+        return false;
+    }
+    portal.selected_paths = paths;
+    true
+}
+
+#[repr(C)]
+pub struct PortalUtf16String {
+    data: *const u16,
+    len: usize,
+}
+
+/// # Safety
+/// Portal must be live. The returned slice borrows it until its next mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_portal_selected_count(portal: *const Portal) -> usize {
+    unsafe { &*portal }.selected_paths.len()
+}
+
+/// # Safety
+/// Portal must be live and index must be below selected_count.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_portal_selected_path(
+    portal: *const Portal,
+    index: usize,
+) -> PortalUtf16String {
+    let path = &unsafe { &*portal }.selected_paths[index];
+    PortalUtf16String {
+        data: path.as_ptr(),
+        len: path.len(),
+    }
 }
 
 /// # Safety
@@ -89,13 +162,11 @@ pub unsafe extern "C" fn explorer_portal_active(portal: *const Portal) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_portal_accept(
     portal: *mut Portal,
-    count: usize,
     probe: Option<Probe>,
     context: *mut c_void,
 ) -> PortalDecision {
-    unsafe { &mut *portal }.accept(count, |index| {
-        probe.is_some_and(|probe| unsafe { probe(context, index) })
-    })
+    unsafe { &mut *portal }
+        .accept(|index| probe.is_some_and(|probe| unsafe { probe(context, index) }))
 }
 
 /// # Safety
@@ -187,6 +258,52 @@ pub unsafe extern "C" fn explorer_portal_startup_view(
 mod tests {
     use super::*;
 
+    unsafe extern "C" fn selection_item(
+        context: *mut c_void,
+        index: usize,
+        data: *mut *const u16,
+        len: *mut usize,
+    ) -> bool {
+        let items = unsafe { &*(context as *const Vec<Vec<u16>>) };
+        let Some(item) = items.get(index) else {
+            return false;
+        };
+        unsafe {
+            *data = item.as_ptr();
+            *len = item.len();
+        }
+        true
+    }
+
+    #[test]
+    fn ffi_selection_reports_changes_and_preserves_utf16_items() {
+        let mut portal = Portal {
+            active: true,
+            ..Portal::default()
+        };
+        let first = vec![vec![0xd800], vec![97], vec![97]];
+        let changed = unsafe {
+            explorer_portal_set_selection(
+                &mut portal,
+                first.len(),
+                Some(selection_item),
+                (&first as *const Vec<Vec<u16>>).cast_mut().cast(),
+            )
+        };
+        assert!(changed);
+        assert_eq!(portal.selected_paths, first);
+
+        let same = unsafe {
+            explorer_portal_set_selection(
+                &mut portal,
+                first.len(),
+                Some(selection_item),
+                (&first as *const Vec<Vec<u16>>).cast_mut().cast(),
+            )
+        };
+        assert!(!same);
+    }
+
     #[test]
     fn startup_distinguishes_absent_and_explicit_empty_start_folder() {
         let options = PortalStartupOptions::parse(
@@ -201,5 +318,43 @@ mod tests {
         assert_eq!(defaults.mode, "open_file");
         assert_eq!(defaults.start_folder, None);
         assert!(!defaults.multiple);
+    }
+
+    #[test]
+    fn selection_compares_exact_utf16_order_and_duplicates() {
+        let mut portal = Portal {
+            active: true,
+            ..Portal::default()
+        };
+        portal.selected_paths = vec![vec![0xd800], vec![b'a' as u16], vec![b'a' as u16]];
+        assert_eq!(portal.selected_paths, [vec![0xd800], vec![97], vec![97]]);
+        assert_ne!(portal.selected_paths, [vec![97], vec![0xd800], vec![97]]);
+    }
+
+    #[test]
+    fn accept_keeps_only_first_path_in_single_selection_mode() {
+        let mut portal = Portal {
+            active: true,
+            multiple: false,
+            selected_paths: vec![vec![1], vec![2]],
+            ..Portal::default()
+        };
+        let result = portal.accept(|_| false);
+        assert_eq!(result.accepted_count, 1);
+        assert_eq!(portal.selected_paths, [vec![1]]);
+    }
+
+    #[test]
+    fn failed_directory_probe_does_not_trim_selection() {
+        let mut portal = Portal {
+            active: true,
+            multiple: false,
+            directory_only: true,
+            selected_paths: vec![vec![1], vec![2]],
+        };
+        let result = portal.accept(|_| false);
+        assert_eq!(result.accepted_count, 0);
+        assert!(!portal.active);
+        assert_eq!(portal.selected_paths, [vec![1], vec![2]]);
     }
 }

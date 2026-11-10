@@ -13,6 +13,7 @@ class PortalControllerTest final : public QObject
 
 private slots:
     void acceptsExactlyOnce();
+    void selectionEqualityPreservesExactUtf16AndOrder();
     void singleFolderSelectionChecksOnlyFirstPath();
     void multipleFolderSelectionRejectsFile();
     void timeoutDoesNotPreventNextRequest();
@@ -32,6 +33,33 @@ void PortalControllerTest::acceptsExactlyOnce()
     const PortalResult result = completedSpy.takeFirst().at(0).value<PortalResult>();
     QCOMPARE(result.accepted, true);
     QCOMPARE(result.paths, QStringList({QStringLiteral("/tmp/file.txt")}));
+}
+
+void PortalControllerTest::selectionEqualityPreservesExactUtf16AndOrder()
+{
+    QString exact;
+    exact.resize(2);
+    exact[0] = QChar(0xfeff);
+    exact[1] = QChar(0xd800);
+    const QStringList paths{exact, QStringLiteral("duplicate"), QStringLiteral("duplicate")};
+
+    PortalController controller;
+    QSignalSpy changedSpy(&controller, &PortalController::selectedPathsChanged);
+    controller.begin({});
+    changedSpy.clear();
+    controller.setSelectedPaths(paths);
+    QCOMPARE(changedSpy.count(), 1);
+    QCOMPARE(controller.selectedPaths(), paths);
+    QCOMPARE(controller.selectedPaths().first().at(0).unicode(), ushort(0xfeff));
+    QCOMPARE(controller.selectedPaths().first().at(1).unicode(), ushort(0xd800));
+
+    controller.setSelectedPaths(paths);
+    QCOMPARE(changedSpy.count(), 1);
+
+    QStringList reordered{paths.at(1), paths.at(0), paths.at(2)};
+    controller.setSelectedPaths(reordered);
+    QCOMPARE(changedSpy.count(), 2);
+    QCOMPARE(controller.selectedPaths(), reordered);
 }
 
 void PortalControllerTest::rejectAndCloseDoNotDuplicateTerminalResult()

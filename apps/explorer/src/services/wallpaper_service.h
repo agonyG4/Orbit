@@ -3,6 +3,8 @@
 #include <QHash>
 #include <QProcess>
 
+#include "launch_policy_core.h"
+
 namespace Astrea::Explorer::Native::Services {
 
 class WallpaperService final : public QObject
@@ -11,6 +13,7 @@ class WallpaperService final : public QObject
 
 public:
     explicit WallpaperService(QObject *parent = nullptr);
+    ~WallpaperService() override;
     quint64 apply(const QString &path);
 
 signals:
@@ -23,7 +26,7 @@ private:
     };
 
     QHash<quint64, ActiveProcess> m_active;
-    quint64 m_nextRequest = 1;
+    ExplorerWallpaperRequests *m_requests = nullptr;
 };
 
 } // namespace Astrea::Explorer::Native::Services

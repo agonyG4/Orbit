@@ -736,6 +736,10 @@ void RecentControllerTest::publishesLatestAsyncLoadAndRecordsImmediately()
     const QVector<DirectoryEntry> current = controller.currentEntries();
     QVERIFY(!current.isEmpty());
     QCOMPARE(current.constFirst().filePath, recordEntry.filePath);
+    QCOMPARE(current.constFirst().recentSource, QStringLiteral("finder"));
+    QVERIFY(current.constFirst().lastAccessed > 0);
+    QCOMPARE(current.constFirst().fileModified.toMSecsSinceEpoch(),
+             current.constFirst().lastAccessed);
 }
 
 QTEST_GUILESS_MAIN(RecentControllerTest)

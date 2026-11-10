@@ -59,6 +59,7 @@ signals:
 
 private:
     void publish(ExplorerPortalDecision decision);
+    void refreshSelectedPaths();
 
     std::unique_ptr<ExplorerPortal, decltype(&explorer_portal_free)> m_portal;
     PortalOptions m_options;

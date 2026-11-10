@@ -3,6 +3,9 @@
 #include <QFileInfo>
 #include <QPointer>
 
+#include <cstdint>
+#include <cstring>
+
 namespace Astrea::Explorer::Native::Backend {
 
 PortalController::PortalController(QObject *parent)
@@ -44,8 +47,8 @@ QStringList PortalController::selectedPaths() const
 void PortalController::begin(const PortalOptions &options)
 {
     m_options = options;
-    m_selectedPaths.clear();
     explorer_portal_begin(m_portal.get(), options.multiple, options.directoryOnly);
+    refreshSelectedPaths();
     const QPointer<PortalController> self(this);
     emit stateChanged();
     if (self)
@@ -54,10 +57,18 @@ void PortalController::begin(const PortalOptions &options)
 
 void PortalController::setSelectedPaths(const QStringList &paths)
 {
-    if (!active() || m_selectedPaths == paths) {
+    const auto item = [](void *context, size_t index, const uint16_t **data, size_t *len) {
+        const auto &values = *static_cast<const QStringList *>(context);
+        const QString &path = values.at(qsizetype(index));
+        *data = reinterpret_cast<const uint16_t *>(path.utf16());
+        *len = size_t(path.size());
+        return true;
+    };
+    if (!explorer_portal_set_selection(m_portal.get(), size_t(paths.size()), item,
+                                       const_cast<QStringList *>(&paths))) {
         return;
     }
-    m_selectedPaths = paths;
+    refreshSelectedPaths();
     emit selectedPathsChanged();
 }
 
@@ -67,8 +78,7 @@ void PortalController::accept()
         const auto &paths = *static_cast<const QStringList *>(context);
         return QFileInfo(paths.at(qsizetype(index))).isDir();
     };
-    publish(explorer_portal_accept(m_portal.get(), size_t(m_selectedPaths.size()),
-                                   isDirectory, &m_selectedPaths));
+    publish(explorer_portal_accept(m_portal.get(), isDirectory, &m_selectedPaths));
 }
 
 void PortalController::reject()
@@ -99,7 +109,7 @@ void PortalController::publish(ExplorerPortalDecision decision)
     PortalResult result;
     result.accepted = decision.accepted_count != 0;
     if (result.accepted) {
-        m_selectedPaths.resize(qsizetype(decision.accepted_count));
+        refreshSelectedPaths();
         result.paths = m_selectedPaths;
     }
     result.reason = QString::fromLatin1(reinterpret_cast<const char *>(decision.reason.data),
@@ -108,6 +118,22 @@ void PortalController::publish(ExplorerPortalDecision decision)
     emit stateChanged();
     if (self)
         emit completed(result);
+}
+
+void PortalController::refreshSelectedPaths()
+{
+    QStringList paths;
+    const size_t count = explorer_portal_selected_count(m_portal.get());
+    paths.reserve(qsizetype(count));
+    for (size_t i = 0; i < count; ++i) {
+        const ExplorerPortalUtf16String path = explorer_portal_selected_path(m_portal.get(), i);
+        QString value;
+        value.resize(qsizetype(path.len));
+        if (path.len != 0)
+            std::memcpy(value.data(), path.data, path.len * sizeof(uint16_t));
+        paths.append(std::move(value));
+    }
+    m_selectedPaths = std::move(paths);
 }
 
 } // namespace Astrea::Explorer::Native::Backend
