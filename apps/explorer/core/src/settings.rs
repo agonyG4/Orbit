@@ -40,6 +40,214 @@ pub struct SettingsChange {
     changed: u32,
 }
 
+enum StoredValue {
+    Text(Vec<u16>),
+    Bool(bool),
+    Number(f64),
+}
+
+pub struct StoredSettings {
+    text: [Vec<u16>; 6],
+    flags: u32,
+    zoom: f64,
+}
+
+const TEXT_KEYS: [&str; 6] = [
+    "currentPath",
+    "viewMode",
+    "sortField",
+    "autoMountDeviceIdsJson",
+    "sidebarFavoritesJson",
+    "sidebarHiddenDefaultFavoritesJson",
+];
+const BOOL_KEYS: [(&str, u32); 6] = [
+    ("showPreview", SHOW_PREVIEW),
+    ("previewsEnabled", PREVIEWS_ENABLED),
+    ("sortAsc", SORT_ASCENDING),
+    ("showHidden", SHOW_HIDDEN),
+    ("foldersFirst", FOLDERS_FIRST),
+    ("groupingEnabled", GROUPING_ENABLED),
+];
+
+fn read_settings(mut read: impl FnMut(&str, u8) -> Option<StoredValue>) -> StoredSettings {
+    let defaults = explorer_settings_defaults();
+    let mut state = StoredSettings {
+        text: [
+            defaults.current_path,
+            defaults.view_mode,
+            defaults.sort_field,
+            defaults.auto_mount,
+            defaults.favorites,
+            defaults.hidden_favorites,
+        ]
+        .map(|value| unsafe { value.units() }.unwrap_or_default().to_vec()),
+        flags: defaults.flags,
+        zoom: defaults.zoom,
+    };
+    for (index, key) in TEXT_KEYS.iter().enumerate() {
+        if let Some(StoredValue::Text(value)) = read(key, 0) {
+            state.text[index] = value;
+        }
+    }
+    for (key, bit) in BOOL_KEYS {
+        if let Some(StoredValue::Bool(value)) = read(key, 1) {
+            if value {
+                state.flags |= bit;
+            } else {
+                state.flags &= !bit;
+            }
+        }
+    }
+    if let Some(StoredValue::Number(value)) = read("zoomLevel", 2) {
+        state.zoom = value;
+    }
+    state
+}
+
+impl StoredSettings {
+    fn view(&self) -> SettingsView {
+        SettingsView {
+            current_path: view(&self.text[0]),
+            view_mode: view(&self.text[1]),
+            sort_field: view(&self.text[2]),
+            auto_mount: view(&self.text[3]),
+            favorites: view(&self.text[4]),
+            hidden_favorites: view(&self.text[5]),
+            zoom: self.zoom,
+            flags: self.flags,
+        }
+    }
+}
+
+type ReadSetting = unsafe extern "C" fn(
+    *mut std::ffi::c_void,
+    *const std::ffi::c_char,
+    u8,
+    *mut ExplorerDirectoryKey,
+    *mut bool,
+    *mut f64,
+) -> bool;
+type WriteSetting = unsafe extern "C" fn(
+    *mut std::ffi::c_void,
+    *const std::ffi::c_char,
+    u8,
+    ExplorerDirectoryKey,
+    bool,
+    f64,
+);
+
+/// # Safety
+/// The callback and its context remain live during this call. String views must
+/// remain readable until the callback is invoked again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_settings_load(
+    context: *mut std::ffi::c_void,
+    read: ReadSetting,
+) -> *mut StoredSettings {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let state = read_settings(|key, kind| {
+            let key = std::ffi::CString::new(key).ok()?;
+            let mut text = view(&[]);
+            let mut boolean = false;
+            let mut number = 0.0;
+            // SAFETY: callback context and output slots are live for the call.
+            if !unsafe {
+                read(
+                    context,
+                    key.as_ptr(),
+                    kind,
+                    &mut text,
+                    &mut boolean,
+                    &mut number,
+                )
+            } {
+                return None;
+            }
+            match kind {
+                0 => Some(StoredValue::Text(unsafe { text.units() }.ok()?.to_vec())),
+                1 => Some(StoredValue::Bool(boolean)),
+                2 => Some(StoredValue::Number(number)),
+                _ => None,
+            }
+        });
+        Box::into_raw(Box::new(state))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// `state` is live; returned text views borrow it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_settings_loaded_view(state: &StoredSettings) -> SettingsView {
+    state.view()
+}
+
+/// # Safety
+/// Consume a live state exactly once, or pass null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_settings_loaded_free(state: *mut StoredSettings) {
+    if !state.is_null() {
+        drop(unsafe { Box::from_raw(state) });
+    }
+}
+
+/// # Safety
+/// View and nested strings are readable, and the callback must not retain views
+/// or unwind; it runs synchronously with the supplied context.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_settings_save(
+    settings: *const SettingsView,
+    context: *mut std::ffi::c_void,
+    write: WriteSetting,
+) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if settings.is_null() {
+            return false;
+        }
+        let settings = unsafe { &*settings };
+        let strings = [
+            &settings.current_path,
+            &settings.view_mode,
+            &settings.sort_field,
+            &settings.auto_mount,
+            &settings.favorites,
+            &settings.hidden_favorites,
+        ];
+        let Some(strings) = strings
+            .iter()
+            .map(|s| unsafe { s.units() }.ok())
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        for (index, key) in TEXT_KEYS.iter().enumerate() {
+            let Ok(key) = std::ffi::CString::new(*key) else {
+                return false;
+            };
+            unsafe { write(context, key.as_ptr(), 0, view(strings[index]), false, 0.0) };
+        }
+        for (key, bit) in BOOL_KEYS {
+            let Ok(key) = std::ffi::CString::new(key) else {
+                return false;
+            };
+            unsafe {
+                write(
+                    context,
+                    key.as_ptr(),
+                    1,
+                    view(&[]),
+                    settings.flags & bit != 0,
+                    0.0,
+                )
+            };
+        }
+        let key = c"zoomLevel";
+        unsafe { write(context, key.as_ptr(), 2, view(&[]), false, settings.zoom) };
+        true
+    }))
+    .unwrap_or(false)
+}
+
 fn view(units: &[u16]) -> ExplorerDirectoryKey {
     ExplorerDirectoryKey {
         data: units.as_ptr(),
@@ -126,6 +334,23 @@ pub extern "C" fn explorer_settings_zoom_step(current: f64, operation: u8) -> f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn persisted_settings_keep_defaults_and_read_typed_fields() {
+        let result = read_settings(|key, _kind| match key {
+            "currentPath" => Some(StoredValue::Text(vec![0xd800, 65])),
+            "sortAsc" => Some(StoredValue::Bool(false)),
+            "showPreview" => Some(StoredValue::Bool(true)),
+            "zoomLevel" => Some(StoredValue::Number(5.0)),
+            _ => None,
+        });
+        assert_eq!(result.text[0], vec![0xd800, 65]);
+        assert_eq!(result.text[1], "list".encode_utf16().collect::<Vec<_>>());
+        assert_eq!(result.flags & SHOW_PREVIEW, SHOW_PREVIEW);
+        assert_eq!(result.flags & SORT_ASCENDING, 0);
+        assert_eq!(result.flags & FOLDERS_FIRST, FOLDERS_FIRST);
+        assert_eq!(result.zoom, 5.0);
+    }
 
     #[test]
     fn comparison_reports_only_changed_fields_and_keeps_native_path_identity() {

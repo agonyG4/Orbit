@@ -15,7 +15,32 @@ private slots:
     void returnsLegacyDefaultsWhenFileIsMissing();
     void readsLegacyExplorerCategory();
     void writesLegacyExplorerCategory();
+    void preservesQtConversionsAndUnrelatedSettings();
 };
+
+void SettingsServiceTest::preservesQtConversionsAndUnrelatedSettings()
+{
+    QTemporaryDir directory;
+    const QString path = directory.filePath(QStringLiteral("explorer.conf"));
+    QSettings persisted(path, QSettings::IniFormat);
+    persisted.setValue(QStringLiteral("Other/keep"), QStringLiteral("existing"));
+    persisted.setValue(QStringLiteral("Explorer/unrecognized"), 42);
+    persisted.setValue(QStringLiteral("Explorer/currentPath"), QStringLiteral("/teste/文 件"));
+    persisted.setValue(QStringLiteral("Explorer/showPreview"), QStringLiteral("unusual"));
+    persisted.setValue(QStringLiteral("Explorer/zoomLevel"), QStringLiteral("invalid-number"));
+    const bool expectedBool = persisted.value(QStringLiteral("Explorer/showPreview")).toBool();
+    const double expectedZoom = persisted.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
+    persisted.sync();
+    SettingsService service(path);
+    const auto loaded = service.load();
+    QCOMPARE(loaded.currentPath, QStringLiteral("/teste/文 件"));
+    QCOMPARE(loaded.showPreview, expectedBool);
+    QCOMPARE(loaded.zoomLevel, expectedZoom);
+    QVERIFY(service.save(loaded));
+    persisted.sync();
+    QCOMPARE(persisted.value(QStringLiteral("Other/keep")).toString(), QStringLiteral("existing"));
+    QCOMPARE(persisted.value(QStringLiteral("Explorer/unrecognized")).toInt(), 42);
+}
 
 void SettingsServiceTest::returnsLegacyDefaultsWhenFileIsMissing()
 {

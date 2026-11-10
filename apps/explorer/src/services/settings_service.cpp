@@ -1,6 +1,7 @@
 #include "services/settings_service.h"
 
 #include <cstring>
+#include <memory>
 #include <utility>
 
 #include "settings_core.h"
@@ -20,24 +21,33 @@ QString qtString(ExplorerDirectoryKey value)
     return result;
 }
 
+ExplorerDirectoryKey nativeString(const QString &value)
+{
+    return {value.utf16(), size_t(value.size())};
+}
+
+void apply(ExplorerSettings &result, const ExplorerSettingsView &view)
+{
+    result.currentPath = qtString(view.current_path);
+    result.showPreview = view.flags & EXPLORER_SETTINGS_SHOW_PREVIEW;
+    result.previewsEnabled = view.flags & EXPLORER_SETTINGS_PREVIEWS_ENABLED;
+    result.viewMode = qtString(view.view_mode);
+    result.sortField = qtString(view.sort_field);
+    result.sortAscending = view.flags & EXPLORER_SETTINGS_SORT_ASCENDING;
+    result.showHidden = view.flags & EXPLORER_SETTINGS_SHOW_HIDDEN;
+    result.foldersFirst = view.flags & EXPLORER_SETTINGS_FOLDERS_FIRST;
+    result.groupingEnabled = view.flags & EXPLORER_SETTINGS_GROUPING_ENABLED;
+    result.zoomLevel = view.zoom;
+    result.autoMountDeviceIdsJson = qtString(view.auto_mount);
+    result.sidebarFavoritesJson = qtString(view.favorites);
+    result.sidebarHiddenDefaultFavoritesJson = qtString(view.hidden_favorites);
+}
+
 } // namespace
 
 ExplorerSettings::ExplorerSettings()
 {
-    const auto defaults = explorer_settings_defaults();
-    currentPath = qtString(defaults.current_path);
-    showPreview = defaults.flags & EXPLORER_SETTINGS_SHOW_PREVIEW;
-    previewsEnabled = defaults.flags & EXPLORER_SETTINGS_PREVIEWS_ENABLED;
-    viewMode = qtString(defaults.view_mode);
-    sortField = qtString(defaults.sort_field);
-    sortAscending = defaults.flags & EXPLORER_SETTINGS_SORT_ASCENDING;
-    showHidden = defaults.flags & EXPLORER_SETTINGS_SHOW_HIDDEN;
-    foldersFirst = defaults.flags & EXPLORER_SETTINGS_FOLDERS_FIRST;
-    groupingEnabled = defaults.flags & EXPLORER_SETTINGS_GROUPING_ENABLED;
-    zoomLevel = defaults.zoom;
-    autoMountDeviceIdsJson = qtString(defaults.auto_mount);
-    sidebarFavoritesJson = qtString(defaults.favorites);
-    sidebarHiddenDefaultFavoritesJson = qtString(defaults.hidden_favorites);
+    apply(*this, explorer_settings_defaults());
 }
 
 SettingsService::SettingsService(QString filePath)
@@ -47,44 +57,28 @@ SettingsService::SettingsService(QString filePath)
 
 ExplorerSettings SettingsService::load() const
 {
-    ExplorerSettings defaults;
     QSettings settings(m_filePath, QSettings::IniFormat);
     settings.beginGroup(QStringLiteral("Explorer"));
-
+    struct Context { QSettings &settings; QString text; } context{settings, {}};
+    const auto read = [](void *opaque, const char *key, uint8_t kind,
+                         ExplorerDirectoryKey *text, bool *boolean, double *number) {
+        auto &ctx = *static_cast<Context *>(opaque);
+        const auto name = QString::fromLatin1(key);
+        if (!ctx.settings.contains(name)) return false;
+        const auto value = ctx.settings.value(name);
+        switch (kind) {
+        case 0: ctx.text = value.toString(); *text = nativeString(ctx.text); break;
+        case 1: *boolean = value.toBool(); break;
+        case 2: *number = value.toDouble(); break;
+        default: return false;
+        }
+        return true;
+    };
+    const std::unique_ptr<StoredSettings, decltype(&explorer_settings_loaded_free)> loaded(
+        explorer_settings_load(&context, read), &explorer_settings_loaded_free);
+    if (!loaded) qFatal("Could not load Explorer settings core");
     ExplorerSettings result;
-    result.currentPath = settings.value(QStringLiteral("currentPath"), defaults.currentPath)
-                             .toString();
-    result.showPreview = settings.value(QStringLiteral("showPreview"), defaults.showPreview)
-                             .toBool();
-    result.previewsEnabled = settings.value(QStringLiteral("previewsEnabled"), defaults.previewsEnabled).toBool();
-    result.viewMode = settings.value(QStringLiteral("viewMode"), defaults.viewMode).toString();
-    result.sortField = settings.value(QStringLiteral("sortField"), defaults.sortField).toString();
-    result.sortAscending = settings.value(QStringLiteral("sortAsc"), defaults.sortAscending)
-                               .toBool();
-    result.showHidden = settings.value(QStringLiteral("showHidden"), defaults.showHidden)
-                            .toBool();
-    result.foldersFirst = settings.value(QStringLiteral("foldersFirst"), defaults.foldersFirst)
-                              .toBool();
-    result.groupingEnabled = settings
-                                 .value(QStringLiteral("groupingEnabled"), defaults.groupingEnabled)
-                                 .toBool();
-    result.zoomLevel = settings.value(QStringLiteral("zoomLevel"), defaults.zoomLevel).toDouble();
-    result.autoMountDeviceIdsJson = settings
-                                        .value(
-                                            QStringLiteral("autoMountDeviceIdsJson"),
-                                            defaults.autoMountDeviceIdsJson)
-                                        .toString();
-    result.sidebarFavoritesJson = settings
-                                      .value(
-                                          QStringLiteral("sidebarFavoritesJson"),
-                                          defaults.sidebarFavoritesJson)
-                                      .toString();
-    result.sidebarHiddenDefaultFavoritesJson = settings
-                                                   .value(
-                                                       QStringLiteral(
-                                                           "sidebarHiddenDefaultFavoritesJson"),
-                                                       defaults.sidebarHiddenDefaultFavoritesJson)
-                                                   .toString();
+    apply(result, explorer_settings_loaded_view(loaded.get()));
     settings.endGroup();
     return result;
 }
@@ -93,25 +87,27 @@ bool SettingsService::save(const ExplorerSettings &settingsToSave) const
 {
     QSettings settings(m_filePath, QSettings::IniFormat);
     settings.beginGroup(QStringLiteral("Explorer"));
-    settings.setValue(QStringLiteral("currentPath"), settingsToSave.currentPath);
-    settings.setValue(QStringLiteral("showPreview"), settingsToSave.showPreview);
-    settings.setValue(QStringLiteral("previewsEnabled"), settingsToSave.previewsEnabled);
-    settings.setValue(QStringLiteral("viewMode"), settingsToSave.viewMode);
-    settings.setValue(QStringLiteral("sortField"), settingsToSave.sortField);
-    settings.setValue(QStringLiteral("sortAsc"), settingsToSave.sortAscending);
-    settings.setValue(QStringLiteral("showHidden"), settingsToSave.showHidden);
-    settings.setValue(QStringLiteral("foldersFirst"), settingsToSave.foldersFirst);
-    settings.setValue(QStringLiteral("groupingEnabled"), settingsToSave.groupingEnabled);
-    settings.setValue(QStringLiteral("zoomLevel"), settingsToSave.zoomLevel);
-    settings.setValue(
-        QStringLiteral("autoMountDeviceIdsJson"),
-        settingsToSave.autoMountDeviceIdsJson);
-    settings.setValue(
-        QStringLiteral("sidebarFavoritesJson"),
-        settingsToSave.sidebarFavoritesJson);
-    settings.setValue(
-        QStringLiteral("sidebarHiddenDefaultFavoritesJson"),
-        settingsToSave.sidebarHiddenDefaultFavoritesJson);
+    const auto &s = settingsToSave;
+    const ExplorerSettingsView view{nativeString(s.currentPath), nativeString(s.viewMode),
+        nativeString(s.sortField), nativeString(s.autoMountDeviceIdsJson),
+        nativeString(s.sidebarFavoritesJson), nativeString(s.sidebarHiddenDefaultFavoritesJson),
+        s.zoomLevel, uint32_t((s.showPreview ? EXPLORER_SETTINGS_SHOW_PREVIEW : 0)
+        | (s.previewsEnabled ? EXPLORER_SETTINGS_PREVIEWS_ENABLED : 0)
+        | (s.sortAscending ? EXPLORER_SETTINGS_SORT_ASCENDING : 0)
+        | (s.showHidden ? EXPLORER_SETTINGS_SHOW_HIDDEN : 0)
+        | (s.foldersFirst ? EXPLORER_SETTINGS_FOLDERS_FIRST : 0)
+        | (s.groupingEnabled ? EXPLORER_SETTINGS_GROUPING_ENABLED : 0))};
+    const auto write = [](void *opaque, const char *key, uint8_t kind,
+                          ExplorerDirectoryKey text, bool boolean, double number) {
+        auto &target = *static_cast<QSettings *>(opaque);
+        const auto name = QString::fromLatin1(key);
+        switch (kind) {
+        case 0: target.setValue(name, qtString(text)); break;
+        case 1: target.setValue(name, boolean); break;
+        case 2: target.setValue(name, number); break;
+        }
+    };
+    if (!explorer_settings_save(&view, &settings, write)) return false;
     settings.endGroup();
     settings.sync();
     return settings.status() == QSettings::NoError;

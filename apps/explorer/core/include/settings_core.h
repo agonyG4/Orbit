@@ -38,6 +38,17 @@ typedef struct ExplorerSettingsChange {
 /* Defaults borrow static UTF-16. Compare borrows input ranges for the call;
  * its result contains the normalized zoom and the fields that changed. */
 ExplorerSettingsView explorer_settings_defaults(void);
+typedef struct StoredSettings StoredSettings;
+/* Kind: 0 string, 1 bool, 2 double. String views borrow callback storage. */
+typedef bool (*ExplorerSettingsRead)(void *, const char *, uint8_t,
+                                     ExplorerDirectoryKey *, bool *, double *);
+typedef void (*ExplorerSettingsWrite)(void *, const char *, uint8_t,
+                                      ExplorerDirectoryKey, bool, double);
+StoredSettings *explorer_settings_load(void *context, ExplorerSettingsRead read);
+ExplorerSettingsView explorer_settings_loaded_view(const StoredSettings *state);
+void explorer_settings_loaded_free(StoredSettings *state);
+bool explorer_settings_save(const ExplorerSettingsView *state, void *context,
+                            ExplorerSettingsWrite write);
 ExplorerSettingsChange explorer_settings_compare(const ExplorerSettingsView *before,
                                                  const ExplorerSettingsView *after);
 enum ExplorerZoomStep { EXPLORER_ZOOM_RESET, EXPLORER_ZOOM_IN, EXPLORER_ZOOM_OUT };
