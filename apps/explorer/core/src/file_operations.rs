@@ -37,6 +37,21 @@ pub struct Probe {
     pub name: String,
     pub exists: bool,
 }
+fn probe_filesystem(request: &Request) -> Vec<Probe> {
+    let directory = std::path::Path::new(&request.destination);
+    let exists = directory.is_dir();
+    request
+        .sources
+        .iter()
+        .map(|source| {
+            let name = source.rsplit('/').next().unwrap_or_default();
+            Probe {
+                name: name.to_owned(),
+                exists: exists && directory.join(name).exists(),
+            }
+        })
+        .collect()
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Idle,
@@ -68,6 +83,9 @@ pub enum Action {
     Probed {
         epoch: u64,
         rows: Vec<Probe>,
+    },
+    ProbeFilesystem {
+        epoch: u64,
     },
     Bound {
         epoch: u64,
@@ -388,6 +406,15 @@ impl State {
                     out.effects.push(Effect::Probe(request));
                 }
             }
+            Action::ProbeFilesystem { epoch }
+                if epoch == self.epoch && self.phase == Phase::Probing =>
+            {
+                let Some(request) = &self.pending else {
+                    return out;
+                };
+                let rows = probe_filesystem(request);
+                return self.apply(Action::Probed { epoch, rows });
+            }
             Action::Probed { epoch, rows }
                 if epoch == self.epoch && self.phase == Phase::Probing =>
             {
@@ -522,6 +549,44 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filesystem_probe_preserves_source_order_and_qt_filenames() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("exists.txt"), b"x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("missing", directory.path().join("dangling.txt")).unwrap();
+        let sources = vec![
+            "/source/exists.txt".into(),
+            "/source/missing.txt".into(),
+            "/source/dangling.txt".into(),
+            "/source/".into(),
+            ".".into(),
+        ];
+        let request = Request {
+            sources: sources.into(),
+            destination: directory.path().to_string_lossy().into_owned(),
+            ..Request::default()
+        };
+        let probes = probe_filesystem(&request);
+        assert_eq!(
+            probes.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["exists.txt", "missing.txt", "dangling.txt", "", "."]
+        );
+        assert_eq!(
+            probes.iter().map(|p| p.exists).collect::<Vec<_>>(),
+            [true, false, false, true, true]
+        );
+        let missing = Request {
+            destination: directory
+                .path()
+                .join("missing")
+                .to_string_lossy()
+                .into_owned(),
+            ..request
+        };
+        assert!(probe_filesystem(&missing).iter().all(|p| !p.exists));
+    }
     fn transfer() -> Action {
         Action::Transfer {
             sources: vec!["/a".into()],

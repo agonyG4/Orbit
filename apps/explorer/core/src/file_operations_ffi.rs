@@ -391,6 +391,7 @@ pub unsafe extern "C" fn explorer_file_ops_apply(
                     id: p.id,
                     message: text(&p.text)?,
                 },
+                16 => Action::ProbeFilesystem { epoch: p.epoch },
                 _ => return Err(1),
             }
         };

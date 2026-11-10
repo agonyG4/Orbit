@@ -51,7 +51,8 @@ enum ExplorerFileOpsOperation
     EXPLORER_FILES_CANCEL_CONFLICT,
     EXPLORER_FILES_PROGRESS,
     EXPLORER_FILES_FINISHED,
-    EXPLORER_FILES_FAILED
+    EXPLORER_FILES_FAILED,
+    EXPLORER_FILES_PROBE_FILESYSTEM
 };
 typedef struct ExplorerFileOpsInput
 {
@@ -111,7 +112,7 @@ void explorer_file_ops_free(ExplorerFileOps *state);
  * use destination/policy (+paths/mode for transfer). RENAME/RESOLVE/FAILED use
  * text. PROGRESS uses id/done/total/percent/text(filename). FINISHED uses id and
  * result. PROBED returns one native observation per requested source in order.
- * CLIPBOARD_READ/PROBED/BOUND must echo the effect epoch; obsolete continuations
+ * CLIPBOARD_READ/PROBED/PROBE_FILESYSTEM/BOUND must echo the effect epoch; obsolete continuations
  * are no-ops. BOUND id=0 is refusal. Replies require an active nonzero ID.
  * State commits before effects; dispatch operation effects only at current epoch,
  * clipboard effects only at current clipboard_revision. COMPLETE is detached and

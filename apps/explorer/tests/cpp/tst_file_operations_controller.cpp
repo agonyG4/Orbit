@@ -28,6 +28,7 @@ private slots:
     void exposesTerminalItemResults();
     void dragTransferPreservesAllSourcesAndMoveMode();
     void pastePreflightsConflictsBeforeStarting();
+    void trailingSlashDoesNotCreateAConflict();
     void dragTransferDoesNotMutateClipboard();
     void successfulMoveReconcilesCutClipboard();
     void partialMoveRetainsFailedCutClipboardItems();
@@ -373,6 +374,22 @@ void FileOperationsControllerTest::pastePreflightsConflictsBeforeStarting()
     controller.resolvePasteConflict(QStringLiteral("skip"));
     QCOMPARE(client.fileOperationRequests().size(), 1);
     QCOMPARE(client.fileOperationRequests().constFirst().conflictPolicy, QStringLiteral("skip"));
+}
+
+void FileOperationsControllerTest::trailingSlashDoesNotCreateAConflict()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    QFile target(fixture.filePath(QStringLiteral("source")));
+    QVERIFY(target.open(QIODevice::WriteOnly));
+    target.close();
+    FakeRustBackendClient client;
+    FileOperationService service(&client);
+    FileOperationsController controller(&service);
+    QVERIFY(controller.transferFiles({QStringLiteral("/elsewhere/source/")}, fixture.path(),
+                                     QStringLiteral("copy")) > 0);
+    QVERIFY(!controller.pasteConflictVisible());
+    QCOMPARE(client.fileOperationRequests().size(), 1);
 }
 
 void FileOperationsControllerTest::successfulMoveReconcilesCutClipboard()

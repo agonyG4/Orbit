@@ -1,7 +1,5 @@
 #include "controllers/file_operations_controller.h"
 
-#include <QDir>
-#include <QFileInfo>
 #include <QStringDecoder>
 #include <deque>
 #include <vector>
@@ -39,7 +37,6 @@ struct Input
 {
     std::deque<QByteArray> bytes;
     std::deque<std::vector<ExplorerCoreString>> lists;
-    std::vector<ExplorerFileProbe> probes;
     std::vector<ExplorerFileItem> items;
     ExplorerCoreString add(const QString &value)
     {
@@ -207,19 +204,9 @@ BackendRequestId FileOperationsController::apply(int operation, ExplorerFileOpsI
             break;
         }
         case EXPLORER_FILES_PROBE: {
-            Input owned;
             ExplorerFileOpsInput reply{};
             reply.epoch = view.epoch;
-            const QDir directory(string(view.request.destination));
-            const bool exists = directory.exists();
-            for (const auto &source : strings(view.request.sources)) {
-                const auto name = QFileInfo(source).fileName();
-                owned.probes.push_back(
-                    {owned.add(name), exists && QFileInfo::exists(directory.filePath(name))});
-            }
-            reply.probes = owned.probes.data();
-            reply.probe_count = owned.probes.size();
-            started = apply(EXPLORER_FILES_PROBED, reply);
+            started = apply(EXPLORER_FILES_PROBE_FILESYSTEM, reply);
             break;
         }
         case EXPLORER_FILES_START: {
