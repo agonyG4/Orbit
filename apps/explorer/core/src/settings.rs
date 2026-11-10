@@ -1,5 +1,10 @@
 //! Defaults, normalization and change detection for the persisted Qt projection.
 use crate::directory_index_ffi::ExplorerDirectoryKey;
+use std::collections::HashSet;
+use std::ffi::{CStr, c_char};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
 
 const SHOW_PREVIEW: u32 = 1 << 0;
 const PREVIEWS_ENABLED: u32 = 1 << 1;
@@ -173,6 +178,477 @@ pub unsafe extern "C" fn explorer_settings_load(
         Box::into_raw(Box::new(state))
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// Load Explorer's Qt IniFormat settings directly from the supplied file.
+/// Missing files produce defaults; malformed or unreadable files also produce
+/// defaults, matching QSettings' non-fatal read behavior.
+///
+/// # Safety
+/// `path` is a NUL-terminated UTF-8 path readable for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_settings_load_ini(path: *const c_char) -> *mut StoredSettings {
+    std::panic::catch_unwind(|| {
+        let Some(path) = (unsafe { path_text(path) }) else {
+            return std::ptr::null_mut();
+        };
+        let raw = match fs::read(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(_) => return std::ptr::null_mut(),
+        };
+        if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            return std::ptr::null_mut();
+        }
+        let Ok(contents) = String::from_utf8(raw) else {
+            return std::ptr::null_mut();
+        };
+        if !validate_ini_subset(&contents) {
+            return std::ptr::null_mut();
+        }
+        let values = parse_explorer_values(&contents);
+        if values.iter().any(|(key, raw)| {
+            decode_qt_string(raw).is_none()
+                || (BOOL_KEYS.iter().any(|(name, _)| *name == key.as_str())
+                    && qt_to_bool(raw).is_none())
+                || (key == "zoomLevel" && qt_to_double(raw).is_none())
+        }) {
+            return std::ptr::null_mut();
+        }
+        let state = read_settings(|key, kind| {
+            let raw = values.get(key)?;
+            match kind {
+                0 => decode_qt_string(raw).map(|v| StoredValue::Text(v.encode_utf16().collect())),
+                1 => qt_to_bool(raw).map(StoredValue::Bool),
+                2 => qt_to_double(raw).map(StoredValue::Number),
+                _ => None,
+            }
+        });
+        Box::into_raw(Box::new(state))
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Return whether the existing file uses only the subset reproduced by the
+/// Rust INI codec. Callers must use QSettings for unsupported Qt variants.
+///
+/// # Safety
+/// `path` is a NUL-terminated UTF-8 path readable for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_settings_ini_compatible(path: *const c_char) -> bool {
+    std::panic::catch_unwind(|| {
+        let Some(path) = (unsafe { path_text(path) }) else {
+            return false;
+        };
+        if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            return false;
+        }
+        let raw = match fs::read(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => return false,
+        };
+        let Ok(contents) = String::from_utf8(raw) else {
+            return false;
+        };
+        if !validate_ini_subset(&contents) {
+            return false;
+        }
+        parse_explorer_values(&contents).iter().all(|(key, value)| {
+            decode_qt_string(value).is_some()
+                && (!BOOL_KEYS.iter().any(|(name, _)| *name == key.as_str())
+                    || qt_to_bool(value).is_some())
+                && (key != "zoomLevel" || qt_to_double(value).is_some())
+        })
+    })
+    .unwrap_or(false)
+}
+
+/// Persist Explorer settings while retaining every other INI section/key.
+/// The C++ caller holds QLockFile's interoperable lock while this runs;
+/// replacement is atomic so concurrent readers see either complete version.
+///
+/// # Safety
+/// `path` is readable UTF-8 and `settings` is a valid view for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_settings_save_ini(
+    path: *const c_char,
+    settings: *const SettingsView,
+) -> bool {
+    std::panic::catch_unwind(|| {
+        let Some(path) = (unsafe { path_text(path) }) else {
+            return false;
+        };
+        if settings.is_null() {
+            return false;
+        }
+        let settings = unsafe { &*settings };
+        let raw = match fs::read(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(_) => return false,
+        };
+        if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            return false;
+        }
+        let Ok(contents) = String::from_utf8(raw) else {
+            return false;
+        };
+        if !validate_ini_subset(&contents) {
+            return false;
+        }
+        let Some(values) = settings_to_values(settings) else {
+            return false;
+        };
+        let updated = update_explorer_values(&contents, &values);
+        atomic_replace(path, updated.as_bytes()).is_ok()
+    })
+    .unwrap_or(false)
+}
+
+unsafe fn path_text<'a>(path: *const c_char) -> Option<&'a Path> {
+    if path.is_null() {
+        return None;
+    }
+    let text = unsafe { CStr::from_ptr(path) }.to_str().ok()?;
+    Some(Path::new(text))
+}
+
+/// The Rust parser only handles plain UTF-8 INI syntax. Reject structures
+/// whose Qt interpretation is not proven, so the caller can use QSettings.
+fn validate_ini_subset(text: &str) -> bool {
+    if text.starts_with('\u{feff}') || text.contains('\0') {
+        return false;
+    }
+    let mut sections = HashSet::new();
+    let mut has_section = false;
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        let trailing_slashes = line
+            .chars()
+            .rev()
+            .take_while(|character| *character == '\\')
+            .count();
+        if trailing_slashes % 2 == 1 {
+            return false;
+        }
+        if trimmed.starts_with('[') {
+            if !trimmed.ends_with(']') || trimmed.len() < 3 {
+                return false;
+            }
+            let name = &trimmed[1..trimmed.len() - 1];
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+                || !sections.insert(name.to_ascii_lowercase())
+            {
+                return false;
+            }
+            has_section = true;
+            continue;
+        }
+        let Some((key, _)) = trimmed.split_once('=') else {
+            return false;
+        };
+        let key = key.trim();
+        if !has_section
+            || key.is_empty()
+            || !key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_./-".contains(&byte))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn parse_explorer_values(text: &str) -> std::collections::HashMap<String, String> {
+    let mut result = std::collections::HashMap::new();
+    let mut in_explorer = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.starts_with(';') || line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_explorer = line[1..line.len() - 1].trim() == "Explorer";
+            continue;
+        }
+        if !in_explorer {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if TEXT_KEYS.contains(&key)
+            || BOOL_KEYS.iter().any(|(name, _)| *name == key)
+            || key == "zoomLevel"
+        {
+            result.insert(key.to_owned(), value.trim().to_owned());
+        }
+    }
+    result
+}
+
+fn decode_qt_string(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let quoted = raw.starts_with('"');
+    let raw = if quoted {
+        if !raw.ends_with('"') || raw.len() < 2 {
+            return None;
+        }
+        &raw[1..raw.len() - 1]
+    } else {
+        raw
+    };
+    if !quoted && (raw.contains(';') || raw.contains(',')) {
+        return None;
+    }
+    if raw.starts_with('@') && !raw.starts_with("@@") {
+        return None;
+    }
+    let raw = raw.strip_prefix("@@").map_or(raw, |v| {
+        let _ = v;
+        &raw[1..]
+    });
+    let mut out = String::new();
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next()? {
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            '\\' => out.push('\\'),
+            '"' => out.push('"'),
+            // QSettings has additional escape/list rules. Fall back instead
+            // of guessing for sequences this codec has not differentially
+            // verified against Qt's IniFormat implementation.
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn qt_to_bool(raw: &str) -> Option<bool> {
+    let value = decode_qt_string(raw)?;
+    if value != value.trim() {
+        return None;
+    }
+    let value = value.to_ascii_lowercase();
+    match value.as_str() {
+        "true" | "1" => Some(true),
+        "false" | "0" | "" => Some(false),
+        // QVariant's QString-to-bool conversion has edge cases beyond this
+        // portable subset; let QSettings handle values outside it.
+        _ => None,
+    }
+}
+
+fn qt_to_double(raw: &str) -> Option<f64> {
+    let value = decode_qt_string(raw)?;
+    if value.is_empty() {
+        return Some(0.0);
+    }
+    if value != value.trim() || !is_plain_decimal(&value) {
+        return None;
+    }
+    let number = value.parse::<f64>().ok()?;
+    number.is_finite().then_some(number)
+}
+
+fn is_plain_decimal(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut index = usize::from(matches!(bytes.first(), Some(&b'+') | Some(&b'-')));
+    let mut digits = 0;
+    while bytes.get(index).is_some_and(|byte| byte.is_ascii_digit()) {
+        index += 1;
+        digits += 1;
+    }
+    if bytes.get(index) == Some(&b'.') {
+        index += 1;
+        while bytes.get(index).is_some_and(|byte| byte.is_ascii_digit()) {
+            index += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return false;
+    }
+    if bytes
+        .get(index)
+        .is_some_and(|byte| *byte == b'e' || *byte == b'E')
+    {
+        index += 1;
+        if bytes
+            .get(index)
+            .is_some_and(|byte| *byte == b'+' || *byte == b'-')
+        {
+            index += 1;
+        }
+        let exponent_start = index;
+        while bytes.get(index).is_some_and(|byte| byte.is_ascii_digit()) {
+            index += 1;
+        }
+        if exponent_start == index {
+            return false;
+        }
+    }
+    index == bytes.len()
+}
+
+fn settings_to_values(settings: &SettingsView) -> Option<Vec<(String, String)>> {
+    let strings = [
+        &settings.current_path,
+        &settings.view_mode,
+        &settings.sort_field,
+        &settings.auto_mount,
+        &settings.favorites,
+        &settings.hidden_favorites,
+    ];
+    let mut values = Vec::with_capacity(13);
+    for (key, value) in TEXT_KEYS.iter().zip(strings) {
+        let text = String::from_utf16(unsafe { value.units() }.ok()?).ok()?;
+        if text
+            .chars()
+            .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+        {
+            return None;
+        }
+        values.push(((*key).to_owned(), encode_qt_string(&text)));
+    }
+    for (key, bit) in BOOL_KEYS {
+        values.push((
+            key.to_owned(),
+            if settings.flags & bit != 0 {
+                "true"
+            } else {
+                "false"
+            }
+            .to_owned(),
+        ));
+    }
+    values.push(("zoomLevel".to_owned(), settings.zoom.to_string()));
+    Some(values)
+}
+
+fn encode_qt_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(ch),
+        }
+    }
+    if out.starts_with('@') {
+        out.insert(0, '@');
+    }
+    if out.contains(';')
+        || out.contains(',')
+        || out.contains('"')
+        || out.starts_with(' ')
+        || out.ends_with(' ')
+    {
+        format!("\"{out}\"")
+    } else {
+        out
+    }
+}
+
+fn update_explorer_values(text: &str, values: &[(String, String)]) -> String {
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
+    if !text.is_empty() && !text.ends_with('\n') { /* final line is already retained */ }
+    let mut section = None;
+    let mut explorer_seen = false;
+    let mut explorer_end = None;
+    let mut found = vec![false; values.len()];
+    for index in 0..lines.len() {
+        let bare = lines[index].trim_end_matches(['\r', '\n']).trim();
+        if bare.starts_with('[') && bare.ends_with(']') {
+            if section == Some(true) {
+                explorer_end = Some(index);
+            }
+            let is_explorer = bare[1..bare.len() - 1].trim() == "Explorer";
+            section = Some(is_explorer);
+            explorer_seen |= is_explorer;
+            continue;
+        }
+        if section != Some(true) {
+            continue;
+        }
+        let Some((key, _)) = bare.split_once('=') else {
+            continue;
+        };
+        if let Some((value_index, (_, value))) = values
+            .iter()
+            .enumerate()
+            .find(|(_, (name, _))| name == key.trim())
+        {
+            let ending = if lines[index].ends_with("\r\n") {
+                "\r\n"
+            } else if lines[index].ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            lines[index] = format!("{}={value}{ending}", key.trim());
+            found[value_index] = true;
+        }
+    }
+    let missing = values
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !found[*i])
+        .map(|(_, p)| format!("{}={}\n", p.0, p.1))
+        .collect::<String>();
+    if !explorer_seen {
+        if !lines.is_empty() && !lines.last().is_some_and(|line| line.ends_with('\n')) {
+            lines.push("\n".to_owned());
+        }
+        lines.push("[Explorer]\n".to_owned());
+        lines.push(missing);
+    } else {
+        let insert_at = explorer_end.unwrap_or(lines.len());
+        if !missing.is_empty() {
+            if insert_at > 0 && !lines[insert_at - 1].ends_with('\n') {
+                lines[insert_at - 1].push('\n');
+            }
+            lines.insert(insert_at, missing);
+        }
+    }
+    lines.concat()
+}
+
+fn atomic_replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    if let Ok(metadata) = fs::metadata(path) {
+        temp.as_file().set_permissions(metadata.permissions())?;
+    }
+    temp.write_all(contents)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|error| error.error)?;
+    if let Ok(directory) = OpenOptions::new().read(true).open(parent) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
 }
 
 /// # Safety

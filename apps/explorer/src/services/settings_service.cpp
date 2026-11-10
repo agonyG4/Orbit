@@ -1,11 +1,14 @@
 #include "services/settings_service.h"
 
 #include <cstring>
-#include <memory>
 #include <utility>
+#include <memory>
 
 #include "settings_core.h"
 
+#include <QByteArray>
+#include <QFileInfo>
+#include <QLockFile>
 #include <QSettings>
 
 namespace Astrea::Explorer::Native::Services {
@@ -24,6 +27,63 @@ QString qtString(ExplorerDirectoryKey value)
 ExplorerDirectoryKey nativeString(const QString &value)
 {
     return {value.utf16(), size_t(value.size())};
+}
+
+bool rustCanRepresentPath(const QString &path)
+{
+    if (path.contains(QChar(0))) return false;
+    const QByteArray utf8 = path.toUtf8();
+    return QString::fromUtf8(utf8) == path;
+}
+
+void apply(ExplorerSettings &result, const ExplorerSettingsView &view);
+
+ExplorerSettings loadWithQSettings(const QString &path)
+{
+    QSettings settings(path, QSettings::IniFormat);
+    settings.beginGroup(QStringLiteral("Explorer"));
+    struct Context { QSettings &settings; QString text; } context{settings, {}};
+    const auto read = [](void *opaque, const char *key, uint8_t kind,
+                         ExplorerDirectoryKey *text, bool *boolean, double *number) {
+        auto &ctx = *static_cast<Context *>(opaque);
+        const auto name = QString::fromLatin1(key);
+        if (!ctx.settings.contains(name)) return false;
+        const auto value = ctx.settings.value(name);
+        switch (kind) {
+        case 0: ctx.text = value.toString(); *text = nativeString(ctx.text); break;
+        case 1: *boolean = value.toBool(); break;
+        case 2: *number = value.toDouble(); break;
+        default: return false;
+        }
+        return true;
+    };
+    const std::unique_ptr<StoredSettings, decltype(&explorer_settings_loaded_free)> loaded(
+        explorer_settings_load(&context, read), &explorer_settings_loaded_free);
+    if (!loaded) qFatal("Could not load Explorer settings core");
+    ExplorerSettings result;
+    apply(result, explorer_settings_loaded_view(loaded.get()));
+    settings.endGroup();
+    return result;
+}
+
+bool saveWithQSettings(const QString &path, const ExplorerSettingsView &view)
+{
+    QSettings settings(path, QSettings::IniFormat);
+    settings.beginGroup(QStringLiteral("Explorer"));
+    const auto write = [](void *opaque, const char *key, uint8_t kind,
+                          ExplorerDirectoryKey text, bool boolean, double number) {
+        auto &target = *static_cast<QSettings *>(opaque);
+        const auto name = QString::fromLatin1(key);
+        switch (kind) {
+        case 0: target.setValue(name, qtString(text)); break;
+        case 1: target.setValue(name, boolean); break;
+        case 2: target.setValue(name, number); break;
+        }
+    };
+    if (!explorer_settings_save(&view, &settings, write)) return false;
+    settings.endGroup();
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 
 void apply(ExplorerSettings &result, const ExplorerSettingsView &view)
@@ -57,36 +117,21 @@ SettingsService::SettingsService(QString filePath)
 
 ExplorerSettings SettingsService::load() const
 {
-    QSettings settings(m_filePath, QSettings::IniFormat);
-    settings.beginGroup(QStringLiteral("Explorer"));
-    struct Context { QSettings &settings; QString text; } context{settings, {}};
-    const auto read = [](void *opaque, const char *key, uint8_t kind,
-                         ExplorerDirectoryKey *text, bool *boolean, double *number) {
-        auto &ctx = *static_cast<Context *>(opaque);
-        const auto name = QString::fromLatin1(key);
-        if (!ctx.settings.contains(name)) return false;
-        const auto value = ctx.settings.value(name);
-        switch (kind) {
-        case 0: ctx.text = value.toString(); *text = nativeString(ctx.text); break;
-        case 1: *boolean = value.toBool(); break;
-        case 2: *number = value.toDouble(); break;
-        default: return false;
-        }
-        return true;
-    };
+    if (!rustCanRepresentPath(m_filePath)) return loadWithQSettings(m_filePath);
+    QSettings qtSettings(m_filePath, QSettings::IniFormat);
+    qtSettings.sync();
+    if (qtSettings.status() != QSettings::NoError) return loadWithQSettings(m_filePath);
+    const QByteArray path = m_filePath.toUtf8();
     const std::unique_ptr<StoredSettings, decltype(&explorer_settings_loaded_free)> loaded(
-        explorer_settings_load(&context, read), &explorer_settings_loaded_free);
-    if (!loaded) qFatal("Could not load Explorer settings core");
+        explorer_settings_load_ini(path.constData()), &explorer_settings_loaded_free);
+    if (!loaded) return loadWithQSettings(m_filePath);
     ExplorerSettings result;
     apply(result, explorer_settings_loaded_view(loaded.get()));
-    settings.endGroup();
     return result;
 }
 
 bool SettingsService::save(const ExplorerSettings &settingsToSave) const
 {
-    QSettings settings(m_filePath, QSettings::IniFormat);
-    settings.beginGroup(QStringLiteral("Explorer"));
     const auto &s = settingsToSave;
     const ExplorerSettingsView view{nativeString(s.currentPath), nativeString(s.viewMode),
         nativeString(s.sortField), nativeString(s.autoMountDeviceIdsJson),
@@ -97,20 +142,20 @@ bool SettingsService::save(const ExplorerSettings &settingsToSave) const
         | (s.showHidden ? EXPLORER_SETTINGS_SHOW_HIDDEN : 0)
         | (s.foldersFirst ? EXPLORER_SETTINGS_FOLDERS_FIRST : 0)
         | (s.groupingEnabled ? EXPLORER_SETTINGS_GROUPING_ENABLED : 0))};
-    const auto write = [](void *opaque, const char *key, uint8_t kind,
-                          ExplorerDirectoryKey text, bool boolean, double number) {
-        auto &target = *static_cast<QSettings *>(opaque);
-        const auto name = QString::fromLatin1(key);
-        switch (kind) {
-        case 0: target.setValue(name, qtString(text)); break;
-        case 1: target.setValue(name, boolean); break;
-        case 2: target.setValue(name, number); break;
-        }
-    };
-    if (!explorer_settings_save(&view, &settings, write)) return false;
-    settings.endGroup();
-    settings.sync();
-    return settings.status() == QSettings::NoError;
+    QSettings qtSettings(m_filePath, QSettings::IniFormat);
+    qtSettings.sync();
+    if (qtSettings.status() != QSettings::NoError) return saveWithQSettings(m_filePath, view);
+    if (!rustCanRepresentPath(m_filePath)) return saveWithQSettings(m_filePath, view);
+    const QByteArray path = m_filePath.toUtf8();
+    QLockFile lock(m_filePath + QStringLiteral(".lock"));
+    if (!lock.tryLock(0)) return saveWithQSettings(m_filePath, view);
+    if (!explorer_settings_ini_compatible(path.constData())) {
+        lock.unlock();
+        return saveWithQSettings(m_filePath, view);
+    }
+    const bool saved = explorer_settings_save_ini(path.constData(), &view);
+    lock.unlock();
+    return saved || saveWithQSettings(m_filePath, view);
 }
 
 QString SettingsService::filePath() const

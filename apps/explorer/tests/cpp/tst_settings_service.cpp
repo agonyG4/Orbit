@@ -1,7 +1,16 @@
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QLockFile>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <thread>
 
 #include "services/settings_service.h"
 
@@ -16,6 +25,14 @@ private slots:
     void readsLegacyExplorerCategory();
     void writesLegacyExplorerCategory();
     void preservesQtConversionsAndUnrelatedSettings();
+    void readsQtEscapedStringsAndQuotedDelimiters();
+    void serializesWithQSettingsLockAndMergesRecentExternalChanges();
+    void fallsBackForQtVariantValues();
+    void preservesFilePermissionsAndMatchesQtSymlinkBehavior();
+    void fallsBackForBomAndPercentEncodedQtKeys();
+    void roundTripsControlCharactersUsingQtFallback();
+    void matchesQtDoubleConversionForExtremeStrings();
+    void fallsBackForNulAndUnpairedSurrogatePaths();
 };
 
 void SettingsServiceTest::preservesQtConversionsAndUnrelatedSettings()
@@ -24,22 +41,239 @@ void SettingsServiceTest::preservesQtConversionsAndUnrelatedSettings()
     const QString path = directory.filePath(QStringLiteral("explorer.conf"));
     QSettings persisted(path, QSettings::IniFormat);
     persisted.setValue(QStringLiteral("Other/keep"), QStringLiteral("existing"));
+    persisted.setValue(QStringLiteral("Other/nested/keep"), QStringLiteral("nested"));
     persisted.setValue(QStringLiteral("Explorer/unrecognized"), 42);
     persisted.setValue(QStringLiteral("Explorer/currentPath"), QStringLiteral("/teste/文 件"));
     persisted.setValue(QStringLiteral("Explorer/showPreview"), QStringLiteral("unusual"));
+    persisted.setValue(QStringLiteral("Explorer/showHidden"), QStringLiteral(" false "));
     persisted.setValue(QStringLiteral("Explorer/zoomLevel"), QStringLiteral("invalid-number"));
     const bool expectedBool = persisted.value(QStringLiteral("Explorer/showPreview")).toBool();
+    const bool expectedHidden = persisted.value(QStringLiteral("Explorer/showHidden")).toBool();
     const double expectedZoom = persisted.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
     persisted.sync();
     SettingsService service(path);
     const auto loaded = service.load();
     QCOMPARE(loaded.currentPath, QStringLiteral("/teste/文 件"));
     QCOMPARE(loaded.showPreview, expectedBool);
+    QCOMPARE(loaded.showHidden, expectedHidden);
     QCOMPARE(loaded.zoomLevel, expectedZoom);
     QVERIFY(service.save(loaded));
     persisted.sync();
     QCOMPARE(persisted.value(QStringLiteral("Other/keep")).toString(), QStringLiteral("existing"));
+    QCOMPARE(persisted.value(QStringLiteral("Other/nested/keep")).toString(), QStringLiteral("nested"));
     QCOMPARE(persisted.value(QStringLiteral("Explorer/unrecognized")).toInt(), 42);
+}
+
+void SettingsServiceTest::readsQtEscapedStringsAndQuotedDelimiters()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("explorer.conf"));
+    const QString special = QStringLiteral("@literal;comma, slash\\ and\nsecond line");
+    QSettings persisted(path, QSettings::IniFormat);
+    persisted.setValue(QStringLiteral("Explorer/currentPath"), special);
+    persisted.setValue(QStringLiteral("Explorer/sidebarFavoritesJson"), QStringLiteral("[\"a;b,c\"]"));
+    persisted.sync();
+    QCOMPARE(persisted.status(), QSettings::NoError);
+
+    const ExplorerSettings loaded = SettingsService(path).load();
+    QCOMPARE(loaded.currentPath, special);
+    QCOMPARE(loaded.sidebarFavoritesJson, QStringLiteral("[\"a;b,c\"]"));
+    QVERIFY(SettingsService(path).save(loaded));
+    persisted.sync();
+    QCOMPARE(persisted.value(QStringLiteral("Explorer/currentPath")).toString(), special);
+    QCOMPARE(persisted.value(QStringLiteral("Explorer/sidebarFavoritesJson")).toString(),
+             QStringLiteral("[\"a;b,c\"]"));
+}
+
+void SettingsServiceTest::serializesWithQSettingsLockAndMergesRecentExternalChanges()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("explorer.conf"));
+    SettingsService service(path);
+    ExplorerSettings settings = service.load();
+
+    QSettings external(path, QSettings::IniFormat);
+    external.setValue(QStringLiteral("Other/changedAfterLoad"), QStringLiteral("fresh"));
+    external.sync();
+    QVERIFY(service.save(settings));
+    external.sync();
+    QCOMPARE(external.value(QStringLiteral("Other/changedAfterLoad")).toString(), QStringLiteral("fresh"));
+
+    std::atomic_bool lockAcquired = false;
+    std::thread lockOwner([&] {
+        QLockFile qsettingsLock(path + QStringLiteral(".lock"));
+        if (!qsettingsLock.tryLock(0)) return;
+        lockAcquired.store(true, std::memory_order_release);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        qsettingsLock.unlock();
+    });
+    for (int attempt = 0; attempt < 200 && !lockAcquired.load(std::memory_order_acquire); ++attempt)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (!lockAcquired.load(std::memory_order_acquire)) {
+        lockOwner.join();
+        QFAIL("Could not acquire the QSettings-compatible lock in the worker thread");
+    }
+    QElapsedTimer wait;
+    wait.start();
+    const bool savedAfterLockRelease = service.save(settings);
+    lockOwner.join();
+    QVERIFY(savedAfterLockRelease);
+    QVERIFY(wait.elapsed() >= 100);
+}
+
+void SettingsServiceTest::fallsBackForQtVariantValues()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("explorer.conf"));
+    QSettings persisted(path, QSettings::IniFormat);
+    persisted.setValue(QStringLiteral("Explorer/currentPath"), QByteArray("legacy-bytes"));
+    persisted.sync();
+    const QString expected = persisted.value(QStringLiteral("Explorer/currentPath")).toString();
+    const ExplorerSettings loaded = SettingsService(path).load();
+    QCOMPARE(loaded.currentPath, expected);
+}
+
+void SettingsServiceTest::preservesFilePermissionsAndMatchesQtSymlinkBehavior()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString serviceTarget = directory.filePath(QStringLiteral("service-target.conf"));
+    const QString qtTarget = directory.filePath(QStringLiteral("qt-target.conf"));
+    const QString serviceLink = directory.filePath(QStringLiteral("service-link.conf"));
+    const QString qtLink = directory.filePath(QStringLiteral("qt-link.conf"));
+    for (const QString &path : {serviceTarget, qtTarget}) {
+        QSettings settings(path, QSettings::IniFormat);
+        settings.setValue(QStringLiteral("Other/retain"), QStringLiteral("yes"));
+        settings.sync();
+        QVERIFY(settings.status() == QSettings::NoError);
+    }
+    QVERIFY(QFile::setPermissions(serviceTarget, QFile::ReadOwner | QFile::WriteOwner
+                                                     | QFile::ReadGroup));
+    QVERIFY(QFile::setPermissions(qtTarget, QFile::ReadOwner | QFile::WriteOwner
+                                               | QFile::ReadGroup));
+
+    ExplorerSettings settings;
+    settings.currentPath = QStringLiteral("/permissions");
+    QVERIFY(SettingsService(serviceTarget).save(settings));
+    QSettings qtSettings(qtTarget, QSettings::IniFormat);
+    qtSettings.setValue(QStringLiteral("Explorer/currentPath"), settings.currentPath);
+    qtSettings.sync();
+    QCOMPARE(QFileInfo(serviceTarget).permissions(), QFileInfo(qtTarget).permissions());
+
+    QVERIFY(QFile::link(serviceTarget, serviceLink));
+    QVERIFY(QFile::link(qtTarget, qtLink));
+    settings.currentPath = QStringLiteral("/symlink");
+    QVERIFY(SettingsService(serviceLink).save(settings));
+    QSettings qtSymlink(qtLink, QSettings::IniFormat);
+    qtSymlink.setValue(QStringLiteral("Explorer/currentPath"), settings.currentPath);
+    qtSymlink.sync();
+    QCOMPARE(QFileInfo(serviceLink).isSymLink(), QFileInfo(qtLink).isSymLink());
+    QCOMPARE(QSettings(serviceLink, QSettings::IniFormat)
+                 .value(QStringLiteral("Explorer/currentPath")).toString(),
+             QSettings(qtLink, QSettings::IniFormat)
+                 .value(QStringLiteral("Explorer/currentPath")).toString());
+}
+
+void SettingsServiceTest::fallsBackForBomAndPercentEncodedQtKeys()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QPair<QString, QByteArray>> fixtures{
+        {QStringLiteral("percent.conf"),
+         QByteArrayLiteral("[Explorer]\ncurrent%50ath=/escaped-key\nshowPreview=true\n")},
+        {QStringLiteral("bom.conf"),
+         QByteArray::fromHex("efbbbf")
+             + QByteArrayLiteral("[Explorer]\ncurrentPath=/bom\nshowPreview=true\n")},
+    };
+    for (const auto &[name, bytes] : fixtures) {
+        const QString path = directory.filePath(name);
+        QFile raw(path);
+        QVERIFY(raw.open(QIODevice::WriteOnly));
+        QCOMPARE(raw.write(bytes), bytes.size());
+        raw.close();
+
+        QSettings reference(path, QSettings::IniFormat);
+        const QString expectedPath = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        const bool expectedPreview = reference.value(QStringLiteral("Explorer/showPreview")).toBool();
+        QCOMPARE(expectedPath, name == QStringLiteral("percent.conf")
+                                   ? QStringLiteral("/escaped-key")
+                                   : QStringLiteral("/bom"));
+        QVERIFY(expectedPreview);
+        const ExplorerSettings loaded = SettingsService(path).load();
+        QCOMPARE(loaded.currentPath, expectedPath);
+        QCOMPARE(loaded.showPreview, expectedPreview);
+    }
+}
+
+void SettingsServiceTest::roundTripsControlCharactersUsingQtFallback()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("controls.conf"));
+    QString value = QStringLiteral("/before");
+    value.append(QChar(0));
+    value.append(QChar(1));
+    value.append(QStringLiteral("after"));
+
+    ExplorerSettings settings;
+    settings.currentPath = value;
+    QVERIFY(SettingsService(path).save(settings));
+
+    QSettings reference(path, QSettings::IniFormat);
+    reference.sync();
+    QCOMPARE(reference.status(), QSettings::NoError);
+    QCOMPARE(reference.value(QStringLiteral("Explorer/currentPath")).toString(), value);
+    QCOMPARE(SettingsService(path).load().currentPath, value);
+}
+
+void SettingsServiceTest::matchesQtDoubleConversionForExtremeStrings()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QString> inputs{
+        QStringLiteral("1.25"), QStringLiteral("inf"), QStringLiteral("-inf"),
+        QStringLiteral("nan"), QStringLiteral("1e9999"), QStringLiteral(" 1.25 "),
+        QStringLiteral("invalid-number"),
+    };
+    for (qsizetype index = 0; index < inputs.size(); ++index) {
+        const QString path = directory.filePath(QString::number(index) + QStringLiteral(".conf"));
+        QSettings reference(path, QSettings::IniFormat);
+        reference.setValue(QStringLiteral("Explorer/zoomLevel"), inputs[index]);
+        reference.sync();
+        const double expected = reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
+        const double actual = SettingsService(path).load().zoomLevel;
+        if (std::isnan(expected)) {
+            QVERIFY(std::isnan(actual));
+        } else {
+            QCOMPARE(actual, expected);
+        }
+    }
+}
+
+void SettingsServiceTest::fallsBackForNulAndUnpairedSurrogatePaths()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString prefixPath = directory.filePath(QStringLiteral("prefix.conf"));
+    QSettings prefix(prefixPath, QSettings::IniFormat);
+    prefix.setValue(QStringLiteral("Explorer/currentPath"), QStringLiteral("/prefix"));
+    prefix.sync();
+
+    const QString nulPath = prefixPath + QChar(0) + QStringLiteral("ignored");
+    QSettings nulReference(nulPath, QSettings::IniFormat);
+    nulReference.sync();
+    QCOMPARE(SettingsService(nulPath).load().currentPath,
+             nulReference.value(QStringLiteral("Explorer/currentPath")).toString());
+
+    QString unpairedPath = directory.filePath(QStringLiteral("unpaired"));
+    unpairedPath.append(QChar(0xd800));
+    QSettings surrogateReference(unpairedPath, QSettings::IniFormat);
+    surrogateReference.sync();
+    QCOMPARE(SettingsService(unpairedPath).load().currentPath,
+             surrogateReference.value(QStringLiteral("Explorer/currentPath")).toString());
 }
 
 void SettingsServiceTest::returnsLegacyDefaultsWhenFileIsMissing()

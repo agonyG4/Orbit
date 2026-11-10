@@ -49,6 +49,9 @@ ExplorerSettingsView explorer_settings_loaded_view(const StoredSettings *state);
 void explorer_settings_loaded_free(StoredSettings *state);
 bool explorer_settings_save(const ExplorerSettingsView *state, void *context,
                             ExplorerSettingsWrite write);
+StoredSettings *explorer_settings_load_ini(const char *utf8_path);
+bool explorer_settings_ini_compatible(const char *utf8_path);
+bool explorer_settings_save_ini(const char *utf8_path, const ExplorerSettingsView *state);
 ExplorerSettingsChange explorer_settings_compare(const ExplorerSettingsView *before,
                                                  const ExplorerSettingsView *after);
 enum ExplorerZoomStep { EXPLORER_ZOOM_RESET, EXPLORER_ZOOM_IN, EXPLORER_ZOOM_OUT };
