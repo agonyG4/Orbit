@@ -1,6 +1,7 @@
 #include "controllers/app_state_facade.h"
 #include "backend/backend_protocol_bridge.h"
 #include "launch_policy_core.h"
+#include "portal_core.h"
 #include "settings_core.h"
 #include "runtime/startup_trace.h"
 #include "runtime/thumbnail_image_provider.h"
@@ -13,7 +14,6 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QMimeDatabase>
-#include <QSaveFile>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -1871,19 +1871,12 @@ QString AppStateFacade::emblemIconSource(
 
 bool AppStateFacade::writePortalResult(const QString &json)
 {
-    const QString path = qEnvironmentVariable("ASTREA_FILE_DIALOG_RESULT_FILE").isEmpty()
-        ? qEnvironmentVariable("BENCH_FILE_DIALOG_RESULT_FILE")
-        : qEnvironmentVariable("ASTREA_FILE_DIALOG_RESULT_FILE");
-    if (path.isEmpty() || json.isEmpty()) {
-        return false;
-    }
-    QSaveFile output(path);
-    if (!output.open(QIODevice::WriteOnly)) {
-        return false;
-    }
-    output.write(json.toUtf8());
-    output.write("\n");
-    return output.commit();
+    const auto primary = qEnvironmentVariable("ASTREA_FILE_DIALOG_RESULT_FILE").toUtf8();
+    const auto fallback = qEnvironmentVariable("BENCH_FILE_DIALOG_RESULT_FILE").toUtf8();
+    const auto contents = json.toUtf8();
+    return explorer_portal_write_result(ProtocolBridge::bytes(primary),
+                                        ProtocolBridge::bytes(fallback),
+                                        ProtocolBridge::bytes(contents));
 }
 
 BackendRequestId AppStateFacade::connectToNetwork(const QString &address)

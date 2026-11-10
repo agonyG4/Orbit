@@ -3,7 +3,9 @@
 
 #include <functional>
 #include <QJsonDocument>
+#include <QFile>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -47,6 +49,7 @@ private slots:
     void locksPublicQmlContract();
     void routesAndPersistsFolderPreparationMode();
     void exposesResolverAndDialogCompatibility();
+    void writesPortalResultUsingConfiguredPaths();
     void matchesDialogWildcardsLikeQt();
     void propagatesNavigationAndBackendFailure();
     void preservesSelectionAcrossModelRefresh();
@@ -78,6 +81,37 @@ struct FacadeFixture
     SelectionController selection {&model};
     PreviewController preview {&client, &model};
 };
+
+void AppStateFacadeTest::writesPortalResultUsingConfiguredPaths()
+{
+    QTemporaryDir directory;
+    const bool hadPrimary = qEnvironmentVariableIsSet("ASTREA_FILE_DIALOG_RESULT_FILE");
+    const bool hadFallback = qEnvironmentVariableIsSet("BENCH_FILE_DIALOG_RESULT_FILE");
+    const auto primaryBefore = qgetenv("ASTREA_FILE_DIALOG_RESULT_FILE");
+    const auto fallbackBefore = qgetenv("BENCH_FILE_DIALOG_RESULT_FILE");
+    const auto restore = qScopeGuard([&] {
+        if (hadPrimary) qputenv("ASTREA_FILE_DIALOG_RESULT_FILE", primaryBefore);
+        else qunsetenv("ASTREA_FILE_DIALOG_RESULT_FILE");
+        if (hadFallback) qputenv("BENCH_FILE_DIALOG_RESULT_FILE", fallbackBefore);
+        else qunsetenv("BENCH_FILE_DIALOG_RESULT_FILE");
+    });
+    const QString primary = directory.filePath(QStringLiteral("primary.json"));
+    const QString fallback = directory.filePath(QStringLiteral("fallback.json"));
+    qputenv("ASTREA_FILE_DIALOG_RESULT_FILE", primary.toUtf8());
+    qputenv("BENCH_FILE_DIALOG_RESULT_FILE", fallback.toUtf8());
+    FacadeFixture fixture;
+    AppStateFacade facade(&fixture.navigation, &fixture.selection, &fixture.model);
+    QVERIFY(facade.writePortalResult(QStringLiteral("{\"ok\":true}")));
+    QFile file(primary);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArrayLiteral("{\"ok\":true}\n"));
+    QVERIFY(!QFile::exists(fallback));
+    qunsetenv("ASTREA_FILE_DIALOG_RESULT_FILE");
+    QVERIFY(facade.writePortalResult(QStringLiteral("[]")));
+    QFile fallbackFile(fallback);
+    QVERIFY(fallbackFile.open(QIODevice::ReadOnly));
+    QCOMPARE(fallbackFile.readAll(), QByteArrayLiteral("[]\n"));
+}
 
 AppStateFacadeDependencies facadeDependencies(
     FacadeFixture &fixture,

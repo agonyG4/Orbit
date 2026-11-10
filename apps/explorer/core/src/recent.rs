@@ -542,6 +542,16 @@ pub(crate) fn save_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
         ));
     }
     fs::create_dir_all(save_parent(path))?;
+    save_atomic_existing_parent(path, contents)
+}
+
+pub(crate) fn save_atomic_existing_parent(path: &Path, contents: &[u8]) -> io::Result<()> {
+    if path.file_name().is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid storage path",
+        ));
+    }
     let target = save_target(path)?;
     let existing_permissions = match fs::metadata(&target) {
         Ok(metadata) if metadata.is_file() => {

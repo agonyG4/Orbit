@@ -3,6 +3,51 @@ use crate::ExplorerCoreString;
 use crate::backend_protocol::{array, strip_bom, view};
 use std::ffi::c_void;
 
+fn write_result(primary: &str, fallback: &str, json: &str) -> bool {
+    let path = if primary.is_empty() {
+        fallback
+    } else {
+        primary
+    };
+    if path.is_empty() || json.is_empty() {
+        return false;
+    }
+    let mut contents = json.as_bytes().to_vec();
+    contents.push(b'\n');
+    crate::recent::save_atomic_existing_parent(std::path::Path::new(path), &contents).is_ok()
+}
+
+/// # Safety
+/// Each argument is a readable UTF-8 byte range for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_portal_write_result(
+    primary: ExplorerCoreString,
+    fallback: ExplorerCoreString,
+    json: ExplorerCoreString,
+) -> bool {
+    std::panic::catch_unwind(|| {
+        // SAFETY: caller guarantees readable ranges for the call.
+        let (Some(primary), Some(fallback), Some(json)) = (unsafe {
+            (
+                array(primary.data, primary.len),
+                array(fallback.data, fallback.len),
+                array(json.data, json.len),
+            )
+        }) else {
+            return false;
+        };
+        let (Ok(primary), Ok(fallback), Ok(json)) = (
+            std::str::from_utf8(primary),
+            std::str::from_utf8(fallback),
+            std::str::from_utf8(json),
+        ) else {
+            return false;
+        };
+        write_result(primary, fallback, json)
+    })
+    .unwrap_or(false)
+}
+
 #[derive(Default)]
 pub struct Portal {
     active: bool,
@@ -257,6 +302,24 @@ pub unsafe extern "C" fn explorer_portal_startup_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_portal_result_to_primary_or_fallback_without_creating_directories() {
+        let directory = tempfile::tempdir().unwrap();
+        let primary = directory.path().join("primary.json");
+        let fallback = directory.path().join("fallback.json");
+        let primary = primary.to_str().unwrap();
+        let fallback = fallback.to_str().unwrap();
+        assert!(write_result(primary, fallback, "{\"ok\":true}"));
+        assert_eq!(std::fs::read(primary).unwrap(), b"{\"ok\":true}\n");
+        assert!(!std::path::Path::new(fallback).exists());
+        assert!(write_result("", fallback, "[]"));
+        assert_eq!(std::fs::read(fallback).unwrap(), b"[]\n");
+        assert!(!write_result("", fallback, ""));
+        let missing = directory.path().join("missing/result.json");
+        assert!(!write_result(missing.to_str().unwrap(), fallback, "{}"));
+        assert!(!missing.parent().unwrap().exists());
+    }
 
     unsafe extern "C" fn selection_item(
         context: *mut c_void,

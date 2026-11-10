@@ -17,6 +17,8 @@ PortalStartupOptions *explorer_portal_startup_parse(ExplorerCoreString json);
 void explorer_portal_startup_free(PortalStartupOptions *options);
 /* String views borrow the options until freed. */
 ExplorerPortalStartupView explorer_portal_startup_view(const PortalStartupOptions *options);
+bool explorer_portal_write_result(ExplorerCoreString primary, ExplorerCoreString fallback,
+                                  ExplorerCoreString json);
 
 typedef struct ExplorerPortal ExplorerPortal;
 typedef struct ExplorerPortalDecision {
