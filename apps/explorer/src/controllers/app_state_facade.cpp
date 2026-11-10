@@ -336,11 +336,10 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
             &Services::FilesystemService::operationFinished,
             this,
             [this](const UtilityResult &result) {
-                if (result.operation == QStringLiteral("install-appimage")) {
-                    m_appImageInstallRunning = false;
+                const auto operation = result.operation.toUtf8();
+                if (explorer_facade_actions_complete_install(m_actions.get(), ProtocolBridge::bytes(operation))) {
                     emit archiveStateChanged();
                 }
-                const auto operation = result.operation.toUtf8();
                 const auto network = explorer_network_complete(
                     &m_networkRequests, result.requestId, ProtocolBridge::bytes(operation),
                     result.ok, result.data.value(QStringLiteral("mountCount")).toDouble());
@@ -465,7 +464,7 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
             &Services::WallpaperService::finished,
             this,
             [this](quint64, bool ok, const QString &error) {
-                m_wallpaperApplyRunning = false;
+                explorer_facade_actions_complete_wallpaper(m_actions.get());
                 emit wallpaperStateChanged();
                 emit filesystemActionFinished(0, QStringLiteral("wallpaper"), ok, {}, error);
             });
@@ -1082,8 +1081,12 @@ QString AppStateFacade::archiveConflictName() const
 {
     return m_archive == nullptr ? QString() : m_archive->conflictName();
 }
-bool AppStateFacade::appImageInstallRunning() const { return m_appImageInstallRunning; }
-bool AppStateFacade::wallpaperApplyRunning() const { return m_wallpaperApplyRunning; }
+bool AppStateFacade::appImageInstallRunning() const {
+    return explorer_facade_actions_running(m_actions.get(), EXPLORER_FACADE_APPIMAGE);
+}
+bool AppStateFacade::wallpaperApplyRunning() const {
+    return explorer_facade_actions_running(m_actions.get(), EXPLORER_FACADE_WALLPAPER);
+}
 
 void AppStateFacade::setShowPreview(bool showPreviewValue)
 {
@@ -1626,16 +1629,16 @@ void AppStateFacade::startFolderCompression(const QString &path, const QString &
 }
 void AppStateFacade::installAppImage(const QString &path)
 {
-    if (m_filesystemService != nullptr) {
-        m_appImageInstallRunning = true;
+    if (explorer_facade_actions_start(m_actions.get(), EXPLORER_FACADE_APPIMAGE,
+                                      m_filesystemService != nullptr)) {
         emit archiveStateChanged();
         m_filesystemService->installAppImage(path);
     }
 }
 void AppStateFacade::setAsWallpaper(const QString &path)
 {
-    if (m_wallpaperService != nullptr) {
-        m_wallpaperApplyRunning = true;
+    if (explorer_facade_actions_start(m_actions.get(), EXPLORER_FACADE_WALLPAPER,
+                                      m_wallpaperService != nullptr)) {
         emit wallpaperStateChanged();
         m_wallpaperService->apply(path);
     }

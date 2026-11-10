@@ -627,8 +627,8 @@ private:
     Services::FilesystemService *m_filesystemService = nullptr;
     ExplorerNetworkRequests m_networkRequests {};
     Services::DirectoryMetricsService *m_directoryMetricsService = nullptr;
-    bool m_appImageInstallRunning = false;
-    bool m_wallpaperApplyRunning = false;
+    std::unique_ptr<ExplorerFacadeActions, decltype(&explorer_facade_actions_free)> m_actions{
+        explorer_facade_actions_new(), &explorer_facade_actions_free};
     OpenWithController *m_openWith = nullptr;
     Services::LaunchService *m_launchService = nullptr;
     Services::WindowsLaunchController *m_windowsLaunchController = nullptr;

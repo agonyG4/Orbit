@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -24,6 +25,7 @@
 #include "services/recent_store.h"
 #include "services/settings_service.h"
 #include "services/windows_launch_controller.h"
+#include "services/wallpaper_service.h"
 #include "controllers/explorer_settings_controller.h"
 #include "controllers/sidebar_favorites_controller.h"
 
@@ -50,6 +52,8 @@ private slots:
     void routesAndPersistsFolderPreparationMode();
     void exposesResolverAndDialogCompatibility();
     void writesPortalResultUsingConfiguredPaths();
+    void projectsAppImageInstallLifecycle();
+    void projectsSynchronousWallpaperFailure();
     void matchesDialogWildcardsLikeQt();
     void propagatesNavigationAndBackendFailure();
     void preservesSelectionAcrossModelRefresh();
@@ -161,6 +165,57 @@ DirectoryEntry facadeSelectionEntry(const QString &name, const QString &path)
     entry.filePath = path;
     entry.fileUrl = QUrl::fromLocalFile(path);
     return entry;
+}
+
+void AppStateFacadeTest::projectsAppImageInstallLifecycle()
+{
+    FacadeFixture fixture;
+    FilesystemService filesystem(&fixture.client);
+    AppStateFacade facade(facadeDependencies(
+        fixture, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &filesystem));
+    QSignalSpy changed(&facade, &AppStateFacade::archiveStateChanged);
+    QVERIFY(!facade.appImageInstallRunning());
+    facade.installAppImage(QStringLiteral("/tmp/test.AppImage"));
+    QVERIFY(facade.appImageInstallRunning());
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(fixture.client.utilityRequests().size(), 1);
+    const auto other = facade.checkExecutable(QStringLiteral("test"));
+    UtilityResult result;
+    result.operation = QStringLiteral("which");
+    result.ok = true;
+    fixture.client.completeUtility(other, result);
+    QCoreApplication::processEvents();
+    QVERIFY(facade.appImageInstallRunning());
+    result.operation = QStringLiteral("install-appimage");
+    fixture.client.completeUtility(1, result);
+    QTRY_VERIFY(!facade.appImageInstallRunning());
+    QCOMPARE(changed.count(), 2);
+}
+
+void AppStateFacadeTest::projectsSynchronousWallpaperFailure()
+{
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    const auto previous = qgetenv("PATH");
+    const auto restore = qScopeGuard([&] {
+        if (hadPath) qputenv("PATH", previous);
+        else qunsetenv("PATH");
+    });
+    qputenv("PATH", QByteArray());
+    QVERIFY(QStandardPaths::findExecutable(QStringLiteral("awww")).isEmpty());
+    QVERIFY(QStandardPaths::findExecutable(QStringLiteral("swww")).isEmpty());
+    FacadeFixture fixture;
+    WallpaperService wallpaper;
+    auto dependencies = facadeDependencies(fixture);
+    dependencies.wallpaper = &wallpaper;
+    AppStateFacade facade(dependencies);
+    QSignalSpy changed(&facade, &AppStateFacade::wallpaperStateChanged);
+    QSignalSpy finished(&facade, &AppStateFacade::filesystemActionFinished);
+    facade.setAsWallpaper(QStringLiteral("/tmp/test.png"));
+    QVERIFY(!facade.wallpaperApplyRunning());
+    QCOMPARE(changed.count(), 2);
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.first().at(1).toString(), QStringLiteral("wallpaper"));
+    QCOMPARE(finished.first().at(2).toBool(), false);
 }
 
 void AppStateFacadeTest::exposesPersistedSettingsAndNavigationOptions()

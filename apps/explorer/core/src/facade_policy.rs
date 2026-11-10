@@ -1,6 +1,90 @@
 //! Directory metrics projection and trash routing policy for the Explorer facade.
 use crate::directory_index_ffi::ExplorerDirectoryKey;
 
+#[derive(Default)]
+pub struct Actions {
+    appimage: bool,
+    wallpaper: bool,
+}
+
+impl Actions {
+    fn start(&mut self, kind: u8, available: bool) -> bool {
+        if !available {
+            return false;
+        }
+        match kind {
+            0 => self.appimage = true,
+            1 => self.wallpaper = true,
+            _ => return false,
+        }
+        true
+    }
+    fn complete_install(&mut self, operation: &[u8]) -> bool {
+        if operation != b"install-appimage" {
+            return false;
+        }
+        self.appimage = false;
+        true
+    }
+    fn complete_wallpaper(&mut self) {
+        self.wallpaper = false;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_facade_actions_new() -> *mut Actions {
+    Box::into_raw(Box::new(Actions::default()))
+}
+
+/// # Safety
+/// State is null or a live allocation consumed exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_actions_free(state: *mut Actions) {
+    if !state.is_null() {
+        drop(unsafe { Box::from_raw(state) });
+    }
+}
+
+/// # Safety
+/// State is live and exclusively accessed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_actions_start(
+    state: &mut Actions,
+    kind: u8,
+    available: bool,
+) -> bool {
+    state.start(kind, available)
+}
+
+/// # Safety
+/// State is live and exclusively accessed; operation is readable for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_actions_complete_install(
+    state: &mut Actions,
+    operation: crate::ExplorerCoreString,
+) -> bool {
+    unsafe { crate::backend_protocol::array(operation.data, operation.len) }
+        .is_some_and(|operation| state.complete_install(operation))
+}
+
+/// # Safety
+/// State is live and exclusively accessed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_actions_complete_wallpaper(state: &mut Actions) {
+    state.complete_wallpaper();
+}
+
+/// # Safety
+/// State is live and shared without concurrent mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_actions_running(state: &Actions, kind: u8) -> bool {
+    match kind {
+        0 => state.appimage,
+        1 => state.wallpaper,
+        _ => false,
+    }
+}
+
 type SelectedName = unsafe extern "C" fn(*mut std::ffi::c_void, i32) -> ExplorerDirectoryKey;
 
 /// # Safety
@@ -380,6 +464,23 @@ pub extern "C" fn explorer_facade_drop_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facade_actions_follow_service_starts_and_matching_completions() {
+        let mut state = Actions::default();
+        assert!(!state.start(0, false));
+        assert!(!state.appimage);
+        assert!(state.start(0, true));
+        assert!(state.start(1, true));
+        assert!(state.appimage && state.wallpaper);
+        assert!(!state.complete_install(b"unrelated"));
+        assert!(state.appimage);
+        assert!(state.complete_install(b"install-appimage"));
+        assert!(!state.appimage && state.wallpaper);
+        state.complete_wallpaper();
+        assert!(!state.wallpaper);
+        assert!(state.complete_install(b"install-appimage"));
+    }
 
     #[test]
     fn metrics_rejects_superseded_starts_and_events_after_finish() {
