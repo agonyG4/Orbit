@@ -18,26 +18,35 @@ bool DesktopApplication::usable() const {
 }
 
 DesktopApplicationCatalog::DesktopApplicationCatalog(XdgPaths paths, QObject *parent)
-    : QObject(parent), m_paths(std::move(paths)) {}
+    : QObject(parent), m_paths(std::move(paths)),
+      m_discovery(explorer_desktop_discovery_new()) {
+    if (!m_discovery) qFatal("Cannot create Explorer desktop discovery state");
+}
 
 DesktopApplicationCatalog::~DesktopApplicationCatalog() {
     if (m_discoveryThread != nullptr && m_discoveryThread->isRunning()) {
         m_discoveryThread->requestInterruption();
         m_discoveryThread->wait();
     }
+    explorer_desktop_discovery_free(m_discovery);
 }
 
 const DesktopApplicationCatalog::Snapshot &DesktopApplicationCatalog::snapshot() const {
     return m_snapshot;
 }
 
-bool DesktopApplicationCatalog::ready() const { return m_ready; }
+bool DesktopApplicationCatalog::ready() const {
+    return explorer_desktop_discovery_ready(m_discovery);
+}
 
 void DesktopApplicationCatalog::discover() {
-    if (m_ready || (m_discoveryThread != nullptr && m_discoveryThread->isRunning())) {
-        return;
-    }
-    const quint64 generation = ++m_generation;
+    if (ready()) return;
+    const bool threadRunning = m_discoveryThread != nullptr && m_discoveryThread->isRunning();
+    bool accepted = false;
+    uint64_t generation = 0;
+    CoreBridge::require(explorer_desktop_discovery_request(
+        m_discovery, threadRunning, &accepted, &generation));
+    if (!accepted) return;
     const XdgPaths paths = m_paths;
     const QPointer<DesktopApplicationCatalog> self(this);
     QThread *thread = QThread::create([self, paths, generation]() {
@@ -51,11 +60,12 @@ void DesktopApplicationCatalog::discover() {
         QMetaObject::invokeMethod(
             self,
             [self, snapshot, generation]() {
-                if (!self || generation != self->m_generation) {
-                    return;
-                }
+                if (!self) return;
+                bool accepted = false;
+                CoreBridge::require(explorer_desktop_discovery_accept(
+                    self->m_discovery, generation, &accepted));
+                if (!accepted) return;
                 self->m_snapshot = snapshot;
-                self->m_ready = true;
                 emit self->catalogReady();
             },
             Qt::QueuedConnection);

@@ -47,6 +47,11 @@ pub struct ExplorerDesktopCatalog {
     _mime_views: Vec<Vec<ExplorerCoreString>>,
     views: Vec<ExplorerDesktopApplication>,
 }
+/// Request lifecycle state for the asynchronous Qt catalog adapter.
+pub struct ExplorerDesktopDiscovery {
+    generation: u64,
+    ready: bool,
+}
 impl ExplorerDesktopCatalog {
     pub(crate) fn resolve(&self, id: &str, roots: &[String]) -> DesktopApplication {
         desktop::resolve(id, &self.applications, roots)
@@ -164,6 +169,92 @@ fn catalog(applications: Vec<DesktopApplication>) -> Box<ExplorerDesktopCatalog>
         _mime_views: mime_views,
         views,
     })
+}
+
+/// # Safety
+/// Returns an owned state handle; free it exactly once after all calls finish.
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_desktop_discovery_new() -> *mut ExplorerDesktopDiscovery {
+    catch_unwind(|| {
+        Box::into_raw(Box::new(ExplorerDesktopDiscovery {
+            generation: 0,
+            ready: false,
+        }))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// Null or a live state handle freed exactly once after all calls finish.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_desktop_discovery_free(state: *mut ExplorerDesktopDiscovery) {
+    if !state.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: ownership transfers back exactly once.
+            drop(unsafe { Box::from_raw(state) });
+        }));
+    }
+}
+
+/// # Safety
+/// Live exclusive state and a separate writable generation output are required.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_desktop_discovery_request(
+    state: *mut ExplorerDesktopDiscovery,
+    thread_running: bool,
+    accepted: *mut bool,
+    generation: *mut u64,
+) -> i32 {
+    status(|| {
+        if state.is_null() || accepted.is_null() || generation.is_null() {
+            return Err(INVALID);
+        }
+        // SAFETY: caller provides the exclusive state and separate outputs.
+        unsafe {
+            let state = &mut *state;
+            *accepted = false;
+            *generation = state.generation;
+            if !state.ready && !thread_running {
+                state.generation = state.generation.wrapping_add(1);
+                *generation = state.generation;
+                *accepted = true;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// # Safety
+/// Live exclusive state and separate writable output are required.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_desktop_discovery_accept(
+    state: *mut ExplorerDesktopDiscovery,
+    generation: u64,
+    accepted: *mut bool,
+) -> i32 {
+    status(|| {
+        if state.is_null() || accepted.is_null() {
+            return Err(INVALID);
+        }
+        // SAFETY: caller provides the exclusive state and separate output.
+        unsafe {
+            let state = &mut *state;
+            *accepted = generation == state.generation;
+            if *accepted {
+                state.ready = true;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// # Safety
+/// Null or live shared state with no concurrent mutation/free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_desktop_discovery_ready(
+    state: *const ExplorerDesktopDiscovery,
+) -> bool {
+    !state.is_null() && unsafe { (*state).ready }
 }
 fn string_snapshot(values: Vec<(String, bool)>) -> Box<ExplorerDesktopStrings> {
     let (values, flags): (Vec<_>, Vec<_>) = values.into_iter().unzip();
@@ -577,6 +668,78 @@ mod tests {
     unsafe fn read(value: &ExplorerCoreString) -> String {
         // SAFETY: test callers pass live view ranges.
         unsafe { text(value) }.unwrap()
+    }
+
+    #[test]
+    fn discovery_gates_requests_and_rejects_stale_generations() {
+        // SAFETY: the state is exclusively accessed and freed exactly once.
+        unsafe {
+            let state = explorer_desktop_discovery_new();
+            assert!(!state.is_null());
+            let mut accepted = false;
+            let mut first_generation = 0;
+            assert_eq!(
+                explorer_desktop_discovery_request(
+                    state,
+                    false,
+                    &mut accepted,
+                    &mut first_generation,
+                ),
+                OK
+            );
+            assert!(accepted);
+            assert_eq!(first_generation, 1);
+
+            let mut ignored_generation = 0;
+            assert_eq!(
+                explorer_desktop_discovery_request(
+                    state,
+                    true,
+                    &mut accepted,
+                    &mut ignored_generation,
+                ),
+                OK
+            );
+            assert!(!accepted);
+            assert_eq!(ignored_generation, first_generation);
+
+            let mut second_generation = 0;
+            assert_eq!(
+                explorer_desktop_discovery_request(
+                    state,
+                    false,
+                    &mut accepted,
+                    &mut second_generation,
+                ),
+                OK
+            );
+            assert!(accepted);
+            assert_eq!(second_generation, first_generation + 1);
+
+            assert_eq!(
+                explorer_desktop_discovery_accept(state, first_generation, &mut accepted),
+                OK
+            );
+            assert!(!accepted);
+            assert!(!explorer_desktop_discovery_ready(state));
+            assert_eq!(
+                explorer_desktop_discovery_accept(state, second_generation, &mut accepted),
+                OK
+            );
+            assert!(accepted);
+            assert!(explorer_desktop_discovery_ready(state));
+            assert_eq!(
+                explorer_desktop_discovery_request(
+                    state,
+                    false,
+                    &mut accepted,
+                    &mut ignored_generation,
+                ),
+                OK
+            );
+            assert!(!accepted);
+            explorer_desktop_discovery_free(state);
+        }
     }
 
     #[test]

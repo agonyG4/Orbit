@@ -8,6 +8,7 @@
 #include <QStringList>
 
 #include "services/xdg_paths.h"
+#include "desktop_core.h"
 
 namespace Astrea::Explorer::Native::Services {
 
@@ -59,8 +60,7 @@ private:
     XdgPaths m_paths;
     Snapshot m_snapshot;
     QPointer<QThread> m_discoveryThread;
-    quint64 m_generation = 0;
-    bool m_ready = false;
+    ExplorerDesktopDiscovery *m_discovery = nullptr;
 };
 
 } // namespace Astrea::Explorer::Native::Services

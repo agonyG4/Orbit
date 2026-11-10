@@ -17,6 +17,7 @@ class OpenWithControllerTest final : public QObject
 
 private slots:
     void exposesTypedApplicationCatalogAndSelection();
+    void desktopCatalogDiscoveryIsGatedAndPublishesOnce();
     void reentrantDiscoveryKeepsNewestListAndDefault();
     void resolvesDesktopEntryForRecentHistory();
     void resolvesManyDesktopEntriesThroughOneIndexedCatalog();
@@ -29,6 +30,31 @@ private slots:
     void keepsSnapshotLookupKeysSeparateFromApplicationIds();
     void keepsIdentityForUnreadableDesktopFiles();
 };
+
+void OpenWithControllerTest::desktopCatalogDiscoveryIsGatedAndPublishesOnce()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    Services::XdgPaths paths;
+    paths.dataHome = fixture.path();
+    const QString root = QDir(fixture.path()).filePath(QStringLiteral("applications"));
+    QVERIFY(QDir().mkpath(root));
+    QFile file(QDir(root).filePath(QStringLiteral("sample.desktop")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write("[Desktop Entry]\nType=Application\nName=Sample\nExec=sample\n") > 0);
+    file.close();
+
+    Services::DesktopApplicationCatalog catalog(paths);
+    QSignalSpy ready(&catalog, &Services::DesktopApplicationCatalog::catalogReady);
+    catalog.discover();
+    catalog.discover();
+    QTRY_COMPARE(ready.size(), 1);
+    QVERIFY(catalog.ready());
+    QVERIFY(catalog.snapshot().contains(QStringLiteral("sample.desktop")));
+    catalog.discover();
+    QCoreApplication::processEvents();
+    QCOMPARE(ready.size(), 1);
+}
 
 void OpenWithControllerTest::keepsIdentityForUnreadableDesktopFiles()
 {

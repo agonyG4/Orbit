@@ -20,6 +20,7 @@ typedef struct ExplorerXdgPaths {
     ExplorerCoreStringList config_dirs, data_dirs;
 } ExplorerXdgPaths;
 typedef struct ExplorerDesktopCatalog ExplorerDesktopCatalog;
+typedef struct ExplorerDesktopDiscovery ExplorerDesktopDiscovery;
 typedef struct ExplorerDesktopStrings ExplorerDesktopStrings;
 typedef struct ExplorerXdgSnapshot ExplorerXdgSnapshot;
 typedef struct ExplorerDesktopApplicationList {
@@ -42,6 +43,13 @@ int32_t explorer_desktop_resolve(ExplorerCoreString id, const ExplorerDesktopCat
                                  ExplorerCoreStringList roots, ExplorerDesktopCatalog **out);
 ExplorerDesktopApplicationList explorer_desktop_catalog_view(const ExplorerDesktopCatalog *catalog);
 void explorer_desktop_catalog_free(ExplorerDesktopCatalog *catalog);
+ExplorerDesktopDiscovery *explorer_desktop_discovery_new(void);
+void explorer_desktop_discovery_free(ExplorerDesktopDiscovery *state);
+int32_t explorer_desktop_discovery_request(ExplorerDesktopDiscovery *state, bool thread_running,
+                                          bool *accepted, uint64_t *generation);
+int32_t explorer_desktop_discovery_accept(ExplorerDesktopDiscovery *state, uint64_t generation,
+                                          bool *accepted);
+bool explorer_desktop_discovery_ready(const ExplorerDesktopDiscovery *state);
 int32_t explorer_desktop_usable(ExplorerCoreString kind, ExplorerCoreString exec, bool hidden,
                                 bool *out);
 int32_t explorer_desktop_normalize_id(ExplorerCoreString value, ExplorerCoreBytes *out);
