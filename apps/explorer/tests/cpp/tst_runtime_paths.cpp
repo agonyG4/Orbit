@@ -109,6 +109,7 @@ class RuntimePathsTest final : public QObject
 
 private slots:
     void explicitRootWins();
+    void explicitRootPreservesWhitespaceAndCleansSegments();
     void explicitEmptyRootIsRejectedWithoutFallback();
     void invalidExplicitRootIsRejectedWithoutFallback();
     void invalidInstalledRootFallsThroughToDevelopment();
@@ -121,6 +122,19 @@ private slots:
     void missingFileDialogIsRejected();
     void loadsTranslationCatalogsWithFallback();
 };
+
+void RuntimePathsTest::explicitRootPreservesWhitespaceAndCleansSegments()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QString root = fixture.filePath(QStringLiteral(" runtime "));
+    createRuntimeRoot(root);
+    QProcessEnvironment environment = environmentWithoutRoot();
+    environment.insert(QStringLiteral("ASTREA_ROOT"), root + QStringLiteral("/Apps/.."));
+    const auto result = ExplorerRuntimeResolver::resolve({}, {}, environment);
+    QVERIFY(result.valid);
+    QCOMPARE(result.root, root);
+}
 
 void RuntimePathsTest::loadsTranslationCatalogsWithFallback()
 {

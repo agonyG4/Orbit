@@ -9,10 +9,9 @@ typedef struct ExplorerRuntimeResolution ExplorerRuntimeResolution;
 typedef struct ExplorerRuntimeInput {
     bool explicit_set;
     ExplorerDirectoryKey supplied;
-    ExplorerDirectoryKey explicit_root;
-    ExplorerDirectoryKey prefix;
+    ExplorerDirectoryKey executable;
     ExplorerDirectoryKey development;
-    ExplorerDirectoryKey user;
+    ExplorerDirectoryKey home;
 } ExplorerRuntimeInput;
 typedef struct ExplorerRuntimeView {
     ExplorerDirectoryKey root;
@@ -34,11 +33,14 @@ enum ExplorerRuntimeProbeKind {
     EXPLORER_RUNTIME_EXECUTABLE,
 };
 typedef bool (*ExplorerRuntimeProbe)(void *context, ExplorerDirectoryKey path, uint8_t kind);
+typedef ExplorerDirectoryKey (*ExplorerRuntimeNormalize)(void *context, ExplorerDirectoryKey base,
+                                                         ExplorerDirectoryKey relative, bool join);
 
-/* The probe borrows each path for a synchronous call. Result views borrow from
- * the owned resolution until it is freed. All paths use exact UTF-16 units. */
+/* Callbacks borrow their inputs synchronously. The normalized view must remain
+ * valid until the next callback. Result views borrow from the resolution. */
 ExplorerRuntimeResolution *explorer_runtime_resolve(const ExplorerRuntimeInput *input,
-                                                     ExplorerRuntimeProbe probe, void *context);
+                                                     ExplorerRuntimeProbe probe,
+                                                     ExplorerRuntimeNormalize normalize, void *context);
 ExplorerRuntimeView explorer_runtime_view(const ExplorerRuntimeResolution *paths);
 ExplorerDirectoryKey explorer_runtime_list_item(const ExplorerRuntimeResolution *paths,
                                                 bool diagnostic, size_t index);

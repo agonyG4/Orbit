@@ -47,6 +47,15 @@ bool probePath(void *, ExplorerDirectoryKey path, uint8_t kind)
     }
 }
 
+ExplorerDirectoryKey normalizePath(void *context, ExplorerDirectoryKey base,
+                                  ExplorerDirectoryKey relative, bool join)
+{
+    auto &storage = *static_cast<QString *>(context);
+    const QString path = qtString(base);
+    storage = absoluteCleanPath(join ? QDir(path).filePath(qtString(relative)) : path);
+    return nativeString(storage);
+}
+
 } // namespace
 
 ExplorerRuntimePaths ExplorerRuntimeResolver::resolve(
@@ -56,19 +65,16 @@ ExplorerRuntimePaths ExplorerRuntimeResolver::resolve(
 {
     const bool explicitSet = environment.contains(QStringLiteral("ASTREA_ROOT"));
     const QString supplied = environment.value(QStringLiteral("ASTREA_ROOT"));
-    const QString explicitRoot = absoluteCleanPath(supplied);
-    const QString prefix = explicitSet ? QString() : absoluteCleanPath(
-        QDir(executableDirectory).filePath(QStringLiteral("../share/Astrea")));
-    const QString development = explicitSet ? QString() : absoluteCleanPath(
-        environment.value(QStringLiteral("ASTREA_ORBIT_DEVELOPMENT_RUNTIME_ROOT")));
-    const QString user = explicitSet ? QString() : absoluteCleanPath(
-        QDir(homeDirectory).filePath(QStringLiteral(".local/share/Astrea")));
+    const QString development =
+        environment.value(QStringLiteral("ASTREA_ORBIT_DEVELOPMENT_RUNTIME_ROOT"));
     const ExplorerRuntimeInput input {
-        explicitSet, nativeString(supplied), nativeString(explicitRoot), nativeString(prefix),
-        nativeString(development), nativeString(user),
+        explicitSet, nativeString(supplied), nativeString(executableDirectory),
+        nativeString(development), nativeString(homeDirectory),
     };
+    QString normalizedPath;
     const std::unique_ptr<ExplorerRuntimeResolution, decltype(&explorer_runtime_free)> resolution(
-        explorer_runtime_resolve(&input, probePath, nullptr), &explorer_runtime_free);
+        explorer_runtime_resolve(&input, probePath, normalizePath, &normalizedPath),
+        &explorer_runtime_free);
     if (!resolution)
         qFatal("Invalid Explorer runtime resolver input");
 

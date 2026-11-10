@@ -187,6 +187,25 @@ fn resolve(
     paths
 }
 
+fn prepare_and_resolve(
+    explicit_set: bool,
+    supplied: &[u16],
+    executable: &[u16],
+    development: &[u16],
+    home: &[u16],
+    mut normalize: impl FnMut(&[u16], Option<&str>) -> Vec<u16>,
+    probe: impl FnMut(&[u16], u8) -> bool,
+) -> RuntimePaths {
+    let explicit = normalize(supplied, None);
+    if explicit_set {
+        return resolve(Some((&explicit, supplied)), &[], &[], &[], probe);
+    }
+    let prefix = normalize(executable, Some("../share/Astrea"));
+    let development = normalize(development, None);
+    let user = normalize(home, Some(".local/share/Astrea"));
+    resolve(None, &prefix, &development, &user, probe)
+}
+
 fn view(path: &[u16]) -> ExplorerDirectoryKey {
     ExplorerDirectoryKey {
         data: path.as_ptr(),
@@ -198,10 +217,9 @@ fn view(path: &[u16]) -> ExplorerDirectoryKey {
 pub struct RuntimeInput {
     explicit_set: bool,
     supplied: ExplorerDirectoryKey,
-    explicit_root: ExplorerDirectoryKey,
-    prefix: ExplorerDirectoryKey,
+    executable: ExplorerDirectoryKey,
     development: ExplorerDirectoryKey,
-    user: ExplorerDirectoryKey,
+    home: ExplorerDirectoryKey,
 }
 
 #[repr(C)]
@@ -221,36 +239,57 @@ pub struct RuntimeView {
 }
 
 type Probe = unsafe extern "C" fn(*mut c_void, ExplorerDirectoryKey, u8) -> bool;
+type Normalize = unsafe extern "C" fn(
+    *mut c_void,
+    ExplorerDirectoryKey,
+    ExplorerDirectoryKey,
+    bool,
+) -> ExplorerDirectoryKey;
 
 /// # Safety
-/// Input ranges must be readable. Probe runs synchronously; it must not retain
-/// the borrowed path or unwind across the ABI.
+/// Input ranges must be readable. Callbacks run synchronously, must not retain
+/// borrowed paths or unwind, and normalization must return a readable UTF-16
+/// range valid until the next callback.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_runtime_resolve(
     input: *const RuntimeInput,
     probe: Option<Probe>,
+    normalize: Option<Normalize>,
     context: *mut c_void,
 ) -> *mut RuntimePaths {
-    let (Some(input), Some(probe)) = (unsafe { input.as_ref() }, probe) else {
+    let (Some(input), Some(probe), Some(normalize)) = (unsafe { input.as_ref() }, probe, normalize)
+    else {
         return ptr::null_mut();
     };
     let paths = unsafe {
         (
-            input.explicit_root.units(),
             input.supplied.units(),
-            input.prefix.units(),
+            input.executable.units(),
             input.development.units(),
-            input.user.units(),
+            input.home.units(),
         )
     };
-    let (Ok(explicit), Ok(supplied), Ok(prefix), Ok(development), Ok(user)) = paths else {
+    let (Ok(supplied), Ok(executable), Ok(development), Ok(home)) = paths else {
         return ptr::null_mut();
     };
-    Box::into_raw(Box::new(resolve(
-        input.explicit_set.then_some((explicit, supplied)),
-        prefix,
+    Box::into_raw(Box::new(prepare_and_resolve(
+        input.explicit_set,
+        supplied,
+        executable,
         development,
-        user,
+        home,
+        |base, relative| {
+            let relative_units = units(relative.unwrap_or_default());
+            let normalized = unsafe {
+                normalize(
+                    context,
+                    view(base),
+                    view(&relative_units),
+                    relative.is_some(),
+                )
+            };
+            unsafe { normalized.units() }.unwrap_or_default().to_vec()
+        },
         |path, kind| unsafe { probe(context, view(path), kind) },
     )))
 }
@@ -351,6 +390,54 @@ pub extern "C" fn explorer_runtime_start_folder(has_override: bool, has_saved: b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preparation_uses_platform_normalization_for_each_fallback() {
+        let mut calls = Vec::new();
+        let paths = prepare_and_resolve(
+            false,
+            &[],
+            &units("bin"),
+            &units("dev"),
+            &units("home"),
+            |base, relative| {
+                calls.push((String::from_utf16_lossy(base), relative.map(str::to_owned)));
+                units(&format!("/normalized/{}", calls.len()))
+            },
+            |path, kind| path.starts_with(&units("/normalized/3/")) && kind != EXECUTABLE,
+        );
+        assert_eq!(
+            calls,
+            vec![
+                ("".into(), None),
+                ("bin".into(), Some("../share/Astrea".into())),
+                ("dev".into(), None),
+                ("home".into(), Some(".local/share/Astrea".into())),
+            ]
+        );
+        assert_eq!(paths.root, units("/normalized/3"));
+    }
+
+    #[test]
+    fn explicit_preparation_does_not_normalize_fallbacks() {
+        let mut calls = 0;
+        let paths = prepare_and_resolve(
+            true,
+            &units(" relative "),
+            &units("bin"),
+            &units("dev"),
+            &units("home"),
+            |base, relative| {
+                calls += 1;
+                assert_eq!(base, units(" relative "));
+                assert!(relative.is_none());
+                units("/absolute")
+            },
+            |_, kind| kind != EXECUTABLE,
+        );
+        assert_eq!(calls, 1);
+        assert_eq!(paths.root, units("/absolute"));
+    }
 
     #[test]
     fn explicit_bootstrap_self_test_wins_over_portal_mode() {
