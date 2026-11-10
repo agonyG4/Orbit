@@ -9,6 +9,9 @@ extern "C" {
 ExplorerBackendBuffer *explorer_i18n_language(ExplorerCoreString settings, ExplorerCoreStringList candidates);
 ExplorerBackendUtility *explorer_i18n_catalogs(ExplorerCoreString language, ExplorerCoreString primary,
                                              ExplorerCoreString fallback);
+ExplorerBackendUtility *explorer_i18n_load(ExplorerCoreString settings_path,
+                                           ExplorerCoreString catalog_directory,
+                                           ExplorerCoreStringList candidates);
 #ifdef __cplusplus
 }
 #endif

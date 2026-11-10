@@ -5,6 +5,8 @@
 #include <QtTest>
 
 #include "runtime/explorer_runtime_paths.h"
+#include "backend/backend_json_bridge.h"
+#include "i18n_core.h"
 
 using Astrea::Explorer::Native::Runtime::ExplorerRuntimePaths;
 using Astrea::Explorer::Native::Runtime::ExplorerRuntimeResolver;
@@ -117,7 +119,35 @@ private slots:
     void resourceAndExecutableCapabilitiesAreSeparate();
     void missingBackendDoesNotReportNormalRuntimeReady();
     void missingFileDialogIsRejected();
+    void loadsTranslationCatalogsWithFallback();
 };
+
+void RuntimePathsTest::loadsTranslationCatalogsWithFallback()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkdir(QStringLiteral("i18n")));
+    const auto write = [](const QString &path, const QByteArray &contents) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+    };
+    QVERIFY(write(root.filePath(QStringLiteral("settings.json")), QByteArrayLiteral("{\"locale\":\"pt-br\"}")));
+    QVERIFY(write(root.filePath(QStringLiteral("i18n/en_US.json")), QByteArrayLiteral("{\"fallback\":\"yes\"}")));
+    QVERIFY(write(root.filePath(QStringLiteral("i18n/pt_BR.json")), QByteArrayLiteral("{\"translated\":\"sim\"}")));
+    namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
+    const auto settings = root.filePath(QStringLiteral("settings.json")).toUtf8();
+    const auto catalog = root.filePath(QStringLiteral("i18n")).toUtf8();
+    const Bridge::Strings names({QStringLiteral("en_US"), QStringLiteral("pt_BR")});
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> result(
+        explorer_i18n_load(Bridge::bytes(settings), Bridge::bytes(catalog), names.view()),
+        &explorer_backend_utility_free);
+    QVERIFY(result != nullptr);
+    const auto object = Bridge::projectJson(result.get(), 0, explorer_backend_utility_node(result.get(), 0)).toObject();
+    QCOMPARE(object.value(QStringLiteral("language")).toString(), QStringLiteral("pt_BR"));
+    QCOMPARE(object.value(QStringLiteral("messages")).toObject().value(QStringLiteral("fallback")).toString(), QStringLiteral("yes"));
+    QCOMPARE(object.value(QStringLiteral("messages")).toObject().value(QStringLiteral("translated")).toString(), QStringLiteral("sim"));
+}
 
 void RuntimePathsTest::explicitRootWins()
 {

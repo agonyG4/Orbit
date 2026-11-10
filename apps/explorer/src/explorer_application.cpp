@@ -3,7 +3,6 @@
 
 #include <QCoreApplication>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QGuiApplication>
@@ -120,12 +119,6 @@ void traceNavigationFrames(
     }
 }
 
-QByteArray readCatalog(const QString &path)
-{
-    QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
-}
-
 struct I18nContext final {
     QString language;
     QVariantMap strings;
@@ -136,23 +129,16 @@ struct I18nContext final {
 I18nContext loadI18nContext(const QString &runtimeRoot)
 {
     namespace Bridge = Astrea::Explorer::Native::Backend::ProtocolBridge;
-    using Buffer = std::unique_ptr<ExplorerBackendBuffer, decltype(&explorer_backend_buffer_free)>;
     const QDir catalogRoot(QDir(runtimeRoot).filePath(QStringLiteral("System/i18n")));
     const QDir configRoot(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation));
-    const auto config = readCatalog(configRoot.filePath(QStringLiteral("AstreaOS/system/settings.json")));
+    const auto config = configRoot.filePath(QStringLiteral("AstreaOS/system/settings.json")).toUtf8();
+    const auto directory = catalogRoot.path().toUtf8();
     QStringList names;
     for (const auto &file : catalogRoot.entryList({QStringLiteral("*.json")}, QDir::Files))
         names.append(QFileInfo(file).completeBaseName());
     const Bridge::Strings candidates(names);
-    const Buffer selected(explorer_i18n_language(Bridge::bytes(config), candidates.view()),
-                          &explorer_backend_buffer_free);
-    const auto language = explorer_backend_buffer_view(selected.get());
-    const auto fallback = readCatalog(catalogRoot.filePath(QStringLiteral("en_US.json")));
-    const auto name = Bridge::string(language);
-    const auto primary = name == QStringLiteral("en_US") ? fallback
-        : readCatalog(catalogRoot.filePath(name + QStringLiteral(".json")));
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> decoded(
-        explorer_i18n_catalogs(language, Bridge::bytes(primary), Bridge::bytes(fallback)),
+        explorer_i18n_load(Bridge::bytes(config), Bridge::bytes(directory), candidates.view()),
         &explorer_backend_utility_free);
     const auto projection = Bridge::projectJson(decoded.get(), 0,
         explorer_backend_utility_node(decoded.get(), 0)).toObject();
