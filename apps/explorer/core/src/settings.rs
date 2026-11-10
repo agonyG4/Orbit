@@ -314,15 +314,22 @@ unsafe fn path_text<'a>(path: *const c_char) -> Option<&'a Path> {
     Some(Path::new(text))
 }
 
-/// The Rust parser only handles plain UTF-8 INI syntax. Reject structures
-/// whose Qt interpretation is not proven, so the caller can use QSettings.
+/// The Rust parser handles a verified UTF-8 Qt INI subset, including an
+/// initial BOM and percent-encoded section/key names. Reject structures whose
+/// Qt interpretation is not proven, so the caller can use QSettings.
 fn validate_ini_subset(text: &str) -> bool {
-    if text.starts_with('\u{feff}') || text.contains('\0') {
+    if text.contains('\0') {
         return false;
     }
     let mut sections = HashSet::new();
+    let mut keys = HashSet::new();
     let mut has_section = false;
-    for line in text.split('\n') {
+    for (line_index, line) in text.split('\n').enumerate() {
+        let line = if line_index == 0 {
+            line.strip_prefix('\u{feff}').unwrap_or(line)
+        } else {
+            line
+        };
         let line = line.strip_suffix('\r').unwrap_or(line);
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
@@ -340,27 +347,36 @@ fn validate_ini_subset(text: &str) -> bool {
             if !trimmed.ends_with(']') || trimmed.len() < 3 {
                 return false;
             }
-            let name = &trimmed[1..trimmed.len() - 1];
+            let raw_name = &trimmed[1..trimmed.len() - 1];
+            let Some(name) = decode_ini_name(raw_name) else {
+                return false;
+            };
             if name.is_empty()
-                || !name
+                || !raw_name
                     .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
-                || !sections.insert(name.to_ascii_lowercase())
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-%".contains(&byte))
+                || !sections.insert(name.to_lowercase())
             {
                 return false;
             }
+            keys.clear();
             has_section = true;
             continue;
         }
         let Some((key, _)) = trimmed.split_once('=') else {
             return false;
         };
-        let key = key.trim();
+        let raw_key = key.trim();
+        let Some(key) = decode_ini_name(raw_key) else {
+            return false;
+        };
         if !has_section
             || key.is_empty()
-            || !key
+            || !raw_key
                 .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_./-".contains(&byte))
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_./-%".contains(&byte))
+            || !keys.insert(key)
+            || qt_unicode_escape_present(line)
         {
             return false;
         }
@@ -371,13 +387,19 @@ fn validate_ini_subset(text: &str) -> bool {
 fn parse_explorer_values(text: &str) -> std::collections::HashMap<String, String> {
     let mut result = std::collections::HashMap::new();
     let mut in_explorer = false;
-    for line in text.lines() {
+    for (line_index, line) in text.lines().enumerate() {
+        let line = if line_index == 0 {
+            line.strip_prefix('\u{feff}').unwrap_or(line)
+        } else {
+            line
+        };
         let line = line.trim();
         if line.starts_with('#') || line.starts_with(';') || line.is_empty() {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
-            in_explorer = line[1..line.len() - 1].trim() == "Explorer";
+            in_explorer =
+                decode_ini_name(line[1..line.len() - 1].trim()).as_deref() == Some("Explorer");
             continue;
         }
         if !in_explorer {
@@ -386,15 +408,53 @@ fn parse_explorer_values(text: &str) -> std::collections::HashMap<String, String
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        let key = key.trim();
-        if TEXT_KEYS.contains(&key)
+        let key = decode_ini_name(key.trim()).unwrap_or_else(|| key.trim().to_owned());
+        if TEXT_KEYS.contains(&key.as_str())
             || BOOL_KEYS.iter().any(|(name, _)| *name == key)
             || key == "zoomLevel"
         {
-            result.insert(key.to_owned(), value.trim().to_owned());
+            result.insert(key, value.trim().to_owned());
         }
     }
     result
+}
+
+/// QSettings' IniFormat percent-escapes UTF-8 bytes in section and key names.
+/// Decode only complete %HH sequences; malformed names remain opaque so
+/// unknown user keys can still be preserved without guessing their meaning.
+fn decode_ini_name(value: &str) -> Option<String> {
+    if !value.contains('%') {
+        return Some(value.to_owned());
+    }
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = *bytes.get(i + 1)?;
+            let lo = *bytes.get(i + 2)?;
+            decoded.push((hex_digit(hi)? << 4) | hex_digit(lo)?);
+            i += 3;
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn qt_unicode_escape_present(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.windows(2).any(|pair| pair == b"%U")
+}
+
+fn hex_digit(value: u8) -> Option<u8> {
+    match value {
+        b'0'..=b'9' => Some(value - b'0'),
+        b'a'..=b'f' => Some(value - b'a' + 10),
+        b'A'..=b'F' => Some(value - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn decode_qt_string(raw: &str) -> Option<String> {
@@ -577,12 +637,16 @@ fn update_explorer_values(text: &str, values: &[(String, String)]) -> String {
     let mut explorer_end = None;
     let mut found = vec![false; values.len()];
     for index in 0..lines.len() {
-        let bare = lines[index].trim_end_matches(['\r', '\n']).trim();
+        let mut bare = lines[index].trim_end_matches(['\r', '\n']).trim();
+        if index == 0 {
+            bare = bare.strip_prefix('\u{feff}').unwrap_or(bare);
+        }
         if bare.starts_with('[') && bare.ends_with(']') {
             if section == Some(true) {
                 explorer_end = Some(index);
             }
-            let is_explorer = bare[1..bare.len() - 1].trim() == "Explorer";
+            let is_explorer =
+                decode_ini_name(bare[1..bare.len() - 1].trim()).as_deref() == Some("Explorer");
             section = Some(is_explorer);
             explorer_seen |= is_explorer;
             continue;
@@ -593,10 +657,11 @@ fn update_explorer_values(text: &str, values: &[(String, String)]) -> String {
         let Some((key, _)) = bare.split_once('=') else {
             continue;
         };
+        let decoded_key = decode_ini_name(key.trim()).unwrap_or_else(|| key.trim().to_owned());
         if let Some((value_index, (_, value))) = values
             .iter()
             .enumerate()
-            .find(|(_, (name, _))| name == key.trim())
+            .find(|(_, (name, _))| name == &decoded_key)
         {
             let ending = if lines[index].ends_with("\r\n") {
                 "\r\n"

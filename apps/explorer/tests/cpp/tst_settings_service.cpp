@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "services/settings_service.h"
+#include "settings_core.h"
 
 using namespace Astrea::Explorer::Native::Services;
 
@@ -29,7 +30,8 @@ private slots:
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
     void preservesFilePermissionsAndMatchesQtSymlinkBehavior();
-    void fallsBackForBomAndPercentEncodedQtKeys();
+    void handlesBomAndPercentEncodedQtKeysWithoutQSettingsFallback();
+    void fallsBackForAmbiguousOrUnverifiedQtPercentEscapes();
     void roundTripsControlCharactersUsingQtFallback();
     void matchesQtDoubleConversionForExtremeStrings();
     void fallsBackForNulAndUnpairedSurrogatePaths();
@@ -177,13 +179,13 @@ void SettingsServiceTest::preservesFilePermissionsAndMatchesQtSymlinkBehavior()
                  .value(QStringLiteral("Explorer/currentPath")).toString());
 }
 
-void SettingsServiceTest::fallsBackForBomAndPercentEncodedQtKeys()
+void SettingsServiceTest::handlesBomAndPercentEncodedQtKeysWithoutQSettingsFallback()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QList<QPair<QString, QByteArray>> fixtures{
         {QStringLiteral("percent.conf"),
-         QByteArrayLiteral("[Explorer]\ncurrent%50ath=/escaped-key\nshowPreview=true\n")},
+         QByteArrayLiteral("[Explorer]\ncurrent%50ath=/escaped-key\nshowPreview=true\nOther%2Ekeep=retained\n")},
         {QStringLiteral("bom.conf"),
          QByteArray::fromHex("efbbbf")
              + QByteArrayLiteral("[Explorer]\ncurrentPath=/bom\nshowPreview=true\n")},
@@ -195,6 +197,10 @@ void SettingsServiceTest::fallsBackForBomAndPercentEncodedQtKeys()
         QCOMPARE(raw.write(bytes), bytes.size());
         raw.close();
 
+        const QByteArray encodedPath = QFile::encodeName(path);
+        QVERIFY2(explorer_settings_ini_compatible(encodedPath.constData()),
+                 "valid Qt BOM/percent syntax should use the Rust codec");
+
         QSettings reference(path, QSettings::IniFormat);
         const QString expectedPath = reference.value(QStringLiteral("Explorer/currentPath")).toString();
         const bool expectedPreview = reference.value(QStringLiteral("Explorer/showPreview")).toBool();
@@ -205,6 +211,50 @@ void SettingsServiceTest::fallsBackForBomAndPercentEncodedQtKeys()
         const ExplorerSettings loaded = SettingsService(path).load();
         QCOMPARE(loaded.currentPath, expectedPath);
         QCOMPARE(loaded.showPreview, expectedPreview);
+
+        ExplorerSettings updated = loaded;
+        updated.currentPath += QStringLiteral("/saved");
+        QVERIFY(SettingsService(path).save(updated));
+        QSettings afterSave(path, QSettings::IniFormat);
+        QCOMPARE(afterSave.value(QStringLiteral("Explorer/currentPath")).toString(), updated.currentPath);
+        if (name == QStringLiteral("percent.conf"))
+            QCOMPARE(afterSave.value(QStringLiteral("Explorer/Other.keep")).toString(), QStringLiteral("retained"));
+        if (name == QStringLiteral("bom.conf")) {
+            QFile saved(path);
+            QVERIFY(saved.open(QIODevice::ReadOnly));
+            QVERIFY(saved.readAll().startsWith(QByteArray::fromHex("efbbbf")));
+        }
+    }
+}
+
+void SettingsServiceTest::fallsBackForAmbiguousOrUnverifiedQtPercentEscapes()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QPair<QString, QByteArray>> fixtures{
+        {QStringLiteral("duplicate-section.conf"),
+         QByteArrayLiteral("[Explorer]\ncurrentPath=/first\n[%45xplorer]\ncurrentPath=/second\n")},
+        {QStringLiteral("duplicate-key.conf"),
+         QByteArrayLiteral("[Explorer]\ncurrentPath=/first\ncurrent%50ath=/second\n")},
+        {QStringLiteral("malformed-name.conf"),
+         QByteArrayLiteral("[Explorer]\ncurrent%ZZpath=/wrong\ncurrentPath=/right\n")},
+        {QStringLiteral("unicode-escape.conf"),
+         QByteArrayLiteral("[Explorer]\ncurrentPath=/caf%U00E9\n")},
+    };
+    for (const auto &[name, bytes] : fixtures) {
+        const QString path = directory.filePath(name);
+        QFile raw(path);
+        QVERIFY(raw.open(QIODevice::WriteOnly));
+        QCOMPARE(raw.write(bytes), bytes.size());
+        raw.close();
+
+        const QByteArray encodedPath = path.toUtf8();
+        QVERIFY2(!explorer_settings_ini_compatible(encodedPath.constData()),
+                 "ambiguous or unverified Qt percent syntax must use QSettings");
+
+        QSettings reference(path, QSettings::IniFormat);
+        const QString expectedPath = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        QCOMPARE(SettingsService(path).load().currentPath, expectedPath);
     }
 }
 
