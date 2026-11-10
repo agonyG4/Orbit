@@ -19,6 +19,7 @@ class ThumbnailPreparationControllerTest : public QObject
     void persistsOnlySuccessfulDwellVisits();
     void foregroundRequestPreventsWarmDispatch();
     void excludesSharedThumbnailCache();
+    void prioritizesNewestImages();
 };
 static void touch(const QString &path)
 {
@@ -29,6 +30,29 @@ static void touch(const QString &path)
 static ThumbnailPreparationOptions fastOptions()
 {
     return {40, 30, 300, 30};
+}
+void ThumbnailPreparationControllerTest::prioritizesNewestImages()
+{
+    QTemporaryDir dir;
+    const auto older = dir.filePath("older.png");
+    const auto newer = dir.filePath("newer.PNG");
+    touch(older);
+    touch(newer);
+    QFile oldFile(older);
+    QVERIFY(oldFile.open(QIODevice::ReadWrite));
+    QVERIFY(oldFile.setFileTime(QDateTime::fromSecsSinceEpoch(1'600'000'000), QFileDevice::FileModificationTime));
+    oldFile.close();
+    QFile newFile(newer);
+    QVERIFY(newFile.open(QIODevice::ReadWrite));
+    QVERIFY(newFile.setFileTime(QDateTime::fromSecsSinceEpoch(1'700'000'000), QFileDevice::FileModificationTime));
+    newFile.close();
+    FakeRustBackendClient client;
+    ThumbnailPreparationPolicy policy(dir.filePath("state.json"), {dir.path()});
+    ThumbnailPreparationController controller(&client, nullptr, &policy, fastOptions());
+    controller.setEnabled(true);
+    QTRY_COMPARE(client.utilityRequests().size(), 1);
+    QCOMPARE(client.utilityRequests().first().arguments, QStringList({"256", newer, older}));
+    controller.setEnabled(false);
 }
 void ThumbnailPreparationControllerTest::warmsBoundedBatchesAndYieldsToForeground()
 {

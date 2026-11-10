@@ -54,6 +54,15 @@ bool explorer_thumbnail_scan_visit(ExplorerThumbnailScan *scan);
 void explorer_thumbnail_scan_push(ExplorerThumbnailScan *scan, ExplorerDirectoryKey child);
 bool explorer_thumbnail_scan_prepared(const ExplorerThumbnailScan *scan, ExplorerDirectoryKey path,
                                       uint8_t mode);
+typedef struct ExplorerScannedFiles ExplorerScannedFiles;
+ExplorerScannedFiles *explorer_thumbnail_scan_files(
+    ExplorerCoreString root, ExplorerCoreString cache, ExplorerCoreStringList prepared, size_t offset,
+    void *context, bool (*local)(void *, ExplorerCoreString), uint8_t (*mode)(void *, ExplorerCoreString),
+    bool (*readable)(void *, ExplorerCoreString), bool (*cancelled)(void *));
+void explorer_thumbnail_scan_files_free(ExplorerScannedFiles *result);
+size_t explorer_thumbnail_scan_files_count(const ExplorerScannedFiles *result, size_t *next);
+ExplorerCoreString explorer_thumbnail_scan_files_item(const ExplorerScannedFiles *result, size_t index,
+                                                      int64_t *modified);
 bool explorer_thumbnail_supported(ExplorerCoreString value, bool filesystem);
 /* Output must hold min(count, 512) indices. */
 ExplorerThumbnailWindow explorer_thumbnail_window(const ExplorerThumbnailCandidate *candidates,

@@ -1,6 +1,8 @@
 //! Background scan and decoded thumbnail decisions shared by Qt adapters.
 use crate::backend_protocol::array;
-use crate::{ExplorerCoreString, directory_index_ffi::ExplorerDirectoryKey};
+use crate::{
+    ExplorerCoreString, ExplorerCoreStringList, directory_index_ffi::ExplorerDirectoryKey,
+};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 
@@ -69,6 +71,228 @@ impl ThumbnailScan {
                 _ => false,
             }
     }
+}
+
+#[derive(Default)]
+pub struct ScannedFiles {
+    files: Vec<(String, i64)>,
+    next: usize,
+}
+
+fn scan_files(
+    root: &str,
+    cache: &str,
+    prepared: &[String],
+    offset: usize,
+    mut local: impl FnMut(&str) -> bool,
+    mut mode: impl FnMut(&str) -> u8,
+    mut readable: impl FnMut(&str) -> bool,
+    mut cancelled: impl FnMut() -> bool,
+) -> ScannedFiles {
+    let mut result = ScannedFiles::default();
+    let Ok(root_metadata) = std::fs::symlink_metadata(root) else {
+        return result;
+    };
+    if cancelled()
+        || root_metadata.file_type().is_symlink()
+        || !root_metadata.is_dir()
+        || !local(root)
+    {
+        return result;
+    }
+    let units = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+    let Some(mut scan) = ThumbnailScan::new(
+        &units(root),
+        units(cache),
+        prepared.iter().map(|p| units(p)).collect(),
+    ) else {
+        return result;
+    };
+    let mut files = Vec::new();
+    while !cancelled() {
+        let directory = String::from_utf16_lossy(scan.next());
+        if directory.is_empty() {
+            break;
+        }
+        if (directory != root && !scan.prepared(&units(&directory), mode(&directory)))
+            || !local(&directory)
+        {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if cancelled() {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() || (!kind.is_dir() && !kind.is_file()) {
+                continue;
+            }
+            if !scan.visit() {
+                break;
+            }
+            let path = entry.path().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                scan.push(&units(&path));
+                continue;
+            }
+            let suffix = name
+                .rsplit_once('.')
+                .map_or("", |(_, suffix)| suffix)
+                .to_lowercase();
+            let supported = unsafe {
+                explorer_thumbnail_supported(
+                    ExplorerCoreString {
+                        data: suffix.as_ptr(),
+                        len: suffix.len(),
+                    },
+                    false,
+                )
+            };
+            if !readable(&path) || !supported || !scan.prepared(&units(&path), mode(&path)) {
+                continue;
+            }
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .map_or(0, |time| match time.duration_since(std::time::UNIX_EPOCH) {
+                    Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
+                    Err(e) => {
+                        let nanos = e.duration().as_nanos();
+                        -i64::try_from(nanos.saturating_add(999_999) / 1_000_000)
+                            .unwrap_or(i64::MAX)
+                    }
+                });
+            files.push((path, modified));
+        }
+    }
+    files.sort_unstable_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| a.0.encode_utf16().cmp(b.0.encode_utf16()))
+    });
+    let count = files.len();
+    if count == 0 {
+        return result;
+    }
+    let start = if count > 512 {
+        offset.min(count - 1)
+    } else {
+        0
+    };
+    result.next = if count > 512 {
+        (start + 512) % count
+    } else {
+        0
+    };
+    result.files = (0..count.min(512))
+        .map(|i| files[(start + i) % count].clone())
+        .collect();
+    result
+}
+
+type ScanPredicate = unsafe extern "C" fn(*mut c_void, ExplorerCoreString) -> bool;
+type ScanMode = unsafe extern "C" fn(*mut c_void, ExplorerCoreString) -> u8;
+type ScanCancelled = unsafe extern "C" fn(*mut c_void) -> bool;
+
+fn scan_string(value: &str) -> ExplorerCoreString {
+    ExplorerCoreString {
+        data: value.as_ptr(),
+        len: value.len(),
+    }
+}
+
+/// # Safety
+/// All inputs and callback context remain live for this synchronous call. Callbacks
+/// must not unwind or retain string views. The returned snapshot is freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_files(
+    root: ExplorerCoreString,
+    cache: ExplorerCoreString,
+    prepared: ExplorerCoreStringList,
+    offset: usize,
+    context: *mut c_void,
+    local: ScanPredicate,
+    mode: ScanMode,
+    readable: ScanPredicate,
+    cancelled: ScanCancelled,
+) -> *mut ScannedFiles {
+    let run = || -> Option<ScannedFiles> {
+        // SAFETY: input ranges and descriptors remain readable for the call.
+        let root = std::str::from_utf8(unsafe { array(root.data, root.len) }?).ok()?;
+        let cache = std::str::from_utf8(unsafe { array(cache.data, cache.len) }?).ok()?;
+        let prepared = unsafe { array(prepared.items, prepared.len) }?
+            .iter()
+            .map(|item| {
+                std::str::from_utf8(unsafe { array(item.data, item.len) }?)
+                    .ok()
+                    .map(str::to_owned)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(scan_files(
+            root,
+            cache,
+            &prepared,
+            offset,
+            |path| unsafe { local(context, scan_string(path)) },
+            |path| unsafe { mode(context, scan_string(path)) },
+            |path| unsafe { readable(context, scan_string(path)) },
+            || unsafe { cancelled(context) },
+        ))
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        .ok()
+        .flatten()
+        .map_or(std::ptr::null_mut(), |result| {
+            Box::into_raw(Box::new(result))
+        })
+}
+
+/// # Safety
+/// `result` is null or an owned scan snapshot, consumed exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_files_free(result: *mut ScannedFiles) {
+    if !result.is_null() {
+        drop(unsafe { Box::from_raw(result) });
+    }
+}
+
+/// # Safety
+/// `result` is a live snapshot. The returned string borrows it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_files_item(
+    result: &ScannedFiles,
+    index: usize,
+    modified: *mut i64,
+) -> ExplorerCoreString {
+    let Some((path, time)) = result.files.get(index) else {
+        return scan_string("");
+    };
+    if !modified.is_null() {
+        unsafe { *modified = *time };
+    }
+    scan_string(path)
+}
+
+/// # Safety
+/// `result` is a live snapshot, and `next` is a writable output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_scan_files_count(
+    result: &ScannedFiles,
+    next: *mut usize,
+) -> usize {
+    if !next.is_null() {
+        unsafe { *next = result.next };
+    }
+    result.files.len()
 }
 
 /// # Safety
@@ -866,6 +1090,97 @@ pub extern "C" fn explorer_thumbnail_cache_admit(cost: i64, budget: i64) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filesystem_scan_filters_hidden_links_and_disabled_children() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("allowed")).unwrap();
+        fs::create_dir(root.join("excluded")).unwrap();
+        fs::write(root.join("allowed/photo.PNG"), b"image").unwrap();
+        fs::write(root.join("allowed/.hidden.png"), b"image").unwrap();
+        fs::write(root.join("allowed/document.txt"), b"text").unwrap();
+        fs::write(root.join("excluded/private.png"), b"image").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("allowed"), root.join("alias")).unwrap();
+        let root = root.to_str().unwrap();
+        let excluded = format!("{root}/excluded");
+        let found = scan_files(
+            root,
+            "",
+            &[root.into()],
+            0,
+            |_| true,
+            |path| if path.starts_with(&excluded) { 2 } else { 0 },
+            |_| true,
+            || false,
+        );
+        assert_eq!(found.files.len(), 1);
+        assert_eq!(found.files[0].0, format!("{root}/allowed/photo.PNG"));
+        assert_eq!(found.next, 0);
+    }
+
+    #[test]
+    fn filesystem_scan_respects_readability_storage_and_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        std::fs::write(dir.path().join("readable.png"), b"x").unwrap();
+        std::fs::write(dir.path().join("unreadable.png"), b"x").unwrap();
+        let scan = |local, cancelled| {
+            scan_files(
+                root,
+                "",
+                &[root.into()],
+                0,
+                move |_| local,
+                |_| 0,
+                |path| !path.ends_with("unreadable.png"),
+                move || cancelled,
+            )
+        };
+        let result = scan(true, false);
+        assert_eq!(result.files.len(), 1);
+        assert!(result.files[0].0.ends_with("readable.png"));
+        assert!(scan(false, false).files.is_empty());
+        assert!(scan(true, true).files.is_empty());
+    }
+
+    #[test]
+    fn filesystem_scan_rotates_through_large_candidate_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..513 {
+            std::fs::write(dir.path().join(format!("{i:04}.png")), b"x").unwrap();
+        }
+        let root = dir.path().to_str().unwrap();
+        let scan = |offset| {
+            scan_files(
+                root,
+                "",
+                &[root.into()],
+                offset,
+                |_| true,
+                |_| 0,
+                |_| true,
+                || false,
+            )
+        };
+        let first = scan(0);
+        assert_eq!(first.files.len(), 512);
+        assert_eq!(first.next, 512);
+        let second = scan(first.next);
+        assert_eq!(second.files.len(), 512);
+        assert_eq!(second.next, 511);
+        let first_paths: std::collections::HashSet<_> = first.files.iter().map(|f| &f.0).collect();
+        assert_eq!(
+            second
+                .files
+                .iter()
+                .filter(|f| !first_paths.contains(&f.0))
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn preparation_work_gates_foreground_idle_scan_and_request_lifecycle() {

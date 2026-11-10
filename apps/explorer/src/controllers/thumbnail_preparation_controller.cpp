@@ -1,8 +1,8 @@
 #include "controllers/thumbnail_preparation_controller.h"
 #include "controllers/preview_controller.h"
+#include "backend/backend_protocol_bridge.h"
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QPointer>
@@ -48,10 +48,6 @@ bool localFixedStorage(const QString &path)
 #else
     return true;
 #endif
-}
-bool supported(const QString &path)
-{
-    return explorer_thumbnail_supported(bytes(QFileInfo(path).suffix().toLower().toUtf8()), false);
 }
 } // namespace
 ThumbnailPreparationController::ThumbnailPreparationController(
@@ -300,70 +296,44 @@ ThumbnailPreparationController::scanRoot(const QString &root,
 {
     ScanResult result;
     result.root = root;
-    const QFileInfo rootInfo(root);
-    if (cancelled->load() || rootInfo.isSymLink() || !rootInfo.isDir() || !localFixedStorage(root))
-    {
-        return result;
-    }
     const auto cache =
         QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)) +
         QStringLiteral("/thumbnails");
     const auto preparedRoots = policy.preparedRoots(QDateTime::currentDateTimeUtc().date());
-    QList<ExplorerDirectoryKey> roots;
-    roots.reserve(preparedRoots.size());
-    for (const auto &path : preparedRoots)
-        roots.append(pathKey(path));
-    const std::unique_ptr<ExplorerThumbnailScan, decltype(&explorer_thumbnail_scan_free)> scan(
-        explorer_thumbnail_scan_new(pathKey(root), pathKey(cache), roots.constData(), size_t(roots.size())),
-        &explorer_thumbnail_scan_free);
-    if (!scan)
-        return result;
-
-    const auto prepared = [&policy, &scan](const QString &path) {
-        return explorer_thumbnail_scan_prepared(scan.get(), pathKey(path), uint8_t(policy.mode(path)));
+    const auto encodedRoot = root.toUtf8();
+    const auto encodedCache = cache.toUtf8();
+    const ProtocolBridge::Strings roots(preparedRoots);
+    struct Context {
+        Services::ThumbnailPreparationPolicy &policy;
+        const std::shared_ptr<std::atomic_bool> &cancelled;
+    } context{policy, cancelled};
+    const auto local = [](void *, ExplorerCoreString path) {
+        return localFixedStorage(ProtocolBridge::string(path));
     };
-    while (!cancelled->load())
-    {
-        const auto next = explorer_thumbnail_scan_next(scan.get());
-        if (next.len == 0)
-            break;
-        QString directory(qsizetype(next.len), Qt::Uninitialized);
-        std::memcpy(directory.data(), next.data, next.len * sizeof(uint16_t));
-        if ((directory != root && !prepared(directory)) || !localFixedStorage(directory))
-            continue;
-
-        QDirIterator it(directory,
-                        QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
-        while (!cancelled->load() && it.hasNext() && explorer_thumbnail_scan_visit(scan.get()))
-        {
-            it.next();
-            const auto info = it.fileInfo();
-            const auto path = info.absoluteFilePath();
-            const bool candidateFacts = info.isFile() && info.isReadable() && !info.isSymLink();
-            const bool supportedCandidate = candidateFacts && supported(info.fileName());
-            const bool preparedCandidate = supportedCandidate && prepared(path);
-            const auto action = explorer_thumbnail_scan_entry(
-                info.isDir(), info.isFile(), info.isReadable(), info.isSymLink(),
-                supportedCandidate, preparedCandidate);
-            if (action == ExplorerThumbnailScanTraverseDirectory)
-                explorer_thumbnail_scan_push(scan.get(), pathKey(path));
-            else if (action == ExplorerThumbnailScanQueueFile)
-                result.files.append({path, info.lastModified().toMSecsSinceEpoch()});
-        }
+    const auto mode = [](void *opaque, ExplorerCoreString path) {
+        const auto &ctx = *static_cast<Context *>(opaque);
+        return uint8_t(ctx.policy.mode(ProtocolBridge::string(path)));
+    };
+    const auto readable = [](void *, ExplorerCoreString path) {
+        return QFileInfo(ProtocolBridge::string(path)).isReadable();
+    };
+    const auto isCancelled = [](void *opaque) {
+        return static_cast<Context *>(opaque)->cancelled->load();
+    };
+    const std::unique_ptr<ExplorerScannedFiles, decltype(&explorer_thumbnail_scan_files_free)> scan(
+        explorer_thumbnail_scan_files(bytes(encodedRoot), bytes(encodedCache), roots.view(),
+            size_t(qMax(0, offset)), &context, local, mode, readable, isCancelled),
+        &explorer_thumbnail_scan_files_free);
+    if (!scan) return result;
+    size_t next = 0;
+    const auto count = explorer_thumbnail_scan_files_count(scan.get(), &next);
+    result.nextOffset = int(next);
+    result.files.reserve(qsizetype(count));
+    for (size_t index = 0; index < count; ++index) {
+        int64_t modified = 0;
+        const auto path = explorer_thumbnail_scan_files_item(scan.get(), index, &modified);
+        result.files.append({ProtocolBridge::string(path), modified});
     }
-    QList<ExplorerThumbnailCandidate> candidates;
-    candidates.reserve(result.files.size());
-    for (const auto &file : std::as_const(result.files))
-        candidates.append({{file.path.utf16(), size_t(file.path.size())}, file.modified});
-    QList<size_t> indices(candidates.size());
-    const auto window = explorer_thumbnail_window(candidates.constData(), size_t(candidates.size()),
-                                                  size_t(qMax(0, offset)), indices.data());
-    result.nextOffset = int(window.next);
-    QVector<Candidate> selected;
-    selected.reserve(qsizetype(window.count));
-    for (size_t i = 0; i < window.count; ++i)
-        selected.append(std::move(result.files[qsizetype(indices[qsizetype(i)])]));
-    result.files = std::move(selected);
     return result;
 }
 } // namespace Astrea::Explorer::Native::Backend
