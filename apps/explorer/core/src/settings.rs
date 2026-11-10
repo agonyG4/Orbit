@@ -376,7 +376,6 @@ fn validate_ini_subset(text: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"_./-%".contains(&byte))
             || !keys.insert(key)
-            || qt_unicode_escape_present(line)
         {
             return false;
         }
@@ -419,33 +418,39 @@ fn parse_explorer_values(text: &str) -> std::collections::HashMap<String, String
     result
 }
 
-/// QSettings' IniFormat percent-escapes UTF-8 bytes in section and key names.
-/// Decode only complete %HH sequences; malformed names remain opaque so
-/// unknown user keys can still be preserved without guessing their meaning.
+/// QSettings' IniFormat percent-escapes UTF-8 bytes and UTF-16 code units in
+/// section and key names. Reject malformed UTF-8, escapes, and unpaired
+/// surrogates so unsupported names continue through QSettings.
 fn decode_ini_name(value: &str) -> Option<String> {
     if !value.contains('%') {
         return Some(value.to_owned());
     }
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
+    let mut utf8 = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
+            if bytes.get(i + 1) == Some(&b'U') {
+                let text = std::str::from_utf8(&utf8).ok()?;
+                decoded.extend(text.encode_utf16());
+                utf8.clear();
+                let unit = parse_qt_unicode_unit(bytes.get(i + 2..i + 6)?)?;
+                decoded.push(unit);
+                i += 6;
+                continue;
+            }
             let hi = *bytes.get(i + 1)?;
             let lo = *bytes.get(i + 2)?;
-            decoded.push((hex_digit(hi)? << 4) | hex_digit(lo)?);
+            utf8.push((hex_digit(hi)? << 4) | hex_digit(lo)?);
             i += 3;
         } else {
-            decoded.push(bytes[i]);
+            utf8.push(bytes[i]);
             i += 1;
         }
     }
-    String::from_utf8(decoded).ok()
-}
-
-fn qt_unicode_escape_present(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.windows(2).any(|pair| pair == b"%U")
+    decoded.extend(std::str::from_utf8(&utf8).ok()?.encode_utf16());
+    String::from_utf16(&decoded).ok()
 }
 
 fn hex_digit(value: u8) -> Option<u8> {
@@ -455,6 +460,17 @@ fn hex_digit(value: u8) -> Option<u8> {
         b'A'..=b'F' => Some(value - b'A' + 10),
         _ => None,
     }
+}
+
+fn parse_qt_unicode_unit(bytes: &[u8]) -> Option<u16> {
+    if bytes.len() != 4 {
+        return None;
+    }
+    let mut unit = 0u16;
+    for byte in bytes {
+        unit = (unit << 4) | u16::from(hex_digit(*byte)?);
+    }
+    Some(unit)
 }
 
 fn decode_qt_string(raw: &str) -> Option<String> {

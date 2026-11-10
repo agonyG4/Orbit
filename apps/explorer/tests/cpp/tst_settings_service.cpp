@@ -31,6 +31,7 @@ private slots:
     void fallsBackForQtVariantValues();
     void preservesFilePermissionsAndMatchesQtSymlinkBehavior();
     void handlesBomAndPercentEncodedQtKeysWithoutQSettingsFallback();
+    void decodesQtUnicodeNamesAndPreservesValuesAndAliases();
     void fallsBackForAmbiguousOrUnverifiedQtPercentEscapes();
     void roundTripsControlCharactersUsingQtFallback();
     void matchesQtDoubleConversionForExtremeStrings();
@@ -227,6 +228,76 @@ void SettingsServiceTest::handlesBomAndPercentEncodedQtKeysWithoutQSettingsFallb
     }
 }
 
+void SettingsServiceTest::decodesQtUnicodeNamesAndPreservesValuesAndAliases()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("unicode-escapes.conf"));
+    const QByteArray fixture = QByteArrayLiteral(
+        "[Explorer]\n"
+        "currentPath=/café/🚀\n"
+        "showPreview=true\n"
+        "[Other%U0020Settings]\n"
+        "keep%U0020%UD83D%UDE80=retained\n");
+    QFile raw(path);
+    QVERIFY(raw.open(QIODevice::WriteOnly));
+    QCOMPARE(raw.write(fixture), fixture.size());
+    raw.close();
+
+    QSettings reference(path, QSettings::IniFormat);
+    const QString expectedPath = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+    QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()),
+             "%U UTF-16 escapes with a valid surrogate pair should use the Rust codec");
+    const ExplorerSettings loaded = SettingsService(path).load();
+    QCOMPARE(loaded.currentPath, expectedPath);
+    QCOMPARE(loaded.currentPath, QString::fromUtf8("/café/🚀"));
+    QVERIFY(loaded.showPreview);
+
+    ExplorerSettings updated = loaded;
+    updated.currentPath += QStringLiteral("/saved");
+    QVERIFY(SettingsService(path).save(updated));
+    QSettings afterSave(path, QSettings::IniFormat);
+    QCOMPARE(afterSave.value(QStringLiteral("Explorer/currentPath")).toString(), updated.currentPath);
+    QCOMPARE(afterSave.value(QStringLiteral("Other Settings/keep 🚀")).toString(),
+             QStringLiteral("retained"));
+
+    // Qt reserves %Uxxxx for encoded names; in values these spellings are
+    // ordinary text and must remain unchanged by the Rust codec too.
+    const QString valuePath = directory.filePath(QStringLiteral("unicode-value.conf"));
+    QFile valueFile(valuePath);
+    QVERIFY(valueFile.open(QIODevice::WriteOnly));
+    const QByteArray valueFixture = QByteArrayLiteral(
+        "[Explorer]\ncurrentPath=/literal-%U00E9-%U0041\nshowPreview=true\n");
+    QCOMPARE(valueFile.write(valueFixture), valueFixture.size());
+    valueFile.close();
+    QSettings valueReference(valuePath, QSettings::IniFormat);
+    const QString expectedLiteral =
+        valueReference.value(QStringLiteral("Explorer/currentPath")).toString();
+    QCOMPARE(expectedLiteral, QStringLiteral("/literal-%U00E9-%U0041"));
+    QVERIFY(explorer_settings_ini_compatible(valuePath.toUtf8().constData()));
+    SettingsService valueService(valuePath);
+    const ExplorerSettings valueSettings = valueService.load();
+    QCOMPARE(valueSettings.currentPath, expectedLiteral);
+    QVERIFY(valueService.save(valueSettings));
+    valueReference.sync();
+    QCOMPARE(valueReference.value(QStringLiteral("Explorer/currentPath")).toString(),
+             expectedLiteral);
+
+    // QSettings treats differently encoded spellings of the same key as an
+    // alias. The Rust validator must retain its duplicate-key fallback.
+    const QString aliasPath = directory.filePath(QStringLiteral("unicode-alias.conf"));
+    QFile alias(aliasPath);
+    QVERIFY(alias.open(QIODevice::WriteOnly));
+    const QByteArray aliasFixture = QByteArrayLiteral(
+        "[Explorer]\ncurrentPath=/first\ncurrent%U0050ath=/second\n");
+    QCOMPARE(alias.write(aliasFixture), aliasFixture.size());
+    alias.close();
+    QVERIFY(!explorer_settings_ini_compatible(aliasPath.toUtf8().constData()));
+    QSettings aliasReference(aliasPath, QSettings::IniFormat);
+    QCOMPARE(SettingsService(aliasPath).load().currentPath,
+             aliasReference.value(QStringLiteral("Explorer/currentPath")).toString());
+}
+
 void SettingsServiceTest::fallsBackForAmbiguousOrUnverifiedQtPercentEscapes()
 {
     QTemporaryDir directory;
@@ -238,8 +309,10 @@ void SettingsServiceTest::fallsBackForAmbiguousOrUnverifiedQtPercentEscapes()
          QByteArrayLiteral("[Explorer]\ncurrentPath=/first\ncurrent%50ath=/second\n")},
         {QStringLiteral("malformed-name.conf"),
          QByteArrayLiteral("[Explorer]\ncurrent%ZZpath=/wrong\ncurrentPath=/right\n")},
-        {QStringLiteral("unicode-escape.conf"),
-         QByteArrayLiteral("[Explorer]\ncurrentPath=/caf%U00E9\n")},
+        {QStringLiteral("malformed-unicode-name.conf"),
+         QByteArrayLiteral("[Explorer]\ncurrent%U00G9Path=/wrong\ncurrentPath=/right\n")},
+        {QStringLiteral("unpaired-unicode-surrogate-name.conf"),
+         QByteArrayLiteral("[Explorer]\ncurrent%UD800Path=/wrong\ncurrentPath=/right\n")},
     };
     for (const auto &[name, bytes] : fixtures) {
         const QString path = directory.filePath(name);
