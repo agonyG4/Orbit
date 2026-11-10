@@ -33,6 +33,8 @@ typedef struct ExplorerFavoritesEditView
     ExplorerCoreString json;
 } ExplorerFavoritesEditView;
 int32_t explorer_favorites_new(const ExplorerFavoritesInput *input, ExplorerFavorites **out);
+/* Reads user-dirs.dirs from the supplied home directory; ignores user_dirs. */
+int32_t explorer_favorites_new_from_home(const ExplorerFavoritesInput *input, ExplorerFavorites **out);
 void explorer_favorites_free(ExplorerFavorites *state);
 ExplorerFavoritesView explorer_favorites_view(const ExplorerFavorites *state);
 /* Stateless pin predicate: no settings parsing or user-directory file reads. */

@@ -1,7 +1,6 @@
 #include "controllers/sidebar_favorites_controller.h"
 
 #include <QDir>
-#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
@@ -66,21 +65,14 @@ SidebarFavoritesController::Core SidebarFavoritesController::current() const
 {
     const auto saved = m_settings->sidebarFavoritesJson().toUtf8();
     const auto hidden = m_settings->sidebarHiddenDefaultFavoritesJson().toUtf8();
-    const auto homePath = QDir::homePath();
-    const auto home = homePath.toUtf8();
+    const auto home = QDir::homePath().toUtf8();
     const auto dataHome = qEnvironmentVariable("XDG_DATA_HOME").toUtf8();
-    QFile file(QDir(homePath).filePath(QStringLiteral(".config/user-dirs.dirs")));
-    QByteArray userDirs;
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        // Qt owns native text decoding, including replacement of malformed UTF-8.
-        userDirs = QString::fromUtf8(file.readAll()).toUtf8();
-    }
     QByteArray numberStorage;
     const ExplorerFavoritesInput input{string(saved),    string(hidden),   string(home),
-                                       string(dataHome), string(userDirs), &numberStorage,
+                                       string(dataHome), {}, &numberStorage,
                                        &numberText};
     ExplorerFavorites *core = nullptr;
-    require(explorer_favorites_new(&input, &core));
+    require(explorer_favorites_new_from_home(&input, &core));
     return Core(core, &explorer_favorites_free);
 }
 

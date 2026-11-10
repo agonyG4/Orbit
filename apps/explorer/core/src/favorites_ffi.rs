@@ -79,12 +79,32 @@ pub unsafe extern "C" fn explorer_favorites_new(
     input: *const ExplorerFavoritesInput,
     out: *mut *mut ExplorerFavorites,
 ) -> i32 {
+    // SAFETY: forwarded unchanged to the shared constructor.
+    unsafe { construct(input, out, false) }
+}
+
+/// # Safety
+/// Same contract as `explorer_favorites_new`; user directories are read from home.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorites_new_from_home(
+    input: *const ExplorerFavoritesInput,
+    out: *mut *mut ExplorerFavorites,
+) -> i32 {
+    // SAFETY: forwarded unchanged to the shared constructor.
+    unsafe { construct(input, out, true) }
+}
+
+unsafe fn construct(
+    input: *const ExplorerFavoritesInput,
+    out: *mut *mut ExplorerFavorites,
+    read_from_home: bool,
+) -> i32 {
     status(|| {
         if input.is_null() || out.is_null() {
             return Err(1);
         }
         // SAFETY: caller supplies live input and nested readable descriptors.
-        let (input, saved, hidden, home, data, dirs) = unsafe {
+        let (input, saved, hidden, home, data, supplied_dirs) = unsafe {
             let i = &*input;
             (
                 i,
@@ -94,6 +114,11 @@ pub unsafe extern "C" fn explorer_favorites_new(
                 text(&i.data_home)?,
                 text(&i.user_dirs)?,
             )
+        };
+        let dirs = if read_from_home {
+            crate::favorites::read_user_directories(&home)
+        } else {
+            supplied_dirs
         };
         let conversion_failed = Cell::new(false);
         let convert = |value: &Value| -> String {

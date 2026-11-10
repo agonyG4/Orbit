@@ -30,6 +30,7 @@ private slots:
     void filtersHiddenDefaultsFromProvidedItems();
     void deduplicatesXdgPathsWithoutShiftingMetadata();
     void preservesDistinctXdgMetadata();
+    void refreshesUserDirectoriesWithQtUtf8Decoding();
     void preservesLegacyFieldConversionsAndExtraMetadata();
     void preservesMetadataWhenReorderingAndRemoving();
     void filtersWithoutConvertingProvidedVariantValues();
@@ -91,6 +92,24 @@ bool writeUserDirs(const QString &home, const QByteArray &contents)
         return false;
     }
     return file.write(contents) == contents.size();
+}
+
+void SidebarFavoritesControllerTest::refreshesUserDirectoriesWithQtUtf8Decoding()
+{
+    QTemporaryDir home;
+    HomeEnvironmentGuard homeGuard(home.path());
+    QTemporaryDir settingsDirectory;
+    SettingsService settings = settingsAt(settingsDirectory);
+    ExplorerSettingsController settingsController(&settings);
+    SidebarFavoritesController favorites(&settingsController);
+    const QByteArray suffix = QByteArrayLiteral("Photo-") + QByteArray::fromHex("ff");
+    const QByteArray contents = QByteArray::fromHex("efbbbf")
+        + QByteArrayLiteral("XDG_DESKTOP_DIR=\"$HOME/") + suffix + QByteArrayLiteral("\"\n");
+    QVERIFY(writeUserDirs(home.path(), contents));
+    const auto expected = QDir(home.path()).filePath(QString::fromUtf8(suffix));
+    QCOMPARE(favorites.defaultFavoritePaths().first(), expected);
+    QVERIFY(writeUserDirs(home.path(), QByteArrayLiteral("XDG_DESKTOP_DIR=\"$HOME/Updated\"\n")));
+    QCOMPARE(favorites.defaultFavoritePaths().first(), QDir(home.path()).filePath(QStringLiteral("Updated")));
 }
 
 void SidebarFavoritesControllerTest::loadsPersistedCustomFavoritesAndHiddenDefaults()

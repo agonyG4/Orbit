@@ -3,6 +3,13 @@ use crate::mime_apps::clean_path;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
+pub fn read_user_directories(home: &str) -> String {
+    let bytes = std::fs::read(std::path::Path::new(home).join(".config/user-dirs.dirs"))
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum Destination {
@@ -254,6 +261,24 @@ impl Favorites {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_user_directories_as_qt_utf8_and_handles_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_str().unwrap();
+        assert!(read_user_directories(home).is_empty());
+        let config = dir.path().join(".config");
+        std::fs::create_dir(&config).unwrap();
+        std::fs::write(
+            config.join("user-dirs.dirs"),
+            b"\xef\xbb\xbfXDG_DOWNLOAD_DIR=\"$HOME/\xff\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_user_directories(home),
+            "XDG_DOWNLOAD_DIR=\"$HOME/\u{fffd}\"\n"
+        );
+    }
     use serde_json::json;
     fn text(v: &Value) -> String {
         match v {
