@@ -1,8 +1,5 @@
 #include "backend/persistent_worker_transport.h"
 
-#include <QCoreApplication>
-#include <QDir>
-#include <QFileInfo>
 #include <QPointer>
 
 
@@ -139,21 +136,7 @@ void PersistentWorkerTransport::cancel(BackendRequestId requestId)
 
 QString PersistentWorkerTransport::resolveBackendProgram() const
 {
-    if (!m_options.backendProgram.isEmpty()) {
-        return m_options.backendProgram;
-    }
-    const QDir applicationDir(QCoreApplication::applicationDirPath());
-    const QStringList candidates {
-        applicationDir.filePath(QStringLiteral("../libexec/explorer_backend")),
-        applicationDir.filePath(QStringLiteral("../libexec/astrea/explorer_backend")),
-        applicationDir.filePath(QStringLiteral("explorer_backend")),
-    };
-    for (const QString &candidate : candidates) {
-        if (QFileInfo(candidate).isFile()) {
-            return QDir::cleanPath(candidate);
-        }
-    }
-    return QDir::cleanPath(candidates.constLast());
+    return ProtocolBridge::backendProgram(m_options.backendProgram, true);
 }
 
 bool PersistentWorkerTransport::ensureWorker()

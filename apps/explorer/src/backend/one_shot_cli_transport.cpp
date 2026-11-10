@@ -1,8 +1,5 @@
 #include "backend/one_shot_cli_transport.h"
 
-#include <QCoreApplication>
-#include <QDir>
-#include <QFileInfo>
 #include <QProcess>
 #include <QPointer>
 #include <QTimer>
@@ -171,24 +168,7 @@ void OneShotCliTransport::cancel(BackendRequestId requestId)
 
 QString OneShotCliTransport::resolveBackendProgram() const
 {
-    if (!m_options.backendProgram.isEmpty()) {
-        return m_options.backendProgram;
-    }
-
-    const QDir applicationDir(QCoreApplication::applicationDirPath());
-    const QStringList candidates = {
-        applicationDir.filePath(QStringLiteral("../libexec/explorer_backend")),
-        applicationDir.filePath(QStringLiteral("../libexec/astrea/explorer_backend")),
-        applicationDir.filePath(QStringLiteral("explorer_backend")),
-    };
-
-    for (const QString &candidate : candidates) {
-        if (QFileInfo::exists(candidate)) {
-            return QDir::cleanPath(candidate);
-        }
-    }
-
-    return QDir::cleanPath(candidates.constFirst());
+    return ProtocolBridge::backendProgram(m_options.backendProgram, false);
 }
 
 void OneShotCliTransport::handleStdoutReady(BackendRequestId requestId)

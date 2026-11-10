@@ -1,9 +1,11 @@
 #pragma once
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QStringDecoder>
 #include <QStringList>
 #include <memory>
+#include <cstring>
 #include <vector>
 
 #include "backend_protocol_core.h"
@@ -33,6 +35,21 @@ inline QString string(ExplorerCoreString value)
         return {};
     QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::ConvertInitialBom);
     return decoder(QByteArrayView(reinterpret_cast<const char *>(value.data), qsizetype(value.len)));
+}
+
+inline QString backendProgram(const QString &configured, bool worker)
+{
+    const auto applicationDir = configured.isEmpty() ? QCoreApplication::applicationDirPath() : QString();
+    const ExplorerDirectoryKey explicitPath{configured.utf16(), size_t(configured.size())};
+    const ExplorerDirectoryKey directory{applicationDir.utf16(), size_t(applicationDir.size())};
+    const std::unique_ptr<BackendProgram, decltype(&explorer_backend_program_free)> program(
+        explorer_backend_resolve_program(explicitPath, directory, worker), &explorer_backend_program_free);
+    if (!program) qFatal("Cannot resolve Explorer backend program");
+    const auto path = explorer_backend_program_view(program.get());
+    if (path.len == 0) return {};
+    QString result(qsizetype(path.len), Qt::Uninitialized);
+    std::memcpy(result.data(), path.data, path.len * sizeof(uint16_t));
+    return result;
 }
 
 class Strings

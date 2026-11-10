@@ -1,6 +1,7 @@
 #ifndef ASTREA_EXPLORER_BACKEND_PROTOCOL_CORE_H
 #define ASTREA_EXPLORER_BACKEND_PROTOCOL_CORE_H
 #include "explorer_core.h"
+#include "directory_index_core.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -12,6 +13,11 @@ typedef struct ExplorerBackendWorker ExplorerBackendWorker;
 typedef struct ExplorerBackendFrame ExplorerBackendFrame;
 typedef struct ExplorerBackendBuffer ExplorerBackendBuffer;
 typedef struct ExplorerBackendArguments ExplorerBackendArguments;
+typedef struct BackendProgram BackendProgram;
+BackendProgram *explorer_backend_resolve_program(ExplorerDirectoryKey configured,
+                                                ExplorerDirectoryKey application_dir, bool worker);
+ExplorerDirectoryKey explorer_backend_program_view(const BackendProgram *program);
+void explorer_backend_program_free(BackendProgram *program);
 enum ExplorerBackendFrameKind {
     EXPLORER_BACKEND_STREAM = 1,
     EXPLORER_BACKEND_COMPLETED,

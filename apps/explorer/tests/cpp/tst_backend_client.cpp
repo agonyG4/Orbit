@@ -1,5 +1,7 @@
 #include <limits>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QPointer>
 #include <QSignalSpy>
@@ -141,7 +143,39 @@ private slots:
     void oneShotTransportDestructionReleasesActiveProcess();
     void oneShotTransportTimesOutExactlyOnce();
     void oneShotTransportCapsOutput();
+    void resolvesBackendPathsWithNativeSemantics();
 };
+
+void BackendClientTest::resolvesBackendPathsWithNativeSemantics()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkpath(QStringLiteral("bin")));
+    QVERIFY(root.mkpath(QStringLiteral("libexec/explorer_backend")));
+    QVERIFY(root.mkpath(QStringLiteral("libexec/astrea")));
+    QFile second(root.filePath(QStringLiteral("libexec/astrea/explorer_backend")));
+    QVERIFY(second.open(QIODevice::WriteOnly));
+    second.close();
+    const QString bin = root.filePath(QStringLiteral("bin"));
+    const auto resolve = [&](const QString &configured, bool worker) {
+        const ExplorerDirectoryKey supplied{configured.utf16(), size_t(configured.size())};
+        const ExplorerDirectoryKey base{bin.utf16(), size_t(bin.size())};
+        const std::unique_ptr<BackendProgram, decltype(&explorer_backend_program_free)> result(
+            explorer_backend_resolve_program(supplied, base, worker), &explorer_backend_program_free);
+        if (!result) return QString();
+        const auto path = explorer_backend_program_view(result.get());
+        return QString::fromUtf16(reinterpret_cast<const char16_t *>(path.data), qsizetype(path.len));
+    };
+    QCOMPARE(resolve({}, false), QDir::cleanPath(root.filePath(QStringLiteral("libexec/explorer_backend"))));
+    QCOMPARE(resolve({}, true), QDir::cleanPath(root.filePath(QStringLiteral("libexec/astrea/explorer_backend"))));
+    const QString exact(QChar(0xd800));
+    QCOMPARE(resolve(exact, true), exact);
+    QVERIFY(second.remove());
+    QVERIFY(root.rmdir(QStringLiteral("libexec/explorer_backend")));
+    QCOMPARE(resolve({}, false), QDir::cleanPath(root.filePath(QStringLiteral("libexec/explorer_backend"))));
+    QCOMPARE(resolve({}, true), QDir::cleanPath(root.filePath(QStringLiteral("bin/explorer_backend"))));
+}
 
 void BackendClientTest::initTestCase()
 {

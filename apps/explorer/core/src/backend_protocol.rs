@@ -12,6 +12,77 @@ const FAILED: u8 = 3;
 const LIMIT: u8 = 4;
 const PROTOCOL_ERROR: u8 = 5;
 
+fn backend_program(configured: &[u16], application_dir: &[u16], worker: bool) -> Vec<u16> {
+    if !configured.is_empty() {
+        return configured.to_vec();
+    }
+    let application_dir = String::from_utf16_lossy(application_dir);
+    let candidates = [
+        "../libexec/explorer_backend",
+        "../libexec/astrea/explorer_backend",
+        "explorer_backend",
+    ]
+    .map(|name| crate::mime_apps::join_path(&application_dir, name));
+    let chosen = candidates
+        .iter()
+        .find(|path| std::fs::metadata(path).is_ok_and(|metadata| !worker || metadata.is_file()))
+        .unwrap_or(if worker {
+            &candidates[2]
+        } else {
+            &candidates[0]
+        });
+    crate::mime_apps::clean_path(chosen)
+        .encode_utf16()
+        .collect()
+}
+
+pub struct BackendProgram(Vec<u16>);
+
+/// # Safety
+/// Both UTF-16 ranges are readable for the call. Free the owned result once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_resolve_program(
+    configured: crate::directory_index_ffi::ExplorerDirectoryKey,
+    application_dir: crate::directory_index_ffi::ExplorerDirectoryKey,
+    worker: bool,
+) -> *mut BackendProgram {
+    std::panic::catch_unwind(|| {
+        let Ok(configured) = (unsafe { configured.units() }) else {
+            return ptr::null_mut();
+        };
+        let Ok(application_dir) = (unsafe { application_dir.units() }) else {
+            return ptr::null_mut();
+        };
+        Box::into_raw(Box::new(BackendProgram(backend_program(
+            configured,
+            application_dir,
+            worker,
+        ))))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// Program must be live. The returned path borrows it until free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_program_view(
+    program: &BackendProgram,
+) -> crate::directory_index_ffi::ExplorerDirectoryKey {
+    crate::directory_index_ffi::ExplorerDirectoryKey {
+        data: program.0.as_ptr(),
+        len: program.0.len(),
+    }
+}
+
+/// # Safety
+/// Program is null or an owned live allocation consumed exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_program_free(program: *mut BackendProgram) {
+    if !program.is_null() {
+        drop(unsafe { Box::from_raw(program) });
+    }
+}
+
 #[derive(Default)]
 pub struct Worker {
     buffer: Vec<u8>,
@@ -686,6 +757,33 @@ pub unsafe extern "C" fn explorer_backend_argument(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn program_resolution_preserves_override_and_transport_fallbacks() {
+        let fixture = tempfile::tempdir().unwrap();
+        let bin = fixture.path().join("bin");
+        let libexec = fixture.path().join("libexec");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&libexec).unwrap();
+        let first = libexec.join("explorer_backend");
+        std::fs::create_dir(&first).unwrap();
+        let worker_dir = libexec.join("astrea");
+        std::fs::create_dir(&worker_dir).unwrap();
+        let second = worker_dir.join("explorer_backend");
+        std::fs::write(&second, b"worker").unwrap();
+        let base: Vec<_> = bin.to_string_lossy().encode_utf16().collect();
+        let units = |p: &std::path::Path| p.to_string_lossy().encode_utf16().collect::<Vec<_>>();
+        assert_eq!(backend_program(&[0xd800], &base, false), [0xd800]);
+        assert_eq!(backend_program(&[], &base, false), units(&first));
+        assert_eq!(backend_program(&[], &base, true), units(&second));
+        std::fs::remove_dir(&first).unwrap();
+        std::fs::remove_file(&second).unwrap();
+        assert_eq!(backend_program(&[], &base, false), units(&first));
+        assert_eq!(
+            backend_program(&[], &base, true),
+            units(&bin.join("explorer_backend"))
+        );
+    }
 
     #[test]
     fn worker_retains_progress_by_command_and_ignores_unknown_ids() {
