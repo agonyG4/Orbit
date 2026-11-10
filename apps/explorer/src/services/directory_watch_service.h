@@ -2,6 +2,9 @@
 
 #include <QFileSystemWatcher>
 #include <QTimer>
+#include <memory>
+
+#include "directory_watch_core.h"
 
 namespace Astrea::Explorer::Native::Backend {
 
@@ -27,7 +30,8 @@ private slots:
 private:
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
-    QString m_watchedPath;
+    std::unique_ptr<DirectoryWatch, decltype(&explorer_directory_watch_free)> m_state{
+        explorer_directory_watch_new(), &explorer_directory_watch_free};
 };
 
 } // namespace Astrea::Explorer::Native::Backend

@@ -38,6 +38,7 @@ class NavigationControllerTest final : public QObject
     void projectsLocalAndRemoteBreadcrumbs();
     void reportsInaccessiblePath();
     void debouncesLocalWatcherChanges();
+    void replacingWatchCancelsPendingEvents();
     void suppressesWatcherForRemotePath();
     void virtualFoldersAreNotRemoteOrWatched();
     void loadsRecentPathWithoutBackendListingAndPreservesHistory();
@@ -940,6 +941,33 @@ void NavigationControllerTest::debouncesLocalWatcherChanges()
 
     QTRY_COMPARE_WITH_TIMEOUT(refreshSpy.count(), 1, 1000);
     QCOMPARE(refreshSpy.takeFirst().at(0).toString(), directory.path());
+}
+
+void NavigationControllerTest::replacingWatchCancelsPendingEvents()
+{
+    QTemporaryDir first;
+    QTemporaryDir second;
+    QVERIFY(first.isValid() && second.isValid());
+    DirectoryWatchService watcher;
+    QSignalSpy paths(&watcher, &DirectoryWatchService::watchedPathChanged);
+    QSignalSpy changes(&watcher, &DirectoryWatchService::directoryChanged);
+    watcher.watchLocalDirectory(first.path());
+    QCOMPARE(watcher.watchedPath(), first.path());
+    QCOMPARE(paths.count(), 1);
+    watcher.watchLocalDirectory(first.path());
+    QCOMPARE(paths.count(), 1);
+    QVERIFY(QMetaObject::invokeMethod(&watcher, "handleDirectoryChanged", Qt::DirectConnection,
+                                      Q_ARG(QString, first.path())));
+    watcher.watchLocalDirectory(second.path());
+    QCOMPARE(paths.count(), 3);
+    QCOMPARE(watcher.watchedPath(), second.path());
+    QVERIFY(QMetaObject::invokeMethod(&watcher, "handleDirectoryChanged", Qt::DirectConnection,
+                                      Q_ARG(QString, first.path())));
+    QTest::qWait(300);
+    QCOMPARE(changes.count(), 0);
+    watcher.watchLocalDirectory(second.filePath(QStringLiteral("missing")));
+    QVERIFY(watcher.watchedPath().isEmpty());
+    QCOMPARE(paths.count(), 4);
 }
 
 void NavigationControllerTest::suppressesWatcherForRemotePath()
