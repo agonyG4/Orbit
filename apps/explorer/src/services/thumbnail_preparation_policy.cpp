@@ -2,10 +2,7 @@
 
 #include <QByteArray>
 #include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QScopeGuard>
-#include <QSaveFile>
 #include <QStringDecoder>
 
 #include <utility>
@@ -13,8 +10,6 @@
 
 namespace Astrea::Explorer::Native::Services {
 namespace {
-constexpr qsizetype kMaxStateBytes = 1024 * 1024;
-
 ExplorerCoreString coreString(const QByteArray &bytes)
 {
     return {reinterpret_cast<const uint8_t *>(bytes.constData()), size_t(bytes.size())};
@@ -84,49 +79,14 @@ ThumbnailPreparationPolicy &ThumbnailPreparationPolicy::operator=(const Thumbnai
 
 bool ThumbnailPreparationPolicy::load()
 {
-    QFile file(m_stateFilePath);
-    if (!file.exists()) {
-        const QByteArray empty = QByteArrayLiteral("{\"version\":1,\"modes\":[],\"history\":[]}");
-        return accepted(explorer_thumbnail_policy_load(m_core.get(), coreString(empty)));
-    }
-    if (!file.open(QIODevice::ReadOnly) || file.size() < 0 || file.size() > kMaxStateBytes) {
-        return false;
-    }
-    const QByteArray bytes = file.read(kMaxStateBytes + 1);
-    if (bytes.size() > kMaxStateBytes || file.error() != QFileDevice::NoError) {
-        return false;
-    }
-    return accepted(explorer_thumbnail_policy_load(m_core.get(), coreString(bytes)));
+    const QByteArray path = m_stateFilePath.toUtf8();
+    return accepted(explorer_thumbnail_policy_load_file(m_core.get(), coreString(path)));
 }
 
 bool ThumbnailPreparationPolicy::save() const
 {
-    ExplorerCoreBytes bytes {};
-    if (!accepted(explorer_thumbnail_policy_save(m_core.get(), &bytes))) {
-        return false;
-    }
-    const auto release = qScopeGuard([bytes] { explorer_core_bytes_free(bytes); });
-    const QFileInfo stateInfo(m_stateFilePath);
-    const QString parentPath = stateInfo.absolutePath();
-    const bool parentExisted = QFileInfo::exists(parentPath);
-    if (!QDir().mkpath(parentPath)) {
-        return false;
-    }
-    if (!parentExisted && !QFile::setPermissions(parentPath,
-            QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner)) {
-        return false;
-    }
-    QSaveFile file(m_stateFilePath);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly)) {
-        return false;
-    }
-    if (file.write(reinterpret_cast<const char *>(bytes.data), qint64(bytes.len)) != qint64(bytes.len)
-        || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
-        file.cancelWriting();
-        return false;
-    }
-    return file.commit();
+    const QByteArray path = m_stateFilePath.toUtf8();
+    return accepted(explorer_thumbnail_policy_save_file(m_core.get(), coreString(path)));
 }
 
 bool ThumbnailPreparationPolicy::recordVisit(const QString &path, const QDate &day)

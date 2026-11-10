@@ -48,6 +48,7 @@ mod settings;
 mod startup_trace;
 mod thumbnail_policy;
 mod thumbnail_policy_ffi;
+mod thumbnail_policy_storage;
 mod thumbnail_work;
 mod windows_launch;
 

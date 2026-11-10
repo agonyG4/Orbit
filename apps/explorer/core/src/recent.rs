@@ -502,13 +502,13 @@ pub fn merge_indices(inputs: &[(String, i64)], limit: i32) -> Vec<usize> {
     order
 }
 
-fn save_parent(path: &Path) -> &Path {
+pub(crate) fn save_parent(path: &Path) -> &Path {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
 }
 
-fn save_target(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn save_target(path: &Path) -> io::Result<PathBuf> {
     let mut target = path.to_owned();
     for _ in 0..40 {
         match fs::read_link(&target) {

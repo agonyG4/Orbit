@@ -4,6 +4,7 @@
 
 use crate::ffi::ExplorerCoreString;
 use crate::thumbnail_policy::{Mode, ThumbnailPolicy};
+use crate::thumbnail_policy_storage;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{ptr, slice, str};
 
@@ -157,6 +158,50 @@ pub unsafe extern "C" fn explorer_thumbnail_policy_load(
         } else {
             Err(INVALID)
         }
+    })
+}
+
+/// # Safety
+/// `state` is live and exclusive, and `path` is a readable UTF-8 range.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_policy_load_file(
+    state: *mut ExplorerThumbnailPolicy,
+    path: ExplorerCoreString,
+) -> i32 {
+    status(|| {
+        if state.is_null() {
+            return Err(INVALID);
+        }
+        // SAFETY: path is valid for this call, as required by the caller.
+        let path = unsafe { input(path) }?;
+        let json = thumbnail_policy_storage::load(std::path::Path::new(&path))
+            .map_err(|_| INVALID)?
+            .unwrap_or_else(|| "{\"version\":1,\"modes\":[],\"history\":[]}".to_owned());
+        // SAFETY: caller provides exclusive access to a live state.
+        if unsafe { (*state).0.load_json(&json) } {
+            Ok(())
+        } else {
+            Err(INVALID)
+        }
+    })
+}
+
+/// # Safety
+/// `state` is live without concurrent mutation, and `path` is a readable UTF-8 range.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_policy_save_file(
+    state: *const ExplorerThumbnailPolicy,
+    path: ExplorerCoreString,
+) -> i32 {
+    status(|| {
+        if state.is_null() {
+            return Err(INVALID);
+        }
+        // SAFETY: path is valid for this call, as required by the caller.
+        let path = unsafe { input(path) }?;
+        // SAFETY: caller provides a live state without concurrent mutation.
+        let json = unsafe { (*state).0.save_json() };
+        thumbnail_policy_storage::save(std::path::Path::new(&path), &json).map_err(|_| INVALID)
     })
 }
 

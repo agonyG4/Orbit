@@ -81,6 +81,8 @@ void explorer_thumbnail_policy_free(ExplorerThumbnailPolicy *state);
  * at 1 MiB. Filesystem I/O, atomic replacement and permissions belong to Qt. */
 int32_t explorer_thumbnail_policy_load(ExplorerThumbnailPolicy *state, ExplorerCoreString json);
 int32_t explorer_thumbnail_policy_save(const ExplorerThumbnailPolicy *state, ExplorerCoreBytes *out);
+int32_t explorer_thumbnail_policy_load_file(ExplorerThumbnailPolicy *state, ExplorerCoreString path);
+int32_t explorer_thumbnail_policy_save_file(const ExplorerThumbnailPolicy *state, ExplorerCoreString path);
 /* Free a successful save's unchanged buffer exactly once. */
 void explorer_core_bytes_free(ExplorerCoreBytes bytes);
 int32_t explorer_thumbnail_policy_record_visit(ExplorerThumbnailPolicy *state, ExplorerCoreString path,
