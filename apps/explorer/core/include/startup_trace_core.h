@@ -6,6 +6,8 @@ extern "C" {
 #endif
 
 void explorer_startup_trace_start(void);
+bool explorer_startup_trace_enabled(void);
+void explorer_startup_trace_emit(ExplorerCoreString milestone, ExplorerCoreString detail, bool first_only);
 /* A negative elapsed time means this mark should not be emitted. */
 double explorer_startup_trace_elapsed_ms(ExplorerCoreString milestone, bool first_only);
 

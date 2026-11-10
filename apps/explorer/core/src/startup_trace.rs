@@ -28,6 +28,61 @@ impl StartupTrace {
 static TRACE: std::sync::LazyLock<Mutex<StartupTrace>> =
     std::sync::LazyLock::new(|| Mutex::new(StartupTrace::default()));
 
+fn trace_line(elapsed_ms: f64, milestone: &[u8], detail: &[u8]) -> Vec<u8> {
+    let milestone = milestone
+        .split(|byte| *byte == 0)
+        .next()
+        .unwrap_or_default();
+    let detail = detail.split(|byte| *byte == 0).next().unwrap_or_default();
+    let mut line = format!("[startup-trace] {elapsed_ms:10.2} ms  ").into_bytes();
+    line.extend_from_slice(milestone);
+    line.resize(line.len() + 36usize.saturating_sub(milestone.len()), b' ');
+    line.push(b' ');
+    line.extend_from_slice(detail);
+    line.push(b'\n');
+    line
+}
+
+static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var_os("ASTREA_EXPLORER_STARTUP_TRACE").is_some_and(|value| value == "1")
+});
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_startup_trace_enabled() -> bool {
+    *ENABLED
+}
+
+/// # Safety
+/// Milestone and detail are readable byte ranges during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_startup_trace_emit(
+    milestone: ExplorerCoreString,
+    detail: ExplorerCoreString,
+    first_only: bool,
+) {
+    if !*ENABLED {
+        return;
+    }
+    let _ = std::panic::catch_unwind(|| {
+        let Some(mark) = (unsafe { array(milestone.data, milestone.len) }) else {
+            return;
+        };
+        let Some(detail) = (unsafe { array(detail.data, detail.len) }) else {
+            return;
+        };
+        let elapsed = TRACE
+            .lock()
+            .ok()
+            .and_then(|mut state| state.elapsed_ms(first_only.then_some(mark)));
+        if let Some(elapsed) = elapsed {
+            use std::io::Write as _;
+            let mut output = std::io::stderr().lock();
+            let _ = output.write_all(&trace_line(elapsed, mark, detail));
+            let _ = output.flush();
+        }
+    });
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_startup_trace_start() {
     if let Ok(mut state) = TRACE.lock() {
@@ -144,6 +199,19 @@ pub unsafe extern "C" fn explorer_frame_trace_observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_output_uses_c_string_byte_width_and_terminates_with_newline() {
+        assert_eq!(
+            trace_line(12.5, "á".as_bytes(), b"data\0ignored"),
+            format!("[startup-trace]      12.50 ms  á{} data\n", " ".repeat(34)).as_bytes()
+        );
+        let milestone = b"a\0ignored";
+        assert_eq!(
+            trace_line(0.0, milestone, b""),
+            format!("[startup-trace]       0.00 ms  a{} \n", " ".repeat(35)).as_bytes()
+        );
+    }
 
     #[test]
     fn a_loading_change_is_logged_even_when_the_folder_and_counts_match() {
