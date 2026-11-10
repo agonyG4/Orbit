@@ -531,6 +531,10 @@ pub(crate) fn save_target(path: &Path) -> io::Result<PathBuf> {
 }
 
 pub fn save_finder(path: &Path, records: &[RecentRecord], dates: &[String]) -> io::Result<()> {
+    save_atomic(path, serialize_records(records, dates).as_bytes())
+}
+
+pub(crate) fn save_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     if path.file_name().is_none() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -562,7 +566,7 @@ pub fn save_finder(path: &Path, records: &[RecentRecord], dates: &[String]) -> i
         builder.permissions(fs::Permissions::from_mode(0o666));
     }
     let mut file = builder.tempfile_in(save_parent(&target))?;
-    file.write_all(serialize_records(records, dates).as_bytes())?;
+    file.write_all(contents)?;
     if let Some(permissions) = existing_permissions {
         file.as_file().set_permissions(permissions)?;
     }

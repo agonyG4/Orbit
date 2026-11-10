@@ -662,6 +662,47 @@ pub unsafe extern "C" fn explorer_mime_update(
     })
 }
 
+/// # Safety
+/// `path` is a readable UTF-8 range.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_mime_prepare_directory(path: ExplorerCoreString) -> i32 {
+    status(|| {
+        // SAFETY: caller supplies a readable string.
+        let path = unsafe { text(&path) }?;
+        let path = std::path::Path::new(&path);
+        if path.file_name().is_none() {
+            return Err(INVALID);
+        }
+        std::fs::create_dir_all(crate::recent::save_parent(path)).map_err(|_| INVALID)
+    })
+}
+
+/// # Safety
+/// Strings and the catalog are live; caller holds the existing MIME file lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_mime_update_file(
+    path: ExplorerCoreString,
+    mime: ExplorerCoreString,
+    id: ExplorerCoreString,
+    input: *const ExplorerDesktopCatalog,
+) -> i32 {
+    status(|| {
+        if input.is_null() {
+            return Err(INVALID);
+        }
+        // SAFETY: caller supplies live strings and an immutable catalog.
+        unsafe {
+            mime_apps::update_file(
+                std::path::Path::new(&text(&path)?),
+                &text(&mime)?,
+                &text(&id)?,
+                &(*input).applications,
+            )
+            .map_err(|_| INVALID)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

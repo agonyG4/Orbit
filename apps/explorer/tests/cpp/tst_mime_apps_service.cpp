@@ -52,6 +52,7 @@ private slots:
     void readsLiteralMimeKeysAndLists();
     void updatesDefaultAndAssociationsAtomically();
     void preservesUnrelatedAndMalformedContent();
+    void preservesQtDecodedContentsWhenUpdating();
     void emptyFileRoundTripsThroughFreshService();
     void resolvesDesktopSpecificXdgFilesWithUserPrecedenceAndFallback();
     void resolvesAllCurrentDesktopComponentsAndBaseMimeTypes();
@@ -59,6 +60,24 @@ private slots:
     void rejectsInvalidSelectionWithoutCreatingPreferences();
     void preservesNativeQtXdgPathJoining();
 };
+
+void MimeAppsServiceTest::preservesQtDecodedContentsWhenUpdating()
+{
+    QTemporaryDir fixture;
+    const auto paths = testPaths(fixture);
+    writeDesktop(paths, QStringLiteral("editor.desktop"));
+    const QString path = fixture.filePath(QStringLiteral("mimeapps.list"));
+    const QByteArray raw = QByteArray::fromHex("efbbbf") + QByteArray("# invalid ")
+        + QByteArray::fromHex("ff") + QByteArray("\n[Unrelated]\nvalue=keep\n");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(raw), qint64(raw.size()));
+    file.close();
+    MimeAppsService service(path, 0, paths);
+    QVERIFY(service.setDefault(QStringLiteral("text/plain"), QStringLiteral("editor.desktop")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().startsWith(QString::fromUtf8(raw).toUtf8()));
+}
 
 void MimeAppsServiceTest::preservesNativeQtXdgPathJoining()
 {

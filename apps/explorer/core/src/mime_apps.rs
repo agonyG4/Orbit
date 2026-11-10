@@ -371,6 +371,19 @@ pub fn prepare_update(
     Some(output)
 }
 
+pub fn update_file(
+    path: &Path,
+    mime: &str,
+    id: &str,
+    catalog: &[DesktopApplication],
+) -> std::io::Result<()> {
+    let contents = fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&contents);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let output = prepare_update(text, mime, id, catalog).ok_or(std::io::ErrorKind::InvalidInput)?;
+    crate::recent::save_atomic(path, output.as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +401,52 @@ mod tests {
             hidden: false,
             no_display: false,
         }
+    }
+
+    #[test]
+    fn file_update_reads_latest_contents_and_preserves_unrelated_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mimeapps.list");
+        fs::write(&file, "# kept\n[Unrelated]\nvalue=keep\n").unwrap();
+        let catalog = vec![app("editor.desktop", &[])];
+        update_file(&file, "text/plain", "editor.desktop", &catalog).unwrap();
+        let result = fs::read_to_string(file).unwrap();
+        assert!(result.starts_with("# kept\n[Unrelated]\nvalue=keep\n"));
+        assert!(result.contains("text/plain=editor.desktop;"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_update_preserves_symbolic_link_and_existing_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.list");
+        let link = dir.path().join("mimeapps.list");
+        fs::write(&target, "# original\n").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink("target.list", &link).unwrap();
+        update_file(
+            &link,
+            "text/plain",
+            "editor.desktop",
+            &[app("editor.desktop", &[])],
+        )
+        .unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(
+            fs::read_to_string(&target)
+                .unwrap()
+                .starts_with("# original\n")
+        );
+        assert_eq!(
+            fs::metadata(target).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
     }
 
     fn temp_file(contents: &str) -> String {

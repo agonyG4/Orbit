@@ -77,6 +77,10 @@ int32_t explorer_mime_valid_default(ExplorerCoreString mime, ExplorerCoreString 
 int32_t explorer_mime_update(ExplorerCoreString contents, ExplorerCoreString mime,
                              ExplorerCoreString id, const ExplorerDesktopCatalog *catalog,
                              ExplorerCoreBytes *out);
+int32_t explorer_mime_prepare_directory(ExplorerCoreString path);
+/* The caller must hold the QLockFile throughout the update. */
+int32_t explorer_mime_update_file(ExplorerCoreString path, ExplorerCoreString mime,
+                                  ExplorerCoreString id, const ExplorerDesktopCatalog *catalog);
 
 #ifdef __cplusplus
 }

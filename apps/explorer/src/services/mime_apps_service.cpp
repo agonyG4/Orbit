@@ -1,11 +1,7 @@
 #include "services/mime_apps_service.h"
 #include "services/desktop_core_bridge.h"
 #include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QLockFile>
-#include <QSaveFile>
-#include <QScopeGuard>
 
 namespace Astrea::Explorer::Native::Services {
 MimeAppsService::MimeAppsService(QString filePath, int lockTimeoutMs, XdgPaths paths)
@@ -62,32 +58,16 @@ bool MimeAppsService::setDefault(const QString &mime, const QString &desktopId) 
         CoreBridge::string(encodedMime), CoreBridge::string(encodedId), catalog, &valid));
     if (!valid)
         return false;
-    const QFileInfo info(m_filePath);
-    if (!QDir().mkpath(info.absolutePath()))
+    const QByteArray path = m_filePath.toUtf8();
+    if (!CoreBridge::accepted(explorer_mime_prepare_directory(CoreBridge::string(path))))
         return false;
     QLockFile lock(m_filePath + QStringLiteral(".lock"));
     lock.setStaleLockTime(10000);
     if (!lock.tryLock(m_lockTimeoutMs))
         return false;
-    // Keep the existing Qt lock protocol and read inside the critical section:
-    // Rust edits the latest contents, not a snapshot read before taking the lock.
-    QFile input(m_filePath);
-    QByteArray current;
-    if (input.open(QIODevice::ReadOnly))
-        current = QString::fromUtf8(input.readAll()).toUtf8();
-    ExplorerCoreBytes prepared{};
-    if (!CoreBridge::accepted(
-            explorer_mime_update(CoreBridge::string(current), CoreBridge::string(encodedMime),
-                                 CoreBridge::string(encodedId), catalog, &prepared)))
-        return false;
-    const auto release = qScopeGuard([prepared] { explorer_core_bytes_free(prepared); });
-    QSaveFile output(m_filePath);
-    if (!output.open(QIODevice::WriteOnly))
-        return false;
-    if (output.write(reinterpret_cast<const char *>(prepared.data), qint64(prepared.len)) !=
-        qint64(prepared.len))
-        return false;
-    return output.commit();
+    return CoreBridge::accepted(explorer_mime_update_file(
+        CoreBridge::string(path), CoreBridge::string(encodedMime), CoreBridge::string(encodedId),
+        catalog));
 }
 QString MimeAppsService::filePath() const { return m_filePath; }
 } // namespace Astrea::Explorer::Native::Services
