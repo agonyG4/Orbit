@@ -494,53 +494,41 @@ fn decode_qt_string(raw: &str) -> Option<String> {
         let _ = v;
         &raw[1..]
     });
-    let mut out = String::new();
+    let mut out = Vec::new();
     let mut chars = raw.chars();
     while let Some(ch) = chars.next() {
         if ch != '\\' {
-            out.push(ch);
+            let mut encoded = [0; 2];
+            out.extend_from_slice(ch.encode_utf16(&mut encoded));
             continue;
         }
         match chars.next()? {
-            'n' => out.push('\n'),
-            'r' => out.push('\r'),
-            't' => out.push('\t'),
-            '\\' => out.push('\\'),
-            '"' => out.push('"'),
+            'n' => out.push('\n' as u16),
+            'r' => out.push('\r' as u16),
+            't' => out.push('\t' as u16),
+            '\\' => out.push('\\' as u16),
+            '"' => out.push('"' as u16),
             'x' => {
-                let digits: String = chars.by_ref().take(4).collect();
-                if digits.len() != 4 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                    return None;
+                let mut unit = 0u16;
+                let mut has_digits = false;
+                while let Some(digit) = chars.clone().next().and_then(|ch| ch.to_digit(16)) {
+                    chars.next();
+                    unit = unit.wrapping_mul(16).wrapping_add(digit as u16);
+                    has_digits = true;
                 }
-                if chars
-                    .clone()
-                    .next()
-                    .is_some_and(|ch| ch.is_ascii_hexdigit())
-                {
-                    return None;
+                if has_digits {
+                    out.push(unit);
                 }
-                let unit = u32::from_str_radix(&digits, 16).ok()?;
-                out.push(char::from_u32(unit)?);
             }
             first @ '0'..='7' => {
-                let mut value = u32::from(first as u8 - b'0');
-                for _ in 0..2 {
-                    match chars.clone().next() {
-                        Some(next @ '0'..='7') => {
-                            chars.next();
-                            value = (value << 3) | u32::from(next as u8 - b'0');
-                        }
-                        _ => break,
-                    }
+                let mut value = u16::from(first as u8 - b'0');
+                while let Some(next @ '0'..='7') = chars.clone().next() {
+                    chars.next();
+                    value = value
+                        .wrapping_mul(8)
+                        .wrapping_add(u16::from(next as u8 - b'0'));
                 }
-                if chars
-                    .clone()
-                    .next()
-                    .is_some_and(|ch| ('0'..='7').contains(&ch))
-                {
-                    return None;
-                }
-                out.push(char::from_u32(value)?);
+                out.push(value);
             }
             // QSettings has additional escape/list rules. Fall back instead
             // of guessing for sequences this codec has not differentially
@@ -548,7 +536,7 @@ fn decode_qt_string(raw: &str) -> Option<String> {
             _ => return None,
         }
     }
-    Some(out)
+    String::from_utf16(&out).ok()
 }
 
 fn qt_to_bool(raw: &str) -> Option<bool> {

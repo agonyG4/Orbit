@@ -139,6 +139,45 @@ void SettingsServiceTest::readsQtOctalHexAndControlEscapes()
                                   .value(QStringLiteral("Explorer/currentPath")).toString();
         QCOMPARE(SettingsService(edgePath).load().currentPath, expected);
     }
+
+    const QList<QPair<QByteArray, QString>> verifiedLongEscapes {
+        {QByteArrayLiteral("\\x"), QString()},
+        {QByteArrayLiteral("\\xG"), QStringLiteral("G")},
+        {QByteArrayLiteral("\\x00421"), QString(QChar(0x0421))},
+        {QByteArrayLiteral("\\x1F680"), QString(QChar(0xF680))},
+        {QByteArrayLiteral("\\xFFFFFFFF"), QString(QChar(0xFFFF))},
+        {QByteArrayLiteral("\\xD83D\\xDE80"), QString::fromUtf8("🚀")},
+        {QByteArrayLiteral("\\7777"), QString(QChar(0x0FFF))},
+        {QByteArrayLiteral("\\1234567"), QString(QChar(0x3977))},
+        {QByteArrayLiteral("\\777777777777777777777"), QString(QChar(0xFFFF))},
+    };
+    for (qsizetype i = 0; i < verifiedLongEscapes.size(); ++i) {
+        const auto edgePath = directory.filePath(QStringLiteral("verified-long-%1.conf").arg(i));
+        QFile edgeFile(edgePath);
+        QVERIFY(edgeFile.open(QIODevice::WriteOnly));
+        const auto contents = QByteArrayLiteral("[Explorer]\ncurrentPath=")
+            + verifiedLongEscapes.at(i).first + '\n';
+        QCOMPARE(edgeFile.write(contents), contents.size());
+        edgeFile.close();
+
+        const auto expected = QSettings(edgePath, QSettings::IniFormat)
+                                  .value(QStringLiteral("Explorer/currentPath")).toString();
+        QCOMPARE(expected, verifiedLongEscapes.at(i).second);
+        QVERIFY2(explorer_settings_ini_compatible(edgePath.toUtf8().constData()),
+                 "verified variable-length numeric escapes should use the Rust codec");
+        QCOMPARE(SettingsService(edgePath).load().currentPath, expected);
+    }
+
+    const auto unpairedPath = directory.filePath(QStringLiteral("unpaired-numeric-surrogate.conf"));
+    QFile unpairedFile(unpairedPath);
+    QVERIFY(unpairedFile.open(QIODevice::WriteOnly));
+    const auto unpairedContents = QByteArrayLiteral("[Explorer]\ncurrentPath=\\xD83D\n");
+    QCOMPARE(unpairedFile.write(unpairedContents), unpairedContents.size());
+    unpairedFile.close();
+    QVERIFY(!explorer_settings_ini_compatible(unpairedPath.toUtf8().constData()));
+    QCOMPARE(SettingsService(unpairedPath).load().currentPath,
+             QSettings(unpairedPath, QSettings::IniFormat)
+                 .value(QStringLiteral("Explorer/currentPath")).toString());
 }
 
 void SettingsServiceTest::serializesWithQSettingsLockAndMergesRecentExternalChanges()
