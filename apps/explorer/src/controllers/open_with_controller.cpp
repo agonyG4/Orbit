@@ -159,18 +159,17 @@ OpenWithApplication OpenWithController::resolveDesktopEntry(
     const QString &desktopId,
     const DesktopCatalog *catalog)
 {
-    const QFileInfo candidate(desktopId);
-    const bool explicitFile = candidate.isFile();
     const QString normalized = Services::DesktopFileId::normalize(desktopId);
     DesktopCatalog::const_iterator found;
     if (catalog != nullptr)
         found = catalog->constFind(normalized);
     const int32_t plan = explorer_open_with_entry_lookup_plan(
-        explicitFile, catalog != nullptr && found != catalog->constEnd());
+        nativeString(desktopId), desktopId.startsWith(QLatin1Char(':')) && QFileInfo(desktopId).isFile(),
+        catalog != nullptr && found != catalog->constEnd());
     if (plan == EXPLORER_OPEN_WITH_EXPLICIT_FILE) {
         return fromCatalogEntry(
             Services::DesktopApplicationCatalog::readDesktopEntry(
-                candidate.absoluteFilePath(),
+                desktopId,
                 Services::DesktopFileId::applicationRoots()));
     }
     if (plan == EXPLORER_OPEN_WITH_CATALOG_KEY) {

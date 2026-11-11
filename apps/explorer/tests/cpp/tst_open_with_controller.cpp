@@ -22,6 +22,7 @@ private slots:
     void resolvesDesktopEntryForRecentHistory();
     void resolvesManyDesktopEntriesThroughOneIndexedCatalog();
     void explicitDesktopFilePathTakesPrecedenceOverCatalogId();
+    void desktopEntryFilePlanMatchesQt();
     void resolvesNormalizedCatalogIdsThroughRustPolicy();
     void derivesNestedIdsAndPreservesXdgPrecedence();
     void matchesQtDesktopEntryValueSemantics_data();
@@ -30,6 +31,33 @@ private slots:
     void keepsSnapshotLookupKeysSeparateFromApplicationIds();
     void keepsIdentityForUnreadableDesktopFiles();
 };
+
+void OpenWithControllerTest::desktopEntryFilePlanMatchesQt()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString fileName = directory.filePath(QStringLiteral("app.desktop"));
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    const auto link = directory.filePath(QStringLiteral("link.desktop"));
+    QVERIFY(QFile::link(fileName, link));
+    QFile replacement(directory.filePath(QStringLiteral("\uFFFD")));
+    QVERIFY(replacement.open(QIODevice::WriteOnly));
+    replacement.close();
+    QString unpaired = directory.path() + QLatin1Char('/');
+    unpaired.append(QChar(0xd800));
+    const QStringList paths {fileName, link, directory.path(), directory.filePath(QStringLiteral("missing")),
+                             QDir::current().relativeFilePath(fileName), QStringLiteral(":/missing"),
+                             unpaired};
+    for (const auto &path : paths) {
+        const auto expected = QFileInfo(path).isFile()
+            ? EXPLORER_OPEN_WITH_EXPLICIT_FILE : EXPLORER_OPEN_WITH_CATALOG_KEY;
+        QCOMPARE(explorer_open_with_entry_lookup_plan({path.utf16(), size_t(path.size())},
+                                                     path.startsWith(QLatin1Char(':')) && QFileInfo(path).isFile(), true),
+                 int32_t(expected));
+    }
+}
 
 void OpenWithControllerTest::desktopCatalogDiscoveryIsGatedAndPublishesOnce()
 {
@@ -294,6 +322,11 @@ void OpenWithControllerTest::explicitDesktopFilePathTakesPrecedenceOverCatalogId
     const auto resolved = OpenWithController::resolveDesktopEntry(desktopFile, &catalog);
     QCOMPARE(resolved.name, QStringLiteral("Path Entry"));
     QCOMPARE(resolved.desktopFile, QFileInfo(desktopFile).absoluteFilePath());
+    const auto relative = QDir::current().relativeFilePath(desktopFile);
+    const auto resolvedRelative = OpenWithController::resolveDesktopEntry(relative, &catalog);
+    QCOMPARE(resolvedRelative.name, resolved.name);
+    QCOMPARE(resolvedRelative.desktopFile, resolved.desktopFile);
+    QCOMPARE(resolvedRelative.id, resolved.id);
 }
 
 void OpenWithControllerTest::resolvesNormalizedCatalogIdsThroughRustPolicy()

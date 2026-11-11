@@ -89,11 +89,7 @@ pub extern "C" fn explorer_open_with_application_lookup_plan(
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn explorer_open_with_entry_lookup_plan(
-    explicit_file: bool,
-    catalog_match: bool,
-) -> i32 {
+fn entry_lookup_plan(explicit_file: bool, catalog_match: bool) -> i32 {
     if explicit_file {
         EntryLookupPlan::ExplicitFile as i32
     } else if catalog_match {
@@ -101,6 +97,25 @@ pub extern "C" fn explorer_open_with_entry_lookup_plan(
     } else {
         EntryLookupPlan::BuildFallback as i32
     }
+}
+
+/// # Safety
+/// The path descriptor must remain readable during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_open_with_entry_lookup_plan(
+    path: ExplorerDirectoryKey,
+    resource_file: bool,
+    catalog_match: bool,
+) -> i32 {
+    let Ok(path) = (unsafe { path.units() }) else {
+        return EntryLookupPlan::BuildFallback as i32;
+    };
+    let explicit_file = if path.first() == Some(&u16::from(b':')) {
+        resource_file
+    } else {
+        std::fs::metadata(String::from_utf16_lossy(path)).is_ok_and(|metadata| metadata.is_file())
+    };
+    entry_lookup_plan(explicit_file, catalog_match)
 }
 
 #[repr(C)]
@@ -416,9 +431,9 @@ mod tests {
         assert_eq!(explorer_open_with_application_lookup_plan(true, false), 0);
         assert_eq!(explorer_open_with_application_lookup_plan(false, true), 1);
         assert_eq!(explorer_open_with_application_lookup_plan(false, false), 2);
-        assert_eq!(explorer_open_with_entry_lookup_plan(true, true), 0);
-        assert_eq!(explorer_open_with_entry_lookup_plan(false, true), 1);
-        assert_eq!(explorer_open_with_entry_lookup_plan(false, false), 2);
+        assert_eq!(entry_lookup_plan(true, true), 0);
+        assert_eq!(entry_lookup_plan(false, true), 1);
+        assert_eq!(entry_lookup_plan(false, false), 2);
     }
 
     #[test]

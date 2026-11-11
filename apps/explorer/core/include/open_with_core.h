@@ -45,7 +45,8 @@ typedef enum ExplorerOpenWithEntryLookupPlan {
     EXPLORER_OPEN_WITH_BUILD_FALLBACK = 2
 } ExplorerOpenWithEntryLookupPlan;
 int32_t explorer_open_with_application_lookup_plan(bool exact_match, bool catalog_ready);
-int32_t explorer_open_with_entry_lookup_plan(bool explicit_file, bool catalog_match);
+int32_t explorer_open_with_entry_lookup_plan(ExplorerDirectoryKey path, bool resource_file,
+                                             bool catalog_match);
 bool explorer_open_with_prepare_launch(ExplorerOpenWith *state, bool has_desktop_file, bool has_service);
 void explorer_open_with_launch_error(ExplorerOpenWith *state, ExplorerDirectoryKey error);
 bool explorer_open_with_order(const ExplorerOpenWithChoice *choices, size_t len,
