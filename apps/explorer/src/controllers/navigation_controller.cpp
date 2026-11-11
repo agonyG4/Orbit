@@ -876,16 +876,8 @@ bool NavigationController::isRemotePath(const QString &path)
 {
     const QString scheme = QUrl(path).scheme();
     const QString folded = path.toCaseFolded();
-    const QString runtimeDirectory = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    const QString networkRoot = QDir(
-        runtimeDirectory.isEmpty()
-            ? QStringLiteral("/run/user/%1").arg(qEnvironmentVariable("UID"))
-            : runtimeDirectory)
-        .filePath(QStringLiteral("gvfs"));
-    const QString prefixes = qEnvironmentVariable("ASTREA_EXPLORER_REMOTE_PREFIXES");
     return explorer_location_remote(nativeString(path), nativeString(folded),
-                                    !scheme.isEmpty() && scheme != QStringLiteral("file"),
-                                    nativeString(networkRoot), nativeString(prefixes));
+                                    !scheme.isEmpty() && scheme != QStringLiteral("file"));
 }
 
 void NavigationController::setLoading(bool loading)

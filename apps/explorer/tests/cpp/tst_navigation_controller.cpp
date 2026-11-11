@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -45,6 +46,7 @@ class NavigationControllerTest final : public QObject
     void loadsRecentPathWithoutBackendListingAndPreservesHistory();
     void ignoresRecentCompletionAfterNavigationAway();
     void honorsConfiguredRemotePrefixesAtPathBoundaries();
+    void classifiesRemotePathsUsingEnvironment();
     void forwardsListingOptionsToBackend();
     void forwardsSearchPreviewPreference();
     void requestsVisibleVisualMetadataInBoundedBatches();
@@ -74,6 +76,40 @@ class NavigationControllerTest final : public QObject
     void reentrantLoadingNavigationSupersedesOuterDispatch();
     void reorderDuringLoadingKeepsContentDispatch();
 };
+
+void NavigationControllerTest::classifiesRemotePathsUsingEnvironment()
+{
+    const QList<QByteArray> names {"XDG_RUNTIME_DIR", "UID", "ASTREA_EXPLORER_REMOTE_PREFIXES"};
+    QList<QByteArray> old;
+    QList<bool> present;
+    for (const auto &name : names) {
+        present.append(qEnvironmentVariableIsSet(name.constData()));
+        old.append(qgetenv(name.constData()));
+    }
+    const auto restore = qScopeGuard([&] {
+        for (qsizetype i = 0; i < names.size(); ++i) {
+            if (present[i]) qputenv(names[i].constData(), old[i]);
+            else qunsetenv(names[i].constData());
+        }
+    });
+    qputenv("UID", "12345");
+    qputenv("ASTREA_EXPLORER_REMOTE_PREFIXES", "/special/path");
+    const QList<QByteArray> runtimeValues {"", "/", "/run/test/", "/some//", "/some//path",
+                                          "/some/../path", "/some/./", ".", "relative"};
+    for (const auto &runtime : runtimeValues) {
+        qputenv("XDG_RUNTIME_DIR", runtime);
+        const auto base = runtime.isEmpty() ? QStringLiteral("/run/user/12345") : QString::fromUtf8(runtime);
+        const QString root = QDir(base).filePath(QStringLiteral("gvfs"));
+        const QString folded = root.toCaseFolded();
+        QVERIFY2(explorer_location_remote({root.utf16(), size_t(root.size())},
+                                         {folded.utf16(), size_t(folded.size())}, false),
+                 qPrintable(root));
+    }
+    const QString path = QStringLiteral("/special/path/child");
+    const QString folded = path.toCaseFolded();
+    QVERIFY(explorer_location_remote({path.utf16(), size_t(path.size())},
+                                    {folded.utf16(), size_t(folded.size())}, false));
+}
 
 void NavigationControllerTest::cacheEligibilityMatchesQtAbsolutePaths()
 {

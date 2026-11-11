@@ -108,20 +108,33 @@ pub unsafe extern "C" fn explorer_location_remote(
     path: ExplorerDirectoryKey,
     folded: ExplorerDirectoryKey,
     foreign_scheme: bool,
-    network_root: ExplorerDirectoryKey,
-    prefixes: ExplorerDirectoryKey,
 ) -> bool {
-    let (Ok(path), Ok(folded), Ok(network_root), Ok(prefixes)) = (unsafe {
-        (
-            path.units(),
-            folded.units(),
-            network_root.units(),
-            prefixes.units(),
-        )
-    }) else {
+    let (Ok(path), Ok(folded)) = (unsafe { (path.units(), folded.units()) }) else {
         return false;
     };
-    remote(path, folded, foreign_scheme, network_root, prefixes)
+    let environment = |name| {
+        std::env::var_os(name)
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let runtime = environment("XDG_RUNTIME_DIR");
+    let mut network_root = if runtime.is_empty() {
+        format!("/run/user/{}", environment("UID"))
+    } else {
+        runtime
+    };
+    while network_root.len() > 1 && network_root.ends_with('/') {
+        network_root.pop();
+    }
+    if !network_root.ends_with('/') {
+        network_root.push('/');
+    }
+    network_root.push_str("gvfs");
+    let network_root: Vec<u16> = network_root.encode_utf16().collect();
+    let prefixes: Vec<u16> = environment("ASTREA_EXPLORER_REMOTE_PREFIXES")
+        .encode_utf16()
+        .collect();
+    remote(path, folded, foreign_scheme, &network_root, &prefixes)
 }
 
 /// # Safety

@@ -9,8 +9,7 @@ extern "C" {
 /* All strings borrow UTF-16 for the call. The folded path and URL scheme
  * observation come from Qt; path matching and watcher eligibility live here. */
 bool explorer_location_remote(ExplorerDirectoryKey path, ExplorerDirectoryKey folded,
-                              bool foreign_scheme, ExplorerDirectoryKey network_root,
-                              ExplorerDirectoryKey prefixes);
+                              bool foreign_scheme);
 bool explorer_location_should_watch(ExplorerDirectoryKey path, bool remote, bool searching);
 typedef struct ExplorerRemoteListingPlan {
     bool remote;
