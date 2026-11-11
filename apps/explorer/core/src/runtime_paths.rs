@@ -119,26 +119,26 @@ fn normalize_runtime_path(base: &[u16], relative: Option<&str>, cwd: &[u16]) -> 
     crate::favorite_drag::normalize_path(&platform_path)
 }
 
-fn probe_runtime_path(path: &[u16], kind: u8) -> bool {
+pub(crate) fn executable_access(path: &[u16]) -> bool {
     use std::os::unix::ffi::OsStrExt;
-
     let path = String::from_utf16_lossy(path);
-    let path = std::path::Path::new(&path);
-    let Ok(metadata) = std::fs::metadata(path) else {
+    let Ok(path) = std::ffi::CString::new(std::ffi::OsStr::new(&path).as_bytes()) else {
+        return false;
+    };
+    // SAFETY: the C string is NUL-terminated and remains live for the call.
+    unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
+}
+
+fn probe_runtime_path(path: &[u16], kind: u8) -> bool {
+    let name = String::from_utf16_lossy(path);
+    let path_on_disk = std::path::Path::new(&name);
+    let Ok(metadata) = std::fs::metadata(path_on_disk) else {
         return false;
     };
     match kind {
         FILE => metadata.is_file(),
         DIRECTORY => metadata.is_dir(),
-        EXECUTABLE if metadata.is_file() => {
-            let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-                return false;
-            };
-            // SAFETY: the C string is NUL-terminated and remains live for the call.
-            unsafe {
-                libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
-            }
-        }
+        EXECUTABLE if metadata.is_file() => executable_access(path),
         _ => false,
     }
 }

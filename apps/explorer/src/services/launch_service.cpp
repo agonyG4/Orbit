@@ -5,7 +5,6 @@
 
 #include <utility>
 
-#include <QFileInfo>
 #include <QProcess>
 
 namespace Astrea::Explorer::Native::Services {
@@ -75,9 +74,8 @@ LaunchSpec LaunchService::windowsLaunch(const QString &path) const
 
 LaunchResult LaunchService::launch(const LaunchSpec &spec) const
 {
-    const QFileInfo programInfo(spec.program);
-    const auto invalid = explorer_launch_error(spec.isValid(),
-        programInfo.isAbsolute() && !programInfo.isExecutable());
+    const auto invalid = explorer_launch_error(spec.isValid(), explorer_launch_program_missing(
+        {spec.program.utf16(), size_t(spec.program.size())}));
     if (invalid.len != 0)
         return {false, 0, Backend::ProtocolBridge::string(invalid)};
 

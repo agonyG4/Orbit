@@ -1,5 +1,6 @@
 //! Launch command construction and provider selection.
 use crate::backend_protocol::{Arguments, array, owned, strings};
+use crate::directory_index_ffi::ExplorerDirectoryKey;
 use crate::{ExplorerCoreString, ExplorerCoreStringList};
 use std::{collections::HashSet, ptr, str};
 
@@ -212,6 +213,19 @@ pub extern "C" fn explorer_launch_error(valid: bool, missing: bool) -> ExplorerC
     } else {
         b""
     })
+}
+
+/// # Safety
+/// The program descriptor must be readable for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_launch_program_missing(program: ExplorerDirectoryKey) -> bool {
+    let Ok(program) = (unsafe { program.units() }) else {
+        return true;
+    };
+    if program.starts_with(&[b':' as u16, b'/' as u16]) {
+        return true;
+    }
+    program.starts_with(&[b'/' as u16]) && !crate::runtime_paths::executable_access(program)
 }
 
 #[cfg(test)]

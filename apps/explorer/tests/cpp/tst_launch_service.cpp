@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
@@ -7,6 +8,7 @@
 #include <QtTest>
 
 #include "services/launch_service.h"
+#include "launch_policy_core.h"
 
 using namespace Astrea::Explorer::Native::Services;
 
@@ -23,7 +25,53 @@ private slots:
     void preservesShellCharactersAsOneArgument();
     void rejectsEmptyLaunchPaths();
     void rejectsMissingAbsoluteLauncherAtLaunchTime();
+    void checksAbsoluteLauncherLikeQt();
 };
+
+void LaunchServiceTest::checksAbsoluteLauncherLikeQt()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const auto program = fixture.filePath(QStringLiteral("launcher"));
+    QFile file(program);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    const auto check = [](const QString &path) {
+        const QFileInfo info(path);
+        QCOMPARE(explorer_launch_program_missing({path.utf16(), size_t(path.size())}),
+                 info.isAbsolute() && !info.isExecutable());
+    };
+    check(QString());
+    check(QStringLiteral("relative-launcher"));
+    check(QStringLiteral(":/missing-resource"));
+    check(fixture.path());
+    check(fixture.filePath(QStringLiteral("missing")));
+    const QList<QFileDevice::Permissions> permissions {
+        QFileDevice::ReadOwner | QFileDevice::WriteOwner,
+        QFileDevice::ReadOwner | QFileDevice::ExeOwner,
+        QFileDevice::ReadOwner | QFileDevice::ExeGroup,
+        QFileDevice::ReadOwner | QFileDevice::ExeOther};
+    for (const auto mode : permissions) {
+        QVERIFY(file.setPermissions(mode));
+        check(program);
+    }
+    const auto link = fixture.filePath(QStringLiteral("link"));
+    QVERIFY(QFile::link(program, link));
+    check(link);
+    QString withNul = program;
+    withNul.append(QChar(0));
+    withNul.append(QStringLiteral("-suffix"));
+    QTest::ignoreMessage(QtWarningMsg, "Broken filename passed to function");
+    check(withNul);
+    QString unpaired = fixture.path() + QLatin1Char('/');
+    unpaired.append(QChar(0xd800));
+    const QString replacement = fixture.path() + QStringLiteral("/\uFFFD");
+    QFile unusual(replacement);
+    QVERIFY(unusual.open(QIODevice::WriteOnly));
+    unusual.close();
+    QVERIFY(unusual.setPermissions(QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    check(unpaired);
+}
 
 void LaunchServiceTest::buildsFileLaunchArgv()
 {

@@ -1,8 +1,8 @@
 #include "services/windows_launch_controller.h"
 
-#include <QFileInfo>
 #include <QPointer>
 #include <QStringDecoder>
+#include "launch_policy_core.h"
 
 namespace Astrea::Explorer::Native::Services {
 
@@ -56,12 +56,11 @@ WindowsLaunchController::WindowsLaunchController(QObject *parent)
 
 bool WindowsLaunchController::launch(const LaunchSpec &spec)
 {
-    const QFileInfo program(spec.program);
     const auto mode = spec.arguments.value(0);
     const auto target = spec.arguments.value(1);
     if (!explorer_windows_launch_begin(
             m_launch.get(), m_process.state() != QProcess::NotRunning, spec.isValid(),
-            program.isAbsolute() && !program.isExecutable(), size_t(spec.arguments.size()),
+            explorer_launch_program_missing(nativeString(spec.program)), size_t(spec.arguments.size()),
             nativeString(mode), nativeString(target))) {
         emit stateChanged();
         return false;

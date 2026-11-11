@@ -1,6 +1,7 @@
 #ifndef ASTREA_EXPLORER_LAUNCH_POLICY_CORE_H
 #define ASTREA_EXPLORER_LAUNCH_POLICY_CORE_H
 #include "backend_protocol_core.h"
+#include "directory_index_core.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -38,6 +39,7 @@ ExplorerWallpaperTerminal explorer_wallpaper_request_terminal(ExplorerWallpaperR
 ExplorerCoreString explorer_wallpaper_unavailable_error(void);
 ExplorerCoreString explorer_wallpaper_failure_error(void);
 ExplorerCoreString explorer_launch_error(bool valid, bool missing);
+bool explorer_launch_program_missing(ExplorerDirectoryKey program);
 #ifdef __cplusplus
 }
 #endif
