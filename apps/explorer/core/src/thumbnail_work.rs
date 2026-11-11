@@ -1362,6 +1362,26 @@ pub struct ThumbnailRefreshRow {
     has_preview: bool,
 }
 
+#[repr(C)]
+pub struct ThumbnailCachePath {
+    path: ExplorerDirectoryKey,
+    local: bool,
+    resource_file: bool,
+}
+
+unsafe fn cached_thumbnail_exists(value: ThumbnailCachePath) -> bool {
+    if !value.local {
+        return false;
+    }
+    let Ok(path) = (unsafe { value.path.units() }) else {
+        return false;
+    };
+    if path.first() == Some(&u16::from(b':')) {
+        return value.resource_file;
+    }
+    std::fs::metadata(String::from_utf16_lossy(path)).is_ok_and(|metadata| metadata.is_file())
+}
+
 /// # Safety
 /// Row arrays and nested UTF-16 keys must be readable; output must contain
 /// current_count writable slots and not overlap the inputs. Callbacks are
@@ -1374,7 +1394,7 @@ pub unsafe extern "C" fn explorer_thumbnail_refresh_plan(
     current_count: usize,
     context: *mut c_void,
     tier: unsafe extern "C" fn(*mut c_void, bool, usize) -> u16,
-    cached: unsafe extern "C" fn(*mut c_void, usize) -> bool,
+    cached: unsafe extern "C" fn(*mut c_void, usize) -> ThumbnailCachePath,
     output: *mut usize,
 ) {
     // SAFETY: the adapter supplies aligned arrays of the specified lengths.
@@ -1408,7 +1428,7 @@ pub unsafe extern "C" fn explorer_thumbnail_refresh_plan(
                     thumbnail_source_unchanged(row.source, old.source, same_modified)
                         && (!row.has_preview
                             || (tier(context, true, old_index) > tier(context, false, index)
-                                && cached(context, old_index)))
+                                && cached_thumbnail_exists(cached(context, old_index))))
                 })
         };
         // SAFETY: the caller supplies a distinct slot per current row.
@@ -1999,8 +2019,15 @@ mod tests {
         extern "C" fn tier(_: *mut c_void, _: bool, _: usize) -> u16 {
             0
         }
-        extern "C" fn cached(_: *mut c_void, _: usize) -> bool {
-            false
+        extern "C" fn cached(_: *mut c_void, _: usize) -> ThumbnailCachePath {
+            ThumbnailCachePath {
+                path: ExplorerDirectoryKey {
+                    data: std::ptr::null(),
+                    len: 0,
+                },
+                local: false,
+                resource_file: false,
+            }
         }
 
         let path = [u16::from(b'x')];

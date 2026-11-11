@@ -517,6 +517,26 @@ void NavigationControllerTest::refreshRetainsBetterCachedThumbnail()
         navigationEntry(QStringLiteral("another.txt"), directory.filePath(QStringLiteral("another.txt")))});
     QTRY_COMPARE(model.count(), 2);
     QCOMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), entry.filePreviewUrl);
+
+    const auto linkedPath = directory.filePath(QStringLiteral("linked-thumbnail.png"));
+    QVERIFY(QFile::link(thumbnailPath, linkedPath));
+    QUrl linked = QUrl::fromLocalFile(linkedPath);
+    linked.setQuery(QStringLiteral("cacheTier=x-large"));
+    QVERIFY(model.updatePreview(sourcePath, linked, model.generation()));
+    const auto linkedRefresh = navigation.refreshCurrentFolder();
+    client.completeList(linkedRefresh, {entry});
+    QTRY_COMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), linked);
+
+    QUrl directoryPreview = QUrl::fromLocalFile(directory.path());
+    directoryPreview.setQuery(QStringLiteral("cacheTier=x-large"));
+    const QList<QUrl> invalidPreviews {directoryPreview,
+        QUrl(QStringLiteral("https://example.invalid/thumb.png?cacheTier=x-large"))};
+    for (const auto &invalid : invalidPreviews) {
+        QVERIFY(model.updatePreview(sourcePath, invalid, model.generation()));
+        const auto request = navigation.refreshCurrentFolder();
+        client.completeList(request, {entry});
+        QTRY_COMPARE(model.get(0).value(QStringLiteral("filePreviewUrl")).toUrl(), entry.filePreviewUrl);
+    }
 }
 
 void NavigationControllerTest::directoryCacheSeparatesListingOptions()

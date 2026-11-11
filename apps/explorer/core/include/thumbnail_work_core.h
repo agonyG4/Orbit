@@ -116,6 +116,11 @@ typedef struct ExplorerThumbnailRefreshRow {
     int64_t modified;
     bool has_modified, has_preview;
 } ExplorerThumbnailRefreshRow;
+typedef struct ExplorerThumbnailCachePath {
+    ExplorerDirectoryKey path;
+    bool local;
+    bool resource_file;
+} ExplorerThumbnailCachePath;
 /* Outputs are one-based indices into previous, or zero to keep the current row.
  * Callbacks provide Qt URL facts synchronously for matched candidates only. */
 void explorer_thumbnail_refresh_plan(const ExplorerThumbnailRefreshRow *previous,
@@ -123,7 +128,7 @@ void explorer_thumbnail_refresh_plan(const ExplorerThumbnailRefreshRow *previous
                                       const ExplorerThumbnailRefreshRow *current,
                                       size_t current_count, void *context,
                                       uint16_t (*tier)(void *, bool, size_t),
-                                      bool (*cached)(void *, size_t), size_t *output);
+                                      ExplorerThumbnailCachePath (*cached)(void *, size_t), size_t *output);
 bool explorer_thumbnail_preview_allowed(bool remote, bool directory, bool broken);
 typedef struct ThumbnailPreparationWork ThumbnailPreparationWork;
 ThumbnailPreparationWork *explorer_thumbnail_work_new(void);

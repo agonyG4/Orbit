@@ -93,15 +93,22 @@ void retainPreviews(const QVector<DirectoryEntry> &previous, QVector<DirectoryEn
     struct Rows {
         const QVector<DirectoryEntry> &previous;
         const QVector<DirectoryEntry> &current;
-    } rows{previous, current};
+        QString localPath;
+    } rows{previous, current, {}};
     const auto tier = [](void *context, bool previous, size_t index) {
         const auto &rows = *static_cast<const Rows *>(context);
         const auto &row = (previous ? rows.previous : rows.current).at(qsizetype(index));
         return explorer_thumbnail_tier(coreString(previewTier(row.filePreviewUrl, row.filePreviewTier).toUtf8()));
     };
     const auto cached = [](void *context, size_t index) {
-        const auto &url = static_cast<const Rows *>(context)->previous.at(qsizetype(index)).filePreviewUrl;
-        return url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile();
+        auto &rows = *static_cast<Rows *>(context);
+        const auto &url = rows.previous.at(qsizetype(index)).filePreviewUrl;
+        if (!url.isLocalFile())
+            return ExplorerThumbnailCachePath{{}, false, false};
+        rows.localPath = url.toLocalFile();
+        const bool resource = rows.localPath.startsWith(QLatin1Char(':'))
+            && QFileInfo(rows.localPath).isFile();
+        return ExplorerThumbnailCachePath{nativeString(rows.localPath), true, resource};
     };
     const auto oldRows = previewRows(previous);
     const auto newRows = previewRows(current);
