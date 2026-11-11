@@ -156,13 +156,14 @@ void SelectionController::selectPathWhenAvailable(const QString &path)
 
 void SelectionController::discardPendingSelectOutside(const QString &folderPath)
 {
-    const auto pending = fromCoreString(explorer_core_pending_path(m_core.get()));
-    if (pending.isEmpty())
-        return;
-    const auto parent = QFileInfo(pending).absolutePath().toUtf8();
-    const auto folder = QDir(folderPath).absolutePath().toUtf8();
-    checkCoreStatus(explorer_core_discard_pending_outside(m_core.get(), toCoreString(parent),
-                                                        toCoreString(folder)));
+    const auto folder = folderPath.toUtf8();
+    const auto compareResources = [](void *context, ExplorerCoreString pending, ExplorerCoreString) {
+        const auto &originalFolder = *static_cast<const QString *>(context);
+        return QFileInfo(fromCoreString(pending)).absolutePath().toUtf8()
+            == QDir(originalFolder).absolutePath().toUtf8();
+    };
+    checkCoreStatus(explorer_core_discard_pending_outside(m_core.get(), toCoreString(folder),
+                                                        compareResources, const_cast<QString *>(&folderPath)));
 }
 
 void SelectionController::prepareSelectionForDrag(const QString &name, int index)

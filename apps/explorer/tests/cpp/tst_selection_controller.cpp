@@ -1,6 +1,8 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QSignalSpy>
+#include <QDir>
+#include <QFileInfo>
 #include <QtTest>
 
 #include "controllers/app_state_facade.h"
@@ -11,6 +13,8 @@
 #include "backend/fake_backend_client.h"
 
 using namespace Astrea::Explorer::Native::Backend;
+
+DirectoryEntry selectionEntry(const QString &name, const QString &path);
 
 class SelectionControllerTest final : public QObject
 {
@@ -30,12 +34,46 @@ private slots:
     void selectsPendingPathAfterModelRefresh();
     void pendingSelectionReplacesPreviousSelectionAtomically();
     void discardsPendingSelectionOutsideCurrentFolder();
+    void pendingFolderComparisonMatchesQt();
     void preservesUnicodeSelectionAcrossThumbnailUpdates();
     void thumbnailUpdateClearsAnchorAfterLastItemIsDeselected();
     void preservesLeadingUnicodeBomInFileNames();
     void dropsUnresolvedRowSelectionAfterRefresh();
     void exposesFacadeToQmlEngine();
 };
+
+void SelectionControllerTest::pendingFolderComparisonMatchesQt()
+{
+    const QStringList paths {QStringLiteral("/one/file"), QStringLiteral("/one/../file"),
+                             QStringLiteral("relative/file"), QStringLiteral("file"),
+                             QStringLiteral("/one/folder/"), QStringLiteral("/"),
+                             QStringLiteral("."), QStringLiteral(".."),
+                             QStringLiteral(":/icons/file"), QStringLiteral("/one/./file"),
+                             QStringLiteral("/a//b///"), QStringLiteral("/a/b/.."),
+                             QStringLiteral("/tmp/\uFFFD/file"), QStringLiteral("/tmp/?/file")};
+    QStringList folders {QString(), QStringLiteral("."), QStringLiteral(".."),
+                               QStringLiteral("/"), QStringLiteral("/one"),
+                               QStringLiteral("/one/../"), QStringLiteral("relative"),
+                               QStringLiteral(":/icons"), QStringLiteral("/other")};
+    QString unpaired = QStringLiteral("/tmp/");
+    unpaired.append(QChar(0xd800));
+    folders.append(unpaired);
+    for (const auto &path : paths) {
+        auto candidateFolders = folders;
+        candidateFolders.append(QFileInfo(path).absolutePath());
+        for (const auto &folder : candidateFolders) {
+            DirectoryModel model;
+            SelectionController selection(&model);
+            selection.selectPathWhenAvailable(path);
+            selection.discardPendingSelectOutside(folder);
+            QVERIFY(model.applyEntries({selectionEntry(QStringLiteral("item"), path)}, 1));
+            const bool expected = QFileInfo(path).absolutePath() == QDir(folder).absolutePath();
+            QVERIFY2(selection.selectedPaths().contains(path) == expected,
+                     qPrintable(QStringLiteral("path=%1 folder=%2 parent=%3 absolute=%4")
+                         .arg(path, folder, QFileInfo(path).absolutePath(), QDir(folder).absolutePath())));
+        }
+    }
+}
 
 DirectoryEntry selectionEntry(const QString &name, const QString &path)
 {

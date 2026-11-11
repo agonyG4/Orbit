@@ -280,20 +280,65 @@ pub unsafe extern "C" fn explorer_core_pending_path(
 }
 
 /// # Safety
-/// State must be live or null; directory inputs must be readable and separate from state.
+/// State and input must be live; the resource callback must not retain inputs or unwind.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_core_discard_pending_outside(
     state: *mut ExplorerCoreState,
-    parent: ExplorerCoreString,
     folder: ExplorerCoreString,
+    resource_compare: Option<
+        unsafe extern "C" fn(*mut std::ffi::c_void, ExplorerCoreString, ExplorerCoreString) -> bool,
+    >,
+    context: *mut std::ffi::c_void,
 ) -> i32 {
-    let (Ok(parent), Ok(folder)) = (unsafe { read_string(&parent) }, unsafe {
-        read_string(&folder)
-    }) else {
+    let Ok(folder) = (unsafe { read_string(&folder) }) else {
         return INVALID;
     };
     with_state(state, |s| {
-        if parent != folder {
+        if s.pending_path.is_empty() {
+            return;
+        }
+        let pending = &s.pending_path;
+        let same = if pending.starts_with(':') || folder.starts_with(':') {
+            resource_compare.is_some_and(|compare| unsafe {
+                compare(
+                    context,
+                    ExplorerCoreString {
+                        data: pending.as_ptr(),
+                        len: pending.len(),
+                    },
+                    ExplorerCoreString {
+                        data: folder.as_ptr(),
+                        len: folder.len(),
+                    },
+                )
+            })
+        } else {
+            let cwd = std::env::current_dir()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let absolute = |path: &str| {
+                let path = if path.is_empty() { "." } else { path };
+                let path = if path.starts_with('/') {
+                    path.to_owned()
+                } else {
+                    format!("{cwd}/{path}")
+                };
+                crate::mime_apps::clean_path(&path)
+            };
+            let pending_path = absolute(pending);
+            let parent = if pending.ends_with('/') {
+                pending_path.as_str()
+            } else {
+                match pending_path.rfind('/') {
+                    Some(0) => "/",
+                    Some(index) => &pending_path[..index],
+                    None => ".",
+                }
+            };
+            parent == absolute(folder)
+        };
+        if !same {
             s.pending_path.clear();
         }
     })

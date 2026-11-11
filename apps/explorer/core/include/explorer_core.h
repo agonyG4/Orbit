@@ -49,8 +49,10 @@ int32_t explorer_core_prepare_drag(ExplorerCoreState *state, ExplorerCoreString 
 int32_t explorer_core_reconcile(ExplorerCoreState *state);
 int32_t explorer_core_select_when_available(ExplorerCoreState *state, ExplorerCoreString path);
 ExplorerCoreString explorer_core_pending_path(const ExplorerCoreState *state);
-int32_t explorer_core_discard_pending_outside(ExplorerCoreState *state, ExplorerCoreString parent,
-                                            ExplorerCoreString folder);
+typedef bool (*ExplorerCoreResourceFolderCompare)(void *context, ExplorerCoreString pending,
+                                                   ExplorerCoreString folder);
+int32_t explorer_core_discard_pending_outside(ExplorerCoreState *state, ExplorerCoreString folder,
+                                              ExplorerCoreResourceFolderCompare compare, void *context);
 bool explorer_core_is_name_selected(const ExplorerCoreState *state, ExplorerCoreString name);
 bool explorer_core_is_path_selected(const ExplorerCoreState *state, ExplorerCoreString path);
 size_t explorer_core_selected_count(const ExplorerCoreState *state);
