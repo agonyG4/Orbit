@@ -40,14 +40,20 @@ typedef struct ExplorerRecentIndices {
     size_t *items;
     size_t len;
 } ExplorerRecentIndices;
+/* Optional Qt facts for resource paths and strings that cannot round-trip
+ * through the UTF-8 interface. Ordinary filesystem paths are probed in Rust. */
+typedef struct ExplorerRecentFallbackFacts {
+    ExplorerCoreString name, suffix;
+    bool executable;
+    int64_t size;
+} ExplorerRecentFallbackFacts;
 
 int32_t explorer_recent_load(ExplorerCoreString finder, ExplorerCoreString launch,
                              ExplorerCoreString xbel, int32_t limit,
                              ExplorerRecentPlatform platform, const ExplorerDesktopCatalog *catalog,
                              ExplorerCoreStringList roots, ExplorerRecentRecords **out);
-int32_t explorer_recent_access_fallback(ExplorerCoreString path, ExplorerCoreString name,
-                                        ExplorerCoreString suffix, bool is_dir,
-                                        bool executable, int64_t size,
+int32_t explorer_recent_access_fallback(ExplorerCoreString path, bool is_dir,
+                                        const ExplorerRecentFallbackFacts *qt_facts,
                                         ExplorerRecentRecords **out);
 /* Views remain valid until records_free; snapshots are independent of Qt state. */
 ExplorerRecentRecordList explorer_recent_records_view(const ExplorerRecentRecords *records);

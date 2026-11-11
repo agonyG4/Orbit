@@ -45,6 +45,13 @@ pub struct ExplorerRecentPlatform {
     pub timestamp: Option<unsafe extern "C" fn(*mut c_void, ExplorerCoreString) -> i64>,
 }
 #[repr(C)]
+pub struct ExplorerRecentFallbackFacts {
+    pub name: ExplorerCoreString,
+    pub suffix: ExplorerCoreString,
+    pub executable: bool,
+    pub size: i64,
+}
+#[repr(C)]
 pub struct ExplorerRecentRecordList {
     pub items: *const ExplorerRecentRecord,
     pub len: usize,
@@ -230,26 +237,33 @@ pub unsafe extern "C" fn explorer_recent_load(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_recent_access_fallback(
     path: ExplorerCoreString,
-    name: ExplorerCoreString,
-    suffix: ExplorerCoreString,
     is_dir: bool,
-    executable: bool,
-    size: i64,
+    qt_facts: *const ExplorerRecentFallbackFacts,
     out: *mut *mut ExplorerRecentRecords,
 ) -> i32 {
     status(|| {
         if out.is_null() {
             return Err(INVALID);
         }
-        // SAFETY: the caller supplies the three readable descriptors and writable output.
+        // SAFETY: the caller supplies readable descriptors, optional facts and writable output.
         unsafe {
+            let path = text(&path)?;
+            let facts = if let Some(facts) = qt_facts.as_ref() {
+                Some((
+                    text(&facts.name)?,
+                    text(&facts.suffix)?,
+                    facts.executable,
+                    facts.size,
+                ))
+            } else {
+                None
+            };
             let record = recent::access_fallback(
-                text(&path)?,
-                &text(&name)?,
-                &text(&suffix)?,
+                path,
                 is_dir,
-                executable,
-                size,
+                facts.as_ref().map(|(name, suffix, executable, size)| {
+                    (name.as_str(), suffix.as_str(), *executable, *size)
+                }),
             );
             *out = ExplorerRecentRecords::into_raw(vec![record]);
         }

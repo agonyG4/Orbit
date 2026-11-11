@@ -115,7 +115,47 @@ private slots:
     void reentrantAccessKeepsNewestPendingSave();
     void preservesQtNumericAndFilesystemMetadata();
     void preservesDirectoryIdentityAndDisplayNames();
+    void accessFallbackMatchesQtFilesystemFacts();
 };
+
+void RecentStoreTest::accessFallbackMatchesQtFilesystemFacts()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath(QStringLiteral(".archive.tar.gz"));
+    QFile file(filePath);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("contents"), qint64(8));
+    file.close();
+    QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                | QFileDevice::ExeOwner));
+    QVERIFY(QDir(directory.path()).mkdir(QStringLiteral("folder")));
+    const QString link = directory.filePath(QStringLiteral("link"));
+    const QString broken = directory.filePath(QStringLiteral("broken"));
+    QVERIFY(QFile::link(filePath, link));
+    QVERIFY(QFile::link(directory.filePath(QStringLiteral("missing")), broken));
+    QString invalid = directory.filePath(QStringLiteral("invalid"));
+    invalid.append(QChar(0xd800));
+    const QStringList paths {filePath, link, broken, directory.filePath(QStringLiteral("missing.txt")),
+                             directory.filePath(QStringLiteral("ação.txt")),
+                             directory.filePath(QStringLiteral("folder")) + QLatin1Char('/'),
+                             QStringLiteral("/"), QString(), QStringLiteral(":/missing.txt"), invalid};
+    const QUrl url(QStringLiteral("https://example.com/original"));
+    for (const QString &path : paths) {
+        const QFileInfo info(path);
+        for (bool isDir : {false, true}) {
+            const auto entry = RecentStore::accessFallback(path, isDir, url);
+            const QString name = info.fileName().isEmpty() ? path : info.fileName();
+            QCOMPARE(entry.fileName, QString::fromUtf8(name.toUtf8()));
+            QCOMPARE(entry.fileIsDir, isDir);
+            QCOMPARE(entry.fileExecutable, !isDir && info.isExecutable());
+            QCOMPARE(entry.fileHidden, name.startsWith(QLatin1Char('.')));
+            QCOMPARE(entry.fileSize, isDir ? qint64(-1) : (info.exists() ? info.size() : qint64(-1)));
+            QCOMPARE(entry.fileKind, isDir ? QStringLiteral("Folder") : info.suffix().toUpper());
+            QCOMPARE(entry.fileUrl, url);
+        }
+    }
+}
 
 void RecentStoreTest::preservesDirectoryIdentityAndDisplayNames()
 {

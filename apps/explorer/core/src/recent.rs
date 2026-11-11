@@ -675,16 +675,31 @@ fn qfileinfo_file_name(path: &str) -> &str {
 
 pub fn access_fallback(
     path: String,
-    observed_name: &str,
-    observed_suffix: &str,
     is_dir: bool,
-    executable: bool,
-    size: i64,
+    qt_facts: Option<(&str, &str, bool, i64)>,
 ) -> RecentRecord {
+    let name = qfileinfo_file_name(&path);
+    let suffix = name.rsplit_once('.').map_or("", |(_, suffix)| suffix);
+    let (observed_name, observed_suffix, executable, size) = qt_facts.unwrap_or_else(|| {
+        let size = fs::metadata(&path).ok().map_or(-1, |metadata| {
+            i64::try_from(metadata.len()).unwrap_or(i64::MAX)
+        });
+        (
+            name,
+            suffix,
+            crate::runtime_paths::access_path(&path, libc::X_OK),
+            size,
+        )
+    });
     let file_name = if observed_name.is_empty() {
         path.clone()
     } else {
         observed_name.to_owned()
+    };
+    let kind = if is_dir {
+        "Folder".into()
+    } else {
+        observed_suffix.to_uppercase()
     };
     RecentRecord {
         hidden: file_name.starts_with('.'),
@@ -693,11 +708,7 @@ pub fn access_fallback(
         is_dir,
         executable: !is_dir && executable,
         size: if is_dir { -1 } else { size },
-        kind: if is_dir {
-            "Folder".into()
-        } else {
-            observed_suffix.to_uppercase()
-        },
+        kind,
         ..RecentRecord::default()
     }
 }

@@ -212,12 +212,22 @@ void RecentStore::recordAccess(const RecentRecord &record) {
 DirectoryEntry RecentStore::accessFallback(
     const QString &path, bool isDirectory, const QUrl &url)
 {
-    const QFileInfo info(path);
+    const QByteArray encodedPath = path.toUtf8();
+    QByteArray name, suffix;
+    ExplorerRecentFallbackFacts facts{};
+    const ExplorerRecentFallbackFacts *qtFacts = nullptr;
+    if (path.startsWith(QLatin1Char(':')) || path.contains(QChar::Null)
+        || QString::fromUtf8(encodedPath) != path) {
+        const QFileInfo info(path);
+        name = info.fileName().toUtf8();
+        suffix = info.suffix().toUtf8();
+        facts = {coreString(name), coreString(suffix), info.isExecutable(),
+                 info.exists() ? info.size() : -1};
+        qtFacts = &facts;
+    }
     ExplorerRecentRecords *snapshot = nullptr;
     requireSuccess(explorer_recent_access_fallback(
-        coreString(path.toUtf8()), coreString(info.fileName().toUtf8()),
-        coreString(info.suffix().toUtf8()), isDirectory, info.isExecutable(),
-        info.exists() ? info.size() : -1, &snapshot));
+        coreString(encodedPath), isDirectory, qtFacts, &snapshot));
     const auto release = qScopeGuard([snapshot] { explorer_recent_records_free(snapshot); });
     auto entry = qtRecord(explorer_recent_records_view(snapshot).items[0]).entry;
     if (!url.isEmpty())
