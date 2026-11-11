@@ -222,10 +222,11 @@ pub unsafe extern "C" fn explorer_launch_program_missing(program: ExplorerDirect
     let Ok(program) = (unsafe { program.units() }) else {
         return true;
     };
-    if program.starts_with(&[b':' as u16, b'/' as u16]) {
+    if program.first() == Some(&u16::from(b':')) {
         return true;
     }
-    program.starts_with(&[b'/' as u16]) && !crate::runtime_paths::executable_access(program)
+    crate::runtime_paths::is_qt_absolute_path(program)
+        && !crate::runtime_paths::executable_access(program)
 }
 
 #[cfg(test)]

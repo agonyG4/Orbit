@@ -44,6 +44,8 @@ void LaunchServiceTest::checksAbsoluteLauncherLikeQt()
     check(QString());
     check(QStringLiteral("relative-launcher"));
     check(QStringLiteral(":/missing-resource"));
+    check(QStringLiteral(":"));
+    check(QStringLiteral(":relative"));
     check(fixture.path());
     check(fixture.filePath(QStringLiteral("missing")));
     const QList<QFileDevice::Permissions> permissions {

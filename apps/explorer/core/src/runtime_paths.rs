@@ -80,6 +80,10 @@ fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
+pub(crate) fn is_qt_absolute_path(path: &[u16]) -> bool {
+    matches!(path.first(), Some(&47) | Some(&58))
+}
+
 fn join(root: &[u16], relative: &str) -> Vec<u16> {
     let mut path = root.to_vec();
     if !path.ends_with(&[u16::from(b'/')]) {

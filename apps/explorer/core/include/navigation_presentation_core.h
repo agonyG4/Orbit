@@ -80,6 +80,9 @@ enum ExplorerNavigationRefreshAction {
 ExplorerNavigationRefreshPlan explorer_nav_refresh_plan(const ExplorerNavigationPresentation *state,
     ExplorerDirectoryKey current, ExplorerDirectoryKey changed, bool from_watcher, bool remote);
 bool explorer_nav_cover_candidate(bool empty, bool current, bool cacheable, bool cached);
+typedef bool (*ExplorerNavigationResourceDirectory)(void *context, ExplorerDirectoryKey path);
+bool explorer_nav_directory_exists(ExplorerDirectoryKey path,
+    ExplorerNavigationResourceDirectory resource_directory, void *context);
 typedef struct NavigationBreadcrumbs NavigationBreadcrumbs;
 typedef struct ExplorerBreadcrumbView {
     ExplorerDirectoryKey label;

@@ -21,7 +21,7 @@ ExplorerListingCache *explorer_listing_cache_new(void);
 void explorer_listing_cache_free(ExplorerListingCache *cache);
 ExplorerListingKey *explorer_listing_key_new(ExplorerDirectoryKey path,
                                             ExplorerDirectoryKey sort_field,
-                                            bool absolute, bool remote, bool show_hidden,
+                                            bool remote, bool show_hidden,
                                             bool ascending, bool folders_first, bool previews);
 void explorer_listing_key_free(ExplorerListingKey *key);
 void explorer_listing_set_displayed(ExplorerListingCache *cache, const ExplorerListingKey *key);

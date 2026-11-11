@@ -1,6 +1,7 @@
 #include <functional>
 
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -62,6 +63,8 @@ class NavigationControllerTest final : public QObject
     void supersededColdListingDoesNotCompleteNewNavigation();
     void remoteListingCannotCompleteNavigationStartedByItsSignal();
     void navigationNeedsCoverOnlyForUncachedExistingFolders();
+    void cacheEligibilityMatchesQtAbsolutePaths();
+    void rustDirectoryProbeMatchesQt();
     void refreshKeepsRowsUntilTheNewListingArrives();
     void evictedFolderIsCoveredAndCachedFoldersAreNot();
     void branchingHistoryStaysIndependentAfterReorderingTabs();
@@ -71,6 +74,45 @@ class NavigationControllerTest final : public QObject
     void reentrantLoadingNavigationSupersedesOuterDispatch();
     void reorderDuringLoadingKeepsContentDispatch();
 };
+
+void NavigationControllerTest::cacheEligibilityMatchesQtAbsolutePaths()
+{
+    const QStringList paths {QString(), QStringLiteral("relative/path"), QStringLiteral("/"),
+                             QStringLiteral("/tmp/../folder"), QStringLiteral(":/icons"),
+                             QStringLiteral(":"), QStringLiteral(":relative"),
+                             QStringLiteral("C:/folder"), QStringLiteral("file:///tmp")};
+    const QString sort = QStringLiteral("name");
+    for (const auto &path : paths) {
+        auto *key = explorer_listing_key_new({path.utf16(), size_t(path.size())},
+            {sort.utf16(), size_t(sort.size())}, false, false, true, true, true);
+        QCOMPARE(key != nullptr, QDir::isAbsolutePath(path));
+        explorer_listing_key_free(key);
+    }
+}
+
+void NavigationControllerTest::rustDirectoryProbeMatchesQt()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QString directory = fixture.filePath(QStringLiteral("directory"));
+    QVERIFY(QDir().mkpath(directory));
+    const QString link = fixture.filePath(QStringLiteral("directory-link"));
+    QVERIFY(QFile::link(directory, link));
+    const QString fileName = fixture.filePath(QStringLiteral("file"));
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    const QStringList paths {QString(), directory, link, fileName,
+                             fixture.filePath(QStringLiteral("missing")), QStringLiteral(":/")};
+    const auto resource = [](void *context, ExplorerDirectoryKey) {
+        return QDir(*static_cast<const QString *>(context)).exists();
+    };
+    for (const auto &path : paths) {
+        QCOMPARE(explorer_nav_directory_exists({path.utf16(), size_t(path.size())},
+                                               resource, const_cast<QString *>(&path)),
+                 QDir(path).exists());
+    }
+}
 
 void NavigationControllerTest::projectsLocalAndRemoteBreadcrumbs()
 {

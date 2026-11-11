@@ -345,6 +345,27 @@ pub extern "C" fn explorer_nav_cover_candidate(
     !empty && !current && cacheable && !cached
 }
 
+/// # Safety
+/// The path is readable, and the optional callback must not retain it or unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_directory_exists(
+    path: ExplorerDirectoryKey,
+    resource_directory: Option<
+        unsafe extern "C" fn(*mut std::ffi::c_void, ExplorerDirectoryKey) -> bool,
+    >,
+    context: *mut std::ffi::c_void,
+) -> bool {
+    let Ok(units) = (unsafe { path.units() }) else {
+        return false;
+    };
+    if units.first() == Some(&u16::from(b':')) {
+        return resource_directory.is_some_and(|callback| unsafe { callback(context, path) });
+    }
+    let name = String::from_utf16_lossy(units);
+    std::fs::metadata(if name.is_empty() { "." } else { &name })
+        .is_ok_and(|metadata| metadata.is_dir())
+}
+
 /// An immutable breadcrumb projection. Each label and target is a slice of
 /// the same owned path, so deep paths do not duplicate every prefix.
 pub struct NavigationBreadcrumbs {

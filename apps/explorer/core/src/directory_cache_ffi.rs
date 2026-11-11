@@ -24,20 +24,22 @@ pub unsafe extern "C" fn explorer_listing_cache_free(cache: *mut ExplorerListing
 pub unsafe extern "C" fn explorer_listing_key_new(
     path: ExplorerDirectoryKey,
     sort_field: ExplorerDirectoryKey,
-    absolute: bool,
     remote: bool,
     show_hidden: bool,
     ascending: bool,
     folders_first: bool,
     previews: bool,
 ) -> *mut ExplorerListingKey {
-    if !absolute || remote {
+    if remote {
         return ptr::null_mut();
     }
     let (Ok(path), Ok(sort_field)) = (unsafe { path.units() }, unsafe { sort_field.units() })
     else {
         return ptr::null_mut();
     };
+    if !crate::runtime_paths::is_qt_absolute_path(path) {
+        return ptr::null_mut();
+    }
     Box::into_raw(Box::new(ExplorerListingKey {
         path: path.to_vec(),
         sort_field: sort_field.to_vec(),

@@ -548,7 +548,7 @@ NavigationController::ListingKey NavigationController::directoryCacheKey(const Q
 {
     const auto options = explorer_nav_listing_options(m_presentation.get());
     return ListingKey(explorer_listing_key_new(nativeString(path), options.sort_field,
-                                               QDir::isAbsolutePath(path), isRemotePath(path),
+                                               isRemotePath(path),
                                                options.show_hidden, options.sort_ascending,
                                                options.folders_first, options.previews),
                       &explorer_listing_key_free);
@@ -983,7 +983,12 @@ bool NavigationController::navigationNeedsCover(const QString &path) const
         return false;
     const auto cacheKey = directoryCacheKey(path);
     const bool cached = cacheKey && explorer_listing_peek(m_listingCache.get(), cacheKey.get()) != 0;
-    return explorer_nav_cover_candidate(false, false, bool(cacheKey), cached) && QDir(path).exists();
+    if (!explorer_nav_cover_candidate(false, false, bool(cacheKey), cached))
+        return false;
+    const auto resourceExists = [](void *, ExplorerDirectoryKey value) {
+        return QDir(qtString(value)).exists();
+    };
+    return explorer_nav_directory_exists(nativeString(path), resourceExists, nullptr);
 }
 
 void NavigationController::setInitialContentReady(bool ready, const QString &reason)
