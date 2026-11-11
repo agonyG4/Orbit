@@ -28,6 +28,7 @@ private slots:
     void preservesQtConversionsAndUnrelatedSettings();
     void readsQtEscapedStringsAndQuotedDelimiters();
     void readsQtOctalHexAndControlEscapes();
+    void roundTripsQtNamedControlEscapes();
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
     void preservesFilePermissionsAndMatchesQtSymlinkBehavior();
@@ -38,6 +39,30 @@ private slots:
     void matchesQtDoubleConversionForExtremeStrings();
     void fallsBackForNulAndUnpairedSurrogatePaths();
 };
+
+void SettingsServiceTest::roundTripsQtNamedControlEscapes()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("named-controls.conf"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=before\\a\\b\\f\\vafter\n");
+    QCOMPARE(file.write(contents), contents.size());
+    file.close();
+    QSettings reference(path, QSettings::IniFormat);
+    const QString expected = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+    QCOMPARE(expected, QString::fromUtf8("before\a\b\f\vafter"));
+    QVERIFY(explorer_settings_ini_compatible(path.toUtf8().constData()));
+    const auto loaded = SettingsService(path).load();
+    QCOMPARE(loaded.currentPath, expected);
+    QVERIFY(SettingsService(path).save(loaded));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().contains(QByteArrayLiteral("currentPath=before\\a\\b\\f\\vafter")));
+    file.close();
+    reference.sync();
+    QCOMPARE(reference.value(QStringLiteral("Explorer/currentPath")).toString(), expected);
+}
 
 void SettingsServiceTest::preservesQtConversionsAndUnrelatedSettings()
 {

@@ -503,6 +503,10 @@ fn decode_qt_string(raw: &str) -> Option<String> {
             continue;
         }
         match chars.next()? {
+            'a' => out.push(0x07),
+            'b' => out.push(0x08),
+            'f' => out.push(0x0c),
+            'v' => out.push(0x0b),
             'n' => out.push('\n' as u16),
             'r' => out.push('\r' as u16),
             't' => out.push('\t' as u16),
@@ -618,10 +622,13 @@ fn settings_to_values(settings: &SettingsView) -> Option<Vec<(String, String)>> 
     let mut values = Vec::with_capacity(13);
     for (key, value) in TEXT_KEYS.iter().zip(strings) {
         let text = String::from_utf16(unsafe { value.units() }.ok()?).ok()?;
-        if text
-            .chars()
-            .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
-        {
+        if text.chars().any(|character| {
+            character.is_control()
+                && !matches!(
+                    character,
+                    '\n' | '\r' | '\t' | '\x07' | '\x08' | '\x0b' | '\x0c'
+                )
+        }) {
             return None;
         }
         values.push(((*key).to_owned(), encode_qt_string(&text)));
@@ -645,6 +652,10 @@ fn encode_qt_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {
+            '\x07' => out.push_str("\\a"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\x0b' => out.push_str("\\v"),
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '\n' => out.push_str("\\n"),
