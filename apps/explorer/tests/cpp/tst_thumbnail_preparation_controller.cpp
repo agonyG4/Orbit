@@ -35,6 +35,7 @@ class ThumbnailPreparationControllerTest : public QObject
     void filesystemScanMatchesQtForHiddenLinksAndUnreadableEntries();
     void filesystemScanMatchesQtForReadPermissions();
     void folderChecksMatchQt();
+    void canonicalFoldersMatchQt();
     void filesystemScanMatchesQtForPreEpochTimestamps();
     void filesystemScanMatchesQtForMissingRoot();
     void resolvesDeviceFromPath();
@@ -183,6 +184,39 @@ void ThumbnailPreparationControllerTest::folderChecksMatchQt()
         QCOMPARE(explorer_thumbnail_folder_mode_request(ProtocolBridge::bytes(QByteArrayLiteral("always")), key,
                                                        const_cast<QString *>(&path), storage),
                  directory ? 1 : -1);
+    }
+}
+
+void ThumbnailPreparationControllerTest::canonicalFoldersMatchQt()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString folder = dir.filePath(QStringLiteral("folder"));
+    QVERIFY(QDir().mkdir(folder));
+    const QString link = dir.filePath(QStringLiteral("link"));
+    QVERIFY(QFile::link(folder, link));
+    QVERIFY(QDir().mkdir(dir.filePath(QStringLiteral("\uFFFD"))));
+    QString unpaired = dir.path() + QLatin1Char('/');
+    unpaired.append(QChar(0xd800));
+    QStringList paths {folder, folder + QStringLiteral("/../folder/."), link,
+                       QDir::current().relativeFilePath(folder),
+                       dir.filePath(QStringLiteral("missing")), QString(), unpaired};
+#ifdef Q_OS_LINUX
+    QByteArray rawTarget = QFile::encodeName(dir.path()) + "/invalid";
+    rawTarget.append(char(0xff));
+    const QByteArray rawLink = QFile::encodeName(dir.filePath(QStringLiteral("invalid-link")));
+    QVERIFY(::mkdir(rawTarget.constData(), 0700) == 0);
+    QVERIFY(::symlink(rawTarget.constData(), rawLink.constData()) == 0);
+    const auto cleanup = qScopeGuard([&] { ::unlink(rawLink.constData()); ::rmdir(rawTarget.constData()); });
+    paths.append(dir.filePath(QStringLiteral("invalid-link")));
+#endif
+    for (const auto &path : paths) {
+        const std::unique_ptr<ExplorerBackendBuffer, decltype(&explorer_backend_buffer_free)> result(
+            explorer_thumbnail_folder_canonical({path.utf16(), size_t(path.size())}),
+            &explorer_backend_buffer_free);
+        QVERIFY(result != nullptr);
+        QCOMPARE(ProtocolBridge::string(explorer_backend_buffer_view(result.get())),
+                 QFileInfo(path).canonicalFilePath());
     }
 }
 

@@ -1101,6 +1101,27 @@ pub unsafe extern "C" fn explorer_thumbnail_folder_mode_request(
 }
 
 /// # Safety
+/// Path is a readable UTF-16 range; the returned buffer must be freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_folder_canonical(
+    path: ExplorerDirectoryKey,
+) -> *mut crate::backend_protocol::Buffer {
+    std::panic::catch_unwind(|| {
+        let path = unsafe { path.units() }.ok()?;
+        let path = String::from_utf16_lossy(path);
+        let canonical = std::fs::canonicalize(path)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Some(crate::backend_protocol::Buffer(canonical.into_bytes()))
+    })
+    .ok()
+    .flatten()
+    .map_or(std::ptr::null_mut(), |result| {
+        Box::into_raw(Box::new(result))
+    })
+}
+
+/// # Safety
 /// Filesystem and path byte ranges must be readable; path is UTF-8.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_thumbnail_storage_eligible(

@@ -91,6 +91,7 @@ bool explorer_thumbnail_folder_observation_eligible(bool eligible, ExplorerDirec
                                                     ExplorerThumbnailFolderFactCallback fact);
 int32_t explorer_thumbnail_folder_mode_request(ExplorerCoreString mode, ExplorerDirectoryKey path, void *context,
                                                ExplorerThumbnailFolderFactCallback fact);
+ExplorerBackendBuffer *explorer_thumbnail_folder_canonical(ExplorerDirectoryKey path);
 ExplorerCoreString explorer_thumbnail_folder_mode_label(int32_t mode);
 uint16_t explorer_thumbnail_tier(ExplorerCoreString tier);
 bool explorer_thumbnail_tier_recognized(ExplorerCoreString tier);

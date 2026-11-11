@@ -51,6 +51,15 @@ struct FolderFacts
     }
 };
 
+QString canonicalFolderPath(FolderFacts &facts)
+{
+    if (facts.path.startsWith(QLatin1Char(':')))
+        return facts.fileInfo().canonicalFilePath();
+    const std::unique_ptr<ExplorerBackendBuffer, decltype(&explorer_backend_buffer_free)> result(
+        explorer_thumbnail_folder_canonical(pathKey(facts.path)), &explorer_backend_buffer_free);
+    return result ? ProtocolBridge::string(explorer_backend_buffer_view(result.get())) : QString();
+}
+
 extern "C" bool folderFact(void *opaque, int32_t fact)
 {
     auto &facts = *static_cast<FolderFacts *>(opaque);
@@ -167,7 +176,7 @@ void ThumbnailPreparationController::observeFolder(const QString &path, bool eli
     QString canonical;
     FolderFacts facts{path};
     if (explorer_thumbnail_folder_observation_eligible(eligible, pathKey(path), &facts, folderFact))
-        canonical = facts.fileInfo().canonicalFilePath();
+        canonical = canonicalFolderPath(facts);
     const auto delay = explorer_thumbnail_folders_observe(
         m_folders.get(), pathKey(canonical), m_options.visitDwellMs);
     if (delay == 0)
@@ -186,7 +195,7 @@ bool ThumbnailPreparationController::setFolderMode(const QString &path, const QS
     {
         return false;
     }
-    if (!m_policy->setMode(facts.fileInfo().canonicalFilePath(), Mode(parsed)))
+    if (!m_policy->setMode(canonicalFolderPath(facts), Mode(parsed)))
     {
         return false;
     }
