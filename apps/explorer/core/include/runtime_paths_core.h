@@ -33,7 +33,8 @@ enum ExplorerRuntimeProbeKind {
     EXPLORER_RUNTIME_EXECUTABLE,
 };
 typedef bool (*ExplorerRuntimeProbe)(void *context, ExplorerDirectoryKey path, uint8_t kind);
-/* The callback borrows its input synchronously. Result views borrow from the resolution. */
+/* An optional probe borrows its input synchronously; null uses filesystem metadata.
+ * Result views borrow from the resolution. */
 ExplorerRuntimeResolution *explorer_runtime_resolve(const ExplorerRuntimeInput *input,
                                                      ExplorerRuntimeProbe probe,
                                                      void *context);

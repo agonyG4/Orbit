@@ -1,7 +1,5 @@
 #include "runtime/explorer_runtime_paths.h"
 
-#include <QFileInfo>
-
 #include <cstring>
 #include <memory>
 
@@ -24,21 +22,6 @@ QString qtString(ExplorerDirectoryKey value)
     return result;
 }
 
-bool probePath(void *, ExplorerDirectoryKey path, uint8_t kind)
-{
-    const QFileInfo info(qtString(path));
-    switch (kind) {
-    case EXPLORER_RUNTIME_FILE:
-        return info.isFile();
-    case EXPLORER_RUNTIME_DIRECTORY:
-        return info.isDir();
-    case EXPLORER_RUNTIME_EXECUTABLE:
-        return info.isFile() && info.isExecutable();
-    default:
-        return false;
-    }
-}
-
 } // namespace
 
 ExplorerRuntimePaths ExplorerRuntimeResolver::resolve(
@@ -55,7 +38,7 @@ ExplorerRuntimePaths ExplorerRuntimeResolver::resolve(
         nativeString(development), nativeString(homeDirectory),
     };
     const std::unique_ptr<ExplorerRuntimeResolution, decltype(&explorer_runtime_free)> resolution(
-        explorer_runtime_resolve(&input, probePath, nullptr),
+        explorer_runtime_resolve(&input, nullptr, nullptr),
         &explorer_runtime_free);
     if (!resolution)
         qFatal("Invalid Explorer runtime resolver input");

@@ -119,6 +119,30 @@ fn normalize_runtime_path(base: &[u16], relative: Option<&str>, cwd: &[u16]) -> 
     crate::favorite_drag::normalize_path(&platform_path)
 }
 
+fn probe_runtime_path(path: &[u16], kind: u8) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = String::from_utf16_lossy(path);
+    let path = std::path::Path::new(&path);
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    match kind {
+        FILE => metadata.is_file(),
+        DIRECTORY => metadata.is_dir(),
+        EXECUTABLE if metadata.is_file() => {
+            let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+                return false;
+            };
+            // SAFETY: the C string is NUL-terminated and remains live for the call.
+            unsafe {
+                libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
+            }
+        }
+        _ => false,
+    }
+}
+
 fn candidate(
     paths: &mut RuntimePaths,
     root: &[u16],
@@ -278,7 +302,7 @@ pub unsafe extern "C" fn explorer_runtime_resolve(
     probe: Option<Probe>,
     context: *mut c_void,
 ) -> *mut RuntimePaths {
-    let (Some(input), Some(probe)) = (unsafe { input.as_ref() }, probe) else {
+    let Some(input) = (unsafe { input.as_ref() }) else {
         return ptr::null_mut();
     };
     let paths = unsafe {
@@ -303,7 +327,10 @@ pub unsafe extern "C" fn explorer_runtime_resolve(
         development,
         home,
         |base, relative| normalize_runtime_path(base, relative, &cwd),
-        |path, kind| unsafe { probe(context, view(path), kind) },
+        |path, kind| match probe {
+            Some(probe) => unsafe { probe(context, view(path), kind) },
+            None => probe_runtime_path(path, kind),
+        },
     )))
 }
 

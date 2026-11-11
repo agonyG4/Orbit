@@ -162,6 +162,7 @@ private slots:
     void explicitRootWins();
     void explicitRootPreservesWhitespaceAndCleansSegments();
     void rustNormalizesRuntimeRootsLikeQt();
+    void rustProbesRuntimeFilesLikeQt();
     void explicitEmptyRootIsRejectedWithoutFallback();
     void invalidExplicitRootIsRejectedWithoutFallback();
     void invalidInstalledRootFallsThroughToDevelopment();
@@ -175,6 +176,42 @@ private slots:
     void loadsTranslationCatalogsWithFallback();
     void i18nDiscoveryMatchesQDirOrderingAndFiltering();
 };
+
+void RuntimePathsTest::rustProbesRuntimeFilesLikeQt()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QString root = fixture.filePath(QStringLiteral("runtime"));
+    createRuntimeRoot(root);
+    const ExplorerRuntimeInput input {true, {root.utf16(), size_t(root.size())}, {}, {}, {}};
+    const QString launcher = QDir(root).filePath(QStringLiteral("bin/astrea-launch"));
+    const QString backend = QDir(root).filePath(QStringLiteral("Core/bridge/apps/explorer_backend"));
+    const auto check = [&] {
+        auto *resolution = explorer_runtime_resolve(&input, nullptr, nullptr);
+        QVERIFY(resolution != nullptr);
+        const auto view = explorer_runtime_view(resolution);
+        QVERIFY(view.valid);
+        QCOMPARE(view.launch_available, QFileInfo(launcher).isFile() && QFileInfo(launcher).isExecutable());
+        QCOMPARE(view.backend_available, QFileInfo(backend).isFile() && QFileInfo(backend).isExecutable());
+        explorer_runtime_free(resolution);
+    };
+    check();
+    const QList<QFileDevice::Permissions> permissions {
+        QFileDevice::ReadOwner | QFileDevice::WriteOwner,
+        QFileDevice::ReadOwner | QFileDevice::ExeOwner,
+        QFileDevice::ReadOwner | QFileDevice::ExeGroup,
+        QFileDevice::ReadOwner | QFileDevice::ExeOther,
+        QFileDevice::Permissions{}};
+    for (const auto mode : permissions) {
+        QVERIFY(QFile::setPermissions(launcher, mode));
+        check();
+    }
+    QVERIFY(QFile::remove(launcher));
+    QVERIFY(QFile::link(backend, launcher));
+    check();
+    QVERIFY(QFile::remove(backend));
+    check();
+}
 
 void RuntimePathsTest::rustNormalizesRuntimeRootsLikeQt()
 {
@@ -194,7 +231,9 @@ void RuntimePathsTest::rustNormalizesRuntimeRootsLikeQt()
         auto *resolution = explorer_runtime_resolve(&input, probe, nullptr);
         QVERIFY(resolution != nullptr);
         const auto root = explorer_runtime_view(resolution).root;
-        const auto actual = QString::fromUtf16(root.data, qsizetype(root.len));
+        QString actual(qsizetype(root.len), Qt::Uninitialized);
+        if (root.len)
+            std::memcpy(actual.data(), root.data, root.len * sizeof(uint16_t));
         QCOMPARE(actual, QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
         explorer_runtime_free(resolution);
     }

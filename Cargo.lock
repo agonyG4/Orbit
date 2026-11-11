@@ -223,6 +223,7 @@ dependencies = [
 name = "explorer_core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "quick-xml",
  "serde_json",
  "tempfile",

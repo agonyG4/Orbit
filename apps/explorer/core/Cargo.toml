@@ -10,3 +10,4 @@ crate-type = ["rlib", "staticlib"]
 serde_json = "1.0"
 quick-xml = "0.38"
 tempfile = "3"
+libc = "0.2"
