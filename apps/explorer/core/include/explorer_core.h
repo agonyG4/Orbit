@@ -25,6 +25,12 @@ typedef struct ExplorerCoreString
     size_t len;
 } ExplorerCoreString;
 
+typedef struct ExplorerCoreUtf16String
+{
+    const uint16_t *data;
+    size_t len;
+} ExplorerCoreUtf16String;
+
 typedef struct ExplorerCoreRow
 {
     ExplorerCoreString name;
@@ -61,6 +67,12 @@ ExplorerCoreString explorer_core_selected_path(const ExplorerCoreState *state, s
 ExplorerCoreString explorer_core_selected_name(const ExplorerCoreState *state, size_t index);
 ExplorerCoreString explorer_core_selected_file(const ExplorerCoreState *state);
 intptr_t explorer_core_last_selected_index(const ExplorerCoreState *state);
+/* Commits the last adapter snapshot and returns change bits: 1=file, 2=files,
+ * 4=paths, 8=anchor index. All four fields are committed before the caller emits signals. */
+int32_t explorer_core_publish_snapshot(ExplorerCoreState *state, ExplorerCoreUtf16String file,
+                                        const ExplorerCoreUtf16String *files, size_t file_count,
+                                        const ExplorerCoreUtf16String *paths, size_t path_count,
+                                        intptr_t index, uint32_t *changes);
 
 /* Thumbnail policy handles own independent state, including after clone. Calls
  * on each handle must be serialized; separate clones may run on separate threads.

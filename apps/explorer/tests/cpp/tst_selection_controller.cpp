@@ -31,6 +31,7 @@ private slots:
     void removesSelectedPathsAfterReplacement();
     void selectsDuplicateNamesByPath();
     void repeatedSelectionDoesNotEmitSignals();
+    void snapshotCommitPreservesSignalOrderDuringReentrancy();
     void selectsPendingPathAfterModelRefresh();
     void pendingSelectionReplacesPreviousSelectionAtomically();
     void discardsPendingSelectionOutsideCurrentFolder();
@@ -259,6 +260,40 @@ void SelectionControllerTest::repeatedSelectionDoesNotEmitSignals()
     selection.handleSelection(QStringLiteral("two.txt"), 1, false, false, false);
     QCOMPARE(selectionSpy.count(), 1);
     QCOMPARE(filesSpy.count(), 1);
+}
+
+void SelectionControllerTest::snapshotCommitPreservesSignalOrderDuringReentrancy()
+{
+    DirectoryModel model;
+    QVERIFY(model.applyEntries(selectionEntries(), 1));
+    SelectionController selection(&model);
+    QStringList events;
+    bool reentered = false;
+    connect(&selection, &SelectionController::selectedFileChanged, &selection, [&] {
+        events.append(QStringLiteral("file"));
+        if (!reentered && selection.selectedFile() == QStringLiteral("two.txt")) {
+            reentered = true;
+            selection.selectByName(QStringLiteral("three.txt"));
+        }
+    });
+    connect(&selection, &SelectionController::selectedFilesChanged, &selection,
+            [&] { events.append(QStringLiteral("files")); });
+    connect(&selection, &SelectionController::selectedPathsChanged, &selection,
+            [&] { events.append(QStringLiteral("paths")); });
+    connect(&selection, &SelectionController::lastSelectedIndexChanged, &selection,
+            [&] { events.append(QStringLiteral("index")); });
+    connect(&selection, &SelectionController::selectionChanged, &selection,
+            [&] { events.append(QStringLiteral("selection")); });
+
+    selection.handleSelection(QStringLiteral("two.txt"), 1, false, false, false);
+
+    QCOMPARE(selection.selectedFile(), QStringLiteral("three.txt"));
+    QCOMPARE(selection.selectedPaths(), QStringList({QStringLiteral("/fixture/three.txt")}));
+    QCOMPARE(events, QStringList({QStringLiteral("file"), QStringLiteral("file"),
+                                  QStringLiteral("files"), QStringLiteral("paths"),
+                                  QStringLiteral("index"), QStringLiteral("selection"),
+                                  QStringLiteral("files"), QStringLiteral("paths"),
+                                  QStringLiteral("index"), QStringLiteral("selection")}));
 }
 
 void SelectionControllerTest::selectsPendingPathAfterModelRefresh()

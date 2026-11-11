@@ -16,6 +16,12 @@ pub struct ExplorerCoreString {
     pub len: usize,
 }
 
+#[repr(C)]
+pub struct ExplorerCoreUtf16String {
+    pub data: *const u16,
+    pub len: usize,
+}
+
 /// A row supplied when the Qt model changes.
 #[repr(C)]
 pub struct ExplorerCoreRow {
@@ -38,6 +44,20 @@ unsafe fn read_string(value: &ExplorerCoreString) -> Result<&str, ()> {
         unsafe { slice::from_raw_parts(value.data, value.len) }
     };
     str::from_utf8(bytes).map_err(|_| ())
+}
+
+unsafe fn read_utf16(value: &ExplorerCoreUtf16String) -> Result<&[u16], ()> {
+    if value.len > isize::MAX as usize / std::mem::size_of::<u16>()
+        || (value.data.is_null() && value.len != 0)
+    {
+        return Err(());
+    }
+    if value.len == 0 {
+        Ok(&[])
+    } else {
+        // SAFETY: The C caller promises each non-null pointer addresses `len` readable units.
+        Ok(unsafe { slice::from_raw_parts(value.data, value.len) })
+    }
 }
 
 fn with_state(state: *mut ExplorerCoreState, operation: impl FnOnce(&mut Selection)) -> i32 {
@@ -107,6 +127,78 @@ pub unsafe extern "C" fn explorer_core_state_free(state: *mut ExplorerCoreState)
             drop(unsafe { Box::from_raw(state) });
         }));
     }
+}
+
+/// Compare and commit the last snapshot sent to the Qt adapter. Bits 0..3 represent
+/// selected file, selected files, selected paths, and anchor index respectively.
+#[unsafe(no_mangle)]
+/// # Safety
+/// State and all non-empty input ranges must be live/readable for this call.
+pub unsafe extern "C" fn explorer_core_publish_snapshot(
+    state: *mut ExplorerCoreState,
+    file: ExplorerCoreUtf16String,
+    files: *const ExplorerCoreUtf16String,
+    file_count: usize,
+    paths: *const ExplorerCoreUtf16String,
+    path_count: usize,
+    index: isize,
+    changes: *mut u32,
+) -> i32 {
+    ffi_status(|| {
+        if state.is_null()
+            || changes.is_null()
+            || file_count > isize::MAX as usize / std::mem::size_of::<ExplorerCoreUtf16String>()
+            || path_count > isize::MAX as usize / std::mem::size_of::<ExplorerCoreUtf16String>()
+            || (files.is_null() && file_count != 0)
+            || (paths.is_null() && path_count != 0)
+        {
+            return INVALID;
+        }
+        // SAFETY: caller supplies the descriptor arrays for the duration of this call.
+        let file_inputs = if file_count == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(files, file_count) }
+        };
+        let path_inputs = if path_count == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(paths, path_count) }
+        };
+        // Copy all borrowed views before mutably borrowing state.
+        let Ok(file) = (unsafe { read_utf16(&file) }) else {
+            return INVALID;
+        };
+        let mut owned_files = Vec::with_capacity(file_count);
+        for value in file_inputs {
+            let Ok(value) = (unsafe { read_utf16(value) }) else {
+                return INVALID;
+            };
+            owned_files.push(value.to_vec());
+        }
+        let mut owned_paths = Vec::with_capacity(path_count);
+        for value in path_inputs {
+            let Ok(value) = (unsafe { read_utf16(value) }) else {
+                return INVALID;
+            };
+            owned_paths.push(value.to_vec());
+        }
+        match catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: state is live and exclusively accessed by the serialized adapter.
+            let value = unsafe {
+                (*state)
+                    .0
+                    .publish_snapshot(file, &owned_files, &owned_paths, index)
+            };
+            // SAFETY: caller supplies a writable result pointer.
+            unsafe {
+                *changes = value;
+            }
+        })) {
+            Ok(()) => OK,
+            Err(_) => PANIC,
+        }
+    })
 }
 
 #[unsafe(no_mangle)]

@@ -17,6 +17,11 @@ ExplorerCoreString toCoreString(const QByteArray &value)
     return {reinterpret_cast<const uint8_t *>(value.constData()), static_cast<size_t>(value.size())};
 }
 
+ExplorerCoreUtf16String toCoreUtf16String(const QString &value)
+{
+    return {reinterpret_cast<const uint16_t *>(value.utf16()), static_cast<size_t>(value.size())};
+}
+
 QString fromCoreString(ExplorerCoreString value)
 {
     if (value.data == nullptr || value.len == 0) {
@@ -235,10 +240,28 @@ void SelectionController::refreshSelectionSnapshot()
     const QString selectedFile = fromCoreString(explorer_core_selected_file(m_core.get()));
     const int lastSelectedIndex = static_cast<int>(explorer_core_last_selected_index(m_core.get()));
 
-    const bool fileChanged = m_selectedFile != selectedFile;
-    const bool filesChanged = m_selectedFiles != selectedFiles;
-    const bool pathsChanged = m_selectedPaths != selectedPaths;
-    const bool indexChanged = m_lastSelectedIndex != lastSelectedIndex;
+    std::vector<ExplorerCoreUtf16String> coreFiles;
+    std::vector<ExplorerCoreUtf16String> corePaths;
+    coreFiles.reserve(static_cast<size_t>(selectedFiles.size()));
+    corePaths.reserve(static_cast<size_t>(selectedPaths.size()));
+    for (const QString &value : selectedFiles)
+        coreFiles.push_back(toCoreUtf16String(value));
+    for (const QString &value : selectedPaths)
+        corePaths.push_back(toCoreUtf16String(value));
+    uint32_t changes = 0;
+    checkCoreStatus(explorer_core_publish_snapshot(m_core.get(), toCoreUtf16String(selectedFile),
+                                                    coreFiles.data(), coreFiles.size(),
+                                                    corePaths.data(), corePaths.size(),
+                                                    lastSelectedIndex, &changes));
+
+    constexpr uint32_t fileChangedBit = 1;
+    constexpr uint32_t filesChangedBit = 2;
+    constexpr uint32_t pathsChangedBit = 4;
+    constexpr uint32_t indexChangedBit = 8;
+    const bool fileChanged = changes & fileChangedBit;
+    const bool filesChanged = changes & filesChangedBit;
+    const bool pathsChanged = changes & pathsChangedBit;
+    const bool indexChanged = changes & indexChangedBit;
     m_selectedFile = selectedFile;
     m_selectedFiles = std::move(selectedFiles);
     m_selectedPaths = std::move(selectedPaths);

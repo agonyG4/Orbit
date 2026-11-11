@@ -20,6 +20,48 @@ pub(super) struct Selection {
     anchor_path: String,
     pub(super) pending_path: String,
     pub(super) anchor_index: isize,
+    published_snapshot: Snapshot,
+}
+
+#[derive(Default)]
+struct Snapshot {
+    file: Vec<u16>,
+    files: Vec<Vec<u16>>,
+    paths: Vec<Vec<u16>>,
+    index: isize,
+}
+
+impl Snapshot {
+    fn update(
+        &mut self,
+        file: &[u16],
+        files: &[Vec<u16>],
+        paths: &[Vec<u16>],
+        index: isize,
+    ) -> u32 {
+        const FILE: u32 = 1;
+        const FILES: u32 = 2;
+        const PATHS: u32 = 4;
+        const INDEX: u32 = 8;
+        let mut changed = 0;
+        if self.file != file {
+            changed |= FILE;
+        }
+        if self.files != files {
+            changed |= FILES;
+        }
+        if self.paths != paths {
+            changed |= PATHS;
+        }
+        if self.index != index {
+            changed |= INDEX;
+        }
+        self.file = file.to_vec();
+        self.files = files.to_vec();
+        self.paths = paths.to_vec();
+        self.index = index;
+        changed
+    }
 }
 
 impl Default for Selection {
@@ -34,11 +76,24 @@ impl Default for Selection {
             anchor_path: String::new(),
             pending_path: String::new(),
             anchor_index: -1,
+            published_snapshot: Snapshot {
+                index: -1,
+                ..Snapshot::default()
+            },
         }
     }
 }
 
 impl Selection {
+    pub(super) fn publish_snapshot(
+        &mut self,
+        file: &[u16],
+        files: &[Vec<u16>],
+        paths: &[Vec<u16>],
+        index: isize,
+    ) -> u32 {
+        self.published_snapshot.update(file, files, paths, index)
+    }
     pub(super) fn set_rows(&mut self, rows: Vec<Item>) {
         self.first_row_for_path.clear();
         for (index, row) in rows.iter().enumerate() {
@@ -339,6 +394,33 @@ mod tests {
                 .collect(),
         );
         selection
+    }
+
+    #[test]
+    fn published_snapshot_compares_and_commits_every_field() {
+        let mut state = Selection::default();
+        assert_eq!(state.publish_snapshot(&[], &[], &[], -1), 0);
+        assert_eq!(
+            state.publish_snapshot(&[111], &[vec![111]], &[vec![47, 111]], 0),
+            15
+        );
+        assert_eq!(
+            state.publish_snapshot(&[111], &[vec![111]], &[vec![47, 111]], 0),
+            0
+        );
+        assert_eq!(
+            state.publish_snapshot(&[116], &[vec![116]], &[vec![47, 116]], 1),
+            15
+        );
+        assert_eq!(
+            state.publish_snapshot(&[116], &[vec![116]], &[vec![47, 116]], 1),
+            0
+        );
+        assert_eq!(
+            state.publish_snapshot(&[0xd800], &[vec![0xd800]], &[], 1),
+            7
+        );
+        assert_eq!(state.publish_snapshot(&[63], &[vec![63]], &[], 1), 3);
     }
 
     #[test]
