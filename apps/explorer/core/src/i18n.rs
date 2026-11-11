@@ -14,7 +14,7 @@ pub struct ExplorerI18nRawName {
 
 pub type QtCatalogSort = unsafe extern "C" fn(*mut ExplorerI18nRawName, usize);
 pub type QtCatalogNameMatches = unsafe extern "C" fn(ExplorerI18nRawName) -> bool;
-pub type QtCatalogNameStem = unsafe extern "C" fn(ExplorerI18nRawName, *mut u8, usize) -> usize;
+pub type QtCatalogNameDecode = unsafe extern "C" fn(ExplorerI18nRawName, *mut u8, usize) -> usize;
 
 struct CatalogCandidate {
     stem: String,
@@ -90,7 +90,7 @@ fn discover_catalog_names(
     directory: &std::path::Path,
     sort_callback: QtCatalogSort,
     matches_callback: QtCatalogNameMatches,
-    stem_callback: QtCatalogNameStem,
+    decode_callback: QtCatalogNameDecode,
 ) -> Vec<CatalogCandidate> {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return Vec::new();
@@ -102,15 +102,21 @@ fn discover_catalog_names(
         if raw.starts_with(b".") || !entry.path().is_file() {
             continue;
         }
+        files.push(file_name);
+    }
+    files.retain(|file_name| {
+        let raw = file_name.as_bytes();
         let view = ExplorerI18nRawName {
             data: raw.as_ptr(),
             len: raw.len(),
         };
-        // SAFETY: the owned OsString keeps the raw name alive through the callback.
-        if unsafe { matches_callback(view) } {
-            files.push(file_name);
+        match raw.get(raw.len().saturating_sub(5)..) {
+            Some(extension) if extension.is_ascii() => extension.eq_ignore_ascii_case(b".json"),
+            // Qt's Unicode case folding has special equivalences (for example long s)
+            // that ASCII-only Rust comparison cannot safely reproduce.
+            _ => unsafe { matches_callback(view) },
         }
-    }
+    });
     let mut views: Vec<_> = files
         .iter()
         .map(|name| {
@@ -126,16 +132,23 @@ fn discover_catalog_names(
     views
         .into_iter()
         .filter_map(|view| {
-            let mut stem = Vec::new();
-            let required = unsafe { stem_callback(view, std::ptr::null_mut(), 0) };
-            stem.resize(required, 0);
-            let written = unsafe { stem_callback(view, stem.as_mut_ptr(), stem.len()) };
-            if written > stem.len() {
+            let mut decoded = Vec::new();
+            let required = unsafe { decode_callback(view, std::ptr::null_mut(), 0) };
+            decoded.resize(required, 0);
+            let written = unsafe { decode_callback(view, decoded.as_mut_ptr(), decoded.len()) };
+            if written > decoded.len() {
                 return None;
             }
-            stem.truncate(written);
-            let stem = String::from_utf8(stem).ok()?;
-            Some(CatalogCandidate { stem })
+            decoded.truncate(written);
+            let decoded = String::from_utf8(decoded).ok()?;
+            // QFileInfo::completeBaseName removes the final suffix, preserving earlier
+            // dots (and leading dots) in the file name.
+            let stem = decoded
+                .rsplit_once('.')
+                .map_or(decoded.as_str(), |(base, _)| base);
+            Some(CatalogCandidate {
+                stem: stem.to_owned(),
+            })
         })
         .collect()
 }
@@ -148,7 +161,7 @@ pub unsafe extern "C" fn explorer_i18n_load(
     directory: ExplorerCoreString,
     sort_callback: QtCatalogSort,
     matches_callback: QtCatalogNameMatches,
-    stem_callback: QtCatalogNameStem,
+    decode_callback: QtCatalogNameDecode,
 ) -> *mut Utility {
     let run = || -> Option<Utility> {
         // SAFETY: caller provides readable inputs for this call.
@@ -159,7 +172,7 @@ pub unsafe extern "C" fn explorer_i18n_load(
             std::path::Path::new(directory),
             sort_callback,
             matches_callback,
-            stem_callback,
+            decode_callback,
         );
         Some(from_value(load_catalogs(
             std::path::Path::new(settings),

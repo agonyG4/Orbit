@@ -10,11 +10,11 @@ não foram classificados como código de produção a portar.
 
 ## Candidatos a investigação
 
-1. **Inicialização de traduções:** `src/explorer_application.cpp` fornece ao
-   core callbacks para ordenar e filtrar nomes de catálogo e extrair o nome-base.
-   Avaliar uma implementação Rust com paridade para ordenação e nomes Qt,
-   codificação de arquivos e casos Unicode. O arquivo possui alterações locais
-   preexistentes que devem ser preservadas.
+1. **Inicialização de traduções:** Rust filtra extensões ASCII e extrai nomes-base;
+   `src/explorer_application.cpp` ainda fornece callbacks para decodificação,
+   ordenação Qt e filtragem de sufixos não ASCII. Avaliar a migração desses
+   callbacks com paridade de codificação, ordenação e casos Unicode. O arquivo
+   possui alterações locais preexistentes que devem ser preservadas.
 2. **Transporte dos processos:** `backend/one_shot_cli_transport.cpp` e
    `backend/persistent_worker_transport.cpp` coordenam processos, sinais,
    timeouts e cancelamentos. Fila, protocolo, captura e decisões de ciclo de

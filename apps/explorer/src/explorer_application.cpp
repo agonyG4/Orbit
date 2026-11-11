@@ -87,12 +87,12 @@ static bool qtI18nCatalogNameMatches(ExplorerI18nRawName name)
     return QDir::match({QStringLiteral("*.json")}, qtI18nDecodeName(name));
 }
 
-static size_t qtI18nCatalogNameStem(ExplorerI18nRawName name, uint8_t *output, size_t capacity)
+static size_t qtI18nDecodeCatalogName(ExplorerI18nRawName name, uint8_t *output, size_t capacity)
 {
-    const auto stem = QFileInfo(qtI18nDecodeName(name)).completeBaseName().toUtf8();
-    const auto required = size_t(stem.size());
+    const auto decoded = qtI18nDecodeName(name).toUtf8();
+    const auto required = size_t(decoded.size());
     if (output != nullptr && capacity >= required)
-        std::memcpy(output, stem.constData(), required);
+        std::memcpy(output, decoded.constData(), required);
     return required;
 }
 
@@ -170,7 +170,7 @@ I18nContext loadI18nContext(const QString &runtimeRoot)
     const auto directory = catalogRoot.path().toUtf8();
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> decoded(
         explorer_i18n_load(Bridge::bytes(config), Bridge::bytes(directory), &qtI18nSortCatalogNames,
-                           &qtI18nCatalogNameMatches, &qtI18nCatalogNameStem),
+                           &qtI18nCatalogNameMatches, &qtI18nDecodeCatalogName),
         &explorer_backend_utility_free);
     const auto projection = Bridge::projectJson(decoded.get(), 0,
         explorer_backend_utility_node(decoded.get(), 0)).toObject();

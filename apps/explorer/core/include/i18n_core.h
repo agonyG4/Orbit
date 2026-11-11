@@ -9,7 +9,7 @@ extern "C" {
 typedef struct ExplorerI18nRawName { const uint8_t *data; size_t len; } ExplorerI18nRawName;
 typedef void (*ExplorerI18nCatalogSort)(ExplorerI18nRawName *names, size_t count);
 typedef bool (*ExplorerI18nCatalogNameMatches)(ExplorerI18nRawName name);
-typedef size_t (*ExplorerI18nCatalogNameStem)(ExplorerI18nRawName name, uint8_t *output, size_t capacity);
+typedef size_t (*ExplorerI18nCatalogNameDecode)(ExplorerI18nRawName name, uint8_t *output, size_t capacity);
 ExplorerBackendBuffer *explorer_i18n_language(ExplorerCoreString settings, ExplorerCoreStringList candidates);
 ExplorerBackendUtility *explorer_i18n_catalogs(ExplorerCoreString language, ExplorerCoreString primary,
                                              ExplorerCoreString fallback);
@@ -17,7 +17,7 @@ ExplorerBackendUtility *explorer_i18n_load(ExplorerCoreString settings_path,
                                            ExplorerCoreString catalog_directory,
                                            ExplorerI18nCatalogSort sort_callback,
                                            ExplorerI18nCatalogNameMatches matches_callback,
-                                           ExplorerI18nCatalogNameStem stem_callback);
+                                           ExplorerI18nCatalogNameDecode decode_callback);
 #ifdef __cplusplus
 }
 #endif
