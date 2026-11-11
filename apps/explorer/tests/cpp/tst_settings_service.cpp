@@ -30,6 +30,7 @@ private slots:
     void readsQtOctalHexAndControlEscapes();
     void roundTripsQtNamedControlEscapes();
     void convertsQtBooleanStringsWithoutFallback();
+    void readsIniListsAndCommentsWithoutFallback();
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
     void preservesFilePermissionsAndMatchesQtSymlinkBehavior();
@@ -40,6 +41,38 @@ private slots:
     void matchesQtDoubleConversionForExtremeStrings();
     void fallsBackForNulAndUnpairedSurrogatePaths();
 };
+
+void SettingsServiceTest::readsIniListsAndCommentsWithoutFallback()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QByteArray> values {"a,b", "a, b, c", "a,", ",", "a,,b",
+                                    "a;b", "a; comment", "false,true", "42,7",
+                                    "\"a,b\""};
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const auto path = directory.filePath(QStringLiteral("list-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray numeric = values[index].contains(',') && !values[index].startsWith('"')
+            ? values[index] : QByteArrayLiteral("1");
+        const auto contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + values[index]
+            + QByteArrayLiteral("\nshowPreview=") + values[index]
+            + QByteArrayLiteral("\nzoomLevel=") + numeric + '\n';
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+        QSettings reference(path, QSettings::IniFormat);
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), values[index].constData());
+        const auto actual = SettingsService(path).load();
+        QCOMPARE(actual.currentPath, reference.value(QStringLiteral("Explorer/currentPath")).toString());
+        QCOMPARE(actual.showPreview, reference.value(QStringLiteral("Explorer/showPreview")).toBool());
+        QCOMPARE(actual.zoomLevel, reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble());
+        QVERIFY(SettingsService(path).save(actual));
+        reference.sync();
+        QCOMPARE(reference.value(QStringLiteral("Explorer/currentPath")).toString(), actual.currentPath);
+        QCOMPARE(reference.value(QStringLiteral("Explorer/showPreview")).toBool(), actual.showPreview);
+        QCOMPARE(reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble(), actual.zoomLevel);
+    }
+}
 
 void SettingsServiceTest::convertsQtBooleanStringsWithoutFallback()
 {

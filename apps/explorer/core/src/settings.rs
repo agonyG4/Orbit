@@ -474,7 +474,28 @@ fn parse_qt_unicode_unit(bytes: &[u8]) -> Option<u16> {
 }
 
 fn decode_qt_string(raw: &str) -> Option<String> {
-    let raw = raw.trim();
+    let mut raw = raw.trim();
+    if !raw.starts_with('"') {
+        if let Some(index) = raw.find(';') {
+            let value = &raw[..index];
+            if value.contains(['\\', '"']) {
+                return None;
+            }
+            raw = value.trim_end();
+        }
+        if raw.contains(',') {
+            // A plain unquoted comma produces a QStringList. QVariant's
+            // string, bool and double conversions all yield empty/false/zero.
+            // Quoted or escaped list elements retain the Qt fallback.
+            if raw
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b" ,_./-".contains(&byte))
+            {
+                return Some(String::new());
+            }
+            return None;
+        }
+    }
     let quoted = raw.starts_with('"');
     let raw = if quoted {
         if !raw.ends_with('"') || raw.len() < 2 {
