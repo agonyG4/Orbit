@@ -79,6 +79,8 @@ ExplorerThumbnailBatch explorer_thumbnail_batch(size_t count, ExplorerThumbnailB
 bool explorer_thumbnail_fixed_device(uint32_t major_number, uint32_t minor_number);
 bool explorer_thumbnail_storage_eligible(bool valid, bool ready, ExplorerCoreString filesystem,
                                          ExplorerCoreString path);
+/* Returns 0 or 1 for a decision, 2 when Qt must provide storage information. */
+uint8_t explorer_thumbnail_storage_probe(ExplorerCoreString path);
 int32_t explorer_thumbnail_folder_mode_parse(ExplorerCoreString mode);
 typedef enum ExplorerThumbnailFolderFact {
     ExplorerThumbnailFolderAbsolute = 0,

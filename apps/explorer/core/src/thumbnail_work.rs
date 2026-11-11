@@ -1006,6 +1006,94 @@ fn storage_eligible(valid: bool, ready: bool, filesystem: &[u8], path: &str) -> 
     }
 }
 
+#[cfg(target_os = "linux")]
+fn mount_filesystem(mountinfo: &[u8], path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::os::unix::ffi::OsStringExt;
+
+    let mut best: Option<(usize, Vec<u8>)> = None;
+    for line in mountinfo.split(|byte| *byte == b'\n') {
+        let Some(separator) = line.windows(3).position(|part| part == b" - ") else {
+            continue;
+        };
+        let Some(mount) = line[..separator].split(|byte| *byte == b' ').nth(4) else {
+            continue;
+        };
+        let Some(kind) = line[separator + 3..].split(|byte| *byte == b' ').next() else {
+            continue;
+        };
+        let mut decoded = Vec::with_capacity(mount.len());
+        let mut cursor = 0;
+        while cursor < mount.len() {
+            if mount[cursor] == b'\\'
+                && cursor + 3 < mount.len()
+                && mount[cursor + 1..cursor + 4]
+                    .iter()
+                    .all(|byte| (b'0'..=b'7').contains(byte))
+            {
+                let octal = &mount[cursor + 1..cursor + 4];
+                let value = u16::from(octal[0] - b'0') * 64
+                    + u16::from(octal[1] - b'0') * 8
+                    + u16::from(octal[2] - b'0');
+                if let Ok(byte) = u8::try_from(value) {
+                    decoded.push(byte);
+                    cursor += 4;
+                    continue;
+                }
+            }
+            decoded.push(mount[cursor]);
+            cursor += 1;
+        }
+        let length = decoded.len();
+        let mount = std::path::PathBuf::from(std::ffi::OsString::from_vec(decoded));
+        if path.starts_with(mount)
+            && best
+                .as_ref()
+                .is_none_or(|(previous, _)| length >= *previous)
+        {
+            best = Some((length, kind.to_vec()));
+        }
+    }
+    best.map(|(_, kind)| kind)
+}
+
+fn local_storage_path(path: &str) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        let canonical = match std::fs::canonicalize(path) {
+            Ok(path) => path,
+            Err(_) => return Some(false),
+        };
+        let mountinfo = std::fs::read("/proc/self/mountinfo").ok()?;
+        let filesystem = mount_filesystem(&mountinfo, &canonical)?;
+        let Ok(name) = std::ffi::CString::new(path.as_bytes()) else {
+            return Some(false);
+        };
+        let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: name is NUL-terminated and stats is writable for the syscall.
+        let ready = unsafe { libc::statvfs(name.as_ptr(), stats.as_mut_ptr()) == 0 };
+        Some(storage_eligible(true, ready, &filesystem, path))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// # Safety
+/// Path is a readable UTF-8 byte range.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_storage_probe(path: ExplorerCoreString) -> u8 {
+    std::panic::catch_unwind(|| {
+        let bytes = unsafe { array(path.data, path.len) }?;
+        let path = std::str::from_utf8(bytes).ok()?;
+        local_storage_path(path)
+    })
+    .ok()
+    .flatten()
+    .map_or(2, u8::from)
+}
+
 fn parse_folder_mode(mode: &[u8]) -> Option<u8> {
     match mode {
         b"automatic" => Some(0),
@@ -1480,6 +1568,33 @@ pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_insert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mountinfo_selects_deepest_mount_and_decodes_escaped_names() {
+        let mountinfo = b"1 0 0:1 / / rw - ext4 /dev/a rw\n\
+            2 1 0:2 / /mnt/space\\040name rw - btrfs /dev/b rw\n\
+            3 2 0:3 / /mnt/space\\040name/nested rw - nfs server rw\n\
+            4 1 0:4 / /mnt/space\\040name2 rw - xfs /dev/c rw\n\
+            5 1 0:5 / /mnt/stack rw - ext4 /dev/d rw\n\
+            6 1 0:6 / /mnt/stack rw - overlay overlay rw\n";
+        assert_eq!(
+            mount_filesystem(mountinfo, std::path::Path::new("/mnt/space name/nested/a")),
+            Some(b"nfs".to_vec())
+        );
+        assert_eq!(
+            mount_filesystem(mountinfo, std::path::Path::new("/mnt/space name/a")),
+            Some(b"btrfs".to_vec())
+        );
+        assert_eq!(
+            mount_filesystem(mountinfo, std::path::Path::new("/mnt/space name20")),
+            Some(b"ext4".to_vec())
+        );
+        assert_eq!(
+            mount_filesystem(mountinfo, std::path::Path::new("/mnt/stack/file")),
+            Some(b"overlay".to_vec())
+        );
+    }
 
     #[test]
     fn storage_eligibility_requires_valid_ready_supported_existing_storage() {

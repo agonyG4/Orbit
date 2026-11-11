@@ -7,6 +7,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QScopeGuard>
+#include <QStorageInfo>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
@@ -39,6 +40,7 @@ class ThumbnailPreparationControllerTest : public QObject
     void filesystemScanMatchesQtForPreEpochTimestamps();
     void filesystemScanMatchesQtForMissingRoot();
     void resolvesDeviceFromPath();
+    void storageProbeMatchesQt();
 };
 
 namespace
@@ -224,6 +226,30 @@ static ThumbnailPreparationOptions fastOptions()
 {
     return {40, 30, 300, 30};
 }
+
+void ThumbnailPreparationControllerTest::storageProbeMatchesQt()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto procLink = dir.filePath(QStringLiteral("proc-link"));
+    QVERIFY(QFile::link(QStringLiteral("/proc"), procLink));
+    const auto file = dir.filePath(QStringLiteral("sample"));
+    touch(file);
+    const QStringList paths {dir.path(), QStringLiteral("/"), QStringLiteral("/proc"),
+                             QStringLiteral("/dev"), dir.filePath(QStringLiteral("missing")),
+                             procLink, file, dir.path() + QStringLiteral("/../")};
+    for (const auto &path : paths) {
+        const auto encoded = path.toUtf8();
+        const QStorageInfo storage(path);
+        const auto expected = explorer_thumbnail_storage_eligible(
+            storage.isValid(), storage.isReady(), ProtocolBridge::bytes(storage.fileSystemType()),
+            ProtocolBridge::bytes(encoded));
+        const auto actual = explorer_thumbnail_storage_probe(ProtocolBridge::bytes(encoded));
+        QVERIFY2(actual != 2, qPrintable(path));
+        QCOMPARE(actual == 1, expected);
+    }
+}
+
 void ThumbnailPreparationControllerTest::resolvesDeviceFromPath()
 {
 #ifdef Q_OS_LINUX

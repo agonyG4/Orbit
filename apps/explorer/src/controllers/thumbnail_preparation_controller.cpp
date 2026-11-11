@@ -27,9 +27,12 @@ ExplorerDirectoryKey pathKey(const QString &path)
 
 bool localFixedStorage(const QString &path)
 {
+    const auto encodedPath = path.toUtf8();
+    const auto result = explorer_thumbnail_storage_probe(bytes(encodedPath));
+    if (result != 2)
+        return result == 1;
     const QStorageInfo storage(path);
     const auto filesystem = storage.fileSystemType();
-    const auto encodedPath = path.toUtf8();
     return explorer_thumbnail_storage_eligible(storage.isValid(), storage.isReady(),
                                                bytes(filesystem), bytes(encodedPath));
 }
