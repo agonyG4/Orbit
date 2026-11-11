@@ -74,11 +74,11 @@ void PortalController::setSelectedPaths(const QStringList &paths)
 
 void PortalController::accept()
 {
-    const auto isDirectory = [](void *context, size_t index) {
+    const auto resourceDirectory = [](void *context, size_t index) {
         const auto &paths = *static_cast<const QStringList *>(context);
         return QFileInfo(paths.at(qsizetype(index))).isDir();
     };
-    publish(explorer_portal_accept(m_portal.get(), isDirectory, &m_selectedPaths));
+    publish(explorer_portal_accept(m_portal.get(), resourceDirectory, &m_selectedPaths));
 }
 
 void PortalController::reject()

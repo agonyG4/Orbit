@@ -42,7 +42,8 @@ enum ExplorerPortalCancel {
 typedef bool (*ExplorerPortalDirectoryProbe)(void *context, size_t index);
 
 /* A zero-length reason means no result. Other reason strings are static.
- * Calls are serialized on the Qt thread; a probe must not reenter the core. */
+ * Calls are serialized on the Qt thread; the probe is used for Qt resources
+ * only and must not reenter the core. */
 ExplorerPortal *explorer_portal_new(void);
 void explorer_portal_free(ExplorerPortal *portal);
 void explorer_portal_begin(ExplorerPortal *portal, bool multiple, bool directory_only);

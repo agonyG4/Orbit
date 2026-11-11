@@ -73,7 +73,7 @@ fn decision(reason: &'static str, accepted_count: usize) -> PortalDecision {
 }
 
 impl Portal {
-    fn accept(&mut self, mut is_directory: impl FnMut(usize) -> bool) -> PortalDecision {
+    fn accept(&mut self, mut is_directory: impl FnMut(usize, &[u16]) -> bool) -> PortalDecision {
         if !self.active {
             return decision("", 0);
         }
@@ -85,7 +85,14 @@ impl Portal {
         };
         if count == 0 {
             decision("selection_required", 0)
-        } else if self.directory_only && !(0..count).all(&mut is_directory) {
+        } else if self.directory_only
+            && !self
+                .selected_paths
+                .iter()
+                .take(count)
+                .enumerate()
+                .all(|(index, path)| is_directory(index, path))
+        {
             decision("directory_required", 0)
         } else {
             self.selected_paths.truncate(count);
@@ -210,8 +217,12 @@ pub unsafe extern "C" fn explorer_portal_accept(
     probe: Option<Probe>,
     context: *mut c_void,
 ) -> PortalDecision {
-    unsafe { &mut *portal }
-        .accept(|index| probe.is_some_and(|probe| unsafe { probe(context, index) }))
+    unsafe { &mut *portal }.accept(|index, path| {
+        if path.first() == Some(&u16::from(b':')) {
+            return probe.is_some_and(|probe| unsafe { probe(context, index) });
+        }
+        std::fs::metadata(String::from_utf16_lossy(path)).is_ok_and(|metadata| metadata.is_dir())
+    })
 }
 
 /// # Safety
@@ -402,7 +413,7 @@ mod tests {
             selected_paths: vec![vec![1], vec![2]],
             ..Portal::default()
         };
-        let result = portal.accept(|_| false);
+        let result = portal.accept(|_, _| false);
         assert_eq!(result.accepted_count, 1);
         assert_eq!(portal.selected_paths, [vec![1]]);
     }
@@ -415,7 +426,7 @@ mod tests {
             directory_only: true,
             selected_paths: vec![vec![1], vec![2]],
         };
-        let result = portal.accept(|_| false);
+        let result = portal.accept(|_, _| false);
         assert_eq!(result.accepted_count, 0);
         assert!(!portal.active);
         assert_eq!(portal.selected_paths, [vec![1], vec![2]]);

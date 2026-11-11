@@ -1,6 +1,8 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QDir>
 #include <QtTest>
 
 #include "controllers/portal_controller.h"
@@ -16,9 +18,49 @@ private slots:
     void selectionEqualityPreservesExactUtf16AndOrder();
     void singleFolderSelectionChecksOnlyFirstPath();
     void multipleFolderSelectionRejectsFile();
+    void folderProbeMatchesQtWithoutCallingAdapter();
     void timeoutDoesNotPreventNextRequest();
     void rejectAndCloseDoNotDuplicateTerminalResult();
 };
+
+void PortalControllerTest::folderProbeMatchesQtWithoutCallingAdapter()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString link = directory.filePath(QStringLiteral("folder-link"));
+    QVERIFY(QFile::link(directory.path(), link));
+    const auto filePath = directory.filePath(QStringLiteral("file"));
+    QFile file(filePath);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    QVERIFY(QDir().mkdir(directory.filePath(QStringLiteral("\uFFFD"))));
+    QString unpaired = directory.path() + QLatin1Char('/');
+    unpaired.append(QChar(0xd800));
+    const QStringList paths {directory.path(), link, filePath, directory.filePath(QStringLiteral("missing")),
+                             QStringLiteral("."), unpaired, QStringLiteral(":/missing")};
+    struct Context { QString path; int calls = 0; };
+    const auto item = [](void *opaque, size_t, const uint16_t **data, size_t *len) {
+        const auto &path = static_cast<Context *>(opaque)->path;
+        *data = path.utf16();
+        *len = size_t(path.size());
+        return true;
+    };
+    const auto resource = [](void *opaque, size_t) {
+        auto &context = *static_cast<Context *>(opaque);
+        ++context.calls;
+        return QFileInfo(context.path).isDir();
+    };
+    for (const auto &path : paths) {
+        Context context{path};
+        const std::unique_ptr<ExplorerPortal, decltype(&explorer_portal_free)> portal(
+            explorer_portal_new(), &explorer_portal_free);
+        explorer_portal_begin(portal.get(), false, true);
+        QVERIFY(explorer_portal_set_selection(portal.get(), 1, item, &context));
+        const auto decision = explorer_portal_accept(portal.get(), resource, &context);
+        QCOMPARE(decision.accepted_count != 0, QFileInfo(path).isDir());
+        QCOMPARE(context.calls, path.startsWith(QLatin1Char(':')) ? 1 : 0);
+    }
+}
 
 void PortalControllerTest::acceptsExactlyOnce()
 {
