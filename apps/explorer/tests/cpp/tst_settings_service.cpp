@@ -27,6 +27,7 @@ private slots:
     void writesLegacyExplorerCategory();
     void preservesQtConversionsAndUnrelatedSettings();
     void readsQtEscapedStringsAndQuotedDelimiters();
+    void readsQtOctalHexAndControlEscapes();
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
     void preservesFilePermissionsAndMatchesQtSymlinkBehavior();
@@ -87,6 +88,57 @@ void SettingsServiceTest::readsQtEscapedStringsAndQuotedDelimiters()
     QCOMPARE(persisted.value(QStringLiteral("Explorer/currentPath")).toString(), special);
     QCOMPARE(persisted.value(QStringLiteral("Explorer/sidebarFavoritesJson")).toString(),
              QStringLiteral("[\"a;b,c\"]"));
+}
+
+void SettingsServiceTest::readsQtOctalHexAndControlEscapes()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("numeric-escapes.conf"));
+    const QByteArray fixture = QByteArrayLiteral(
+        "[Explorer]\n"
+        "currentPath=/octal-\\101-\\012-end\n"
+        "viewMode=/hex-\\x0042-\\x0009-end\n"
+        "sortField=/mixed-\\101-\\x0042-\\015-end\n");
+    QFile raw(path);
+    QVERIFY(raw.open(QIODevice::WriteOnly));
+    QCOMPARE(raw.write(fixture), fixture.size());
+    raw.close();
+
+    QSettings reference(path, QSettings::IniFormat);
+    const QString expectedPath = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+    const QString expectedViewMode = reference.value(QStringLiteral("Explorer/viewMode")).toString();
+    const QString expectedSortField = reference.value(QStringLiteral("Explorer/sortField")).toString();
+    QCOMPARE(expectedPath, QString::fromUtf8("/octal-A-\n-end"));
+    QCOMPARE(expectedViewMode, QString::fromUtf8("/hex-B-\t-end"));
+    QCOMPARE(expectedSortField, QString::fromUtf8("/mixed-A-B-\r-end"));
+
+    QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()),
+             "verified numeric Qt string escapes should use the Rust codec");
+    const ExplorerSettings loaded = SettingsService(path).load();
+    QCOMPARE(loaded.currentPath, expectedPath);
+    QCOMPARE(loaded.viewMode, expectedViewMode);
+    QCOMPARE(loaded.sortField, expectedSortField);
+
+    const QList<QByteArray> edgeCases {
+        QByteArrayLiteral("\\x00421"), QByteArrayLiteral("\\x0001A"),
+        QByteArrayLiteral("\\x0042f"), QByteArrayLiteral("\\777"),
+        QByteArrayLiteral("\\400"), QByteArrayLiteral("\\12x"),
+        QByteArrayLiteral("\\1x"), QByteArrayLiteral("\\000A"),
+        QByteArrayLiteral("\\1234"), QByteArrayLiteral("\\7777"),
+        QByteArrayLiteral("\\1238"),
+    };
+    for (qsizetype i = 0; i < edgeCases.size(); ++i) {
+        const auto edgePath = directory.filePath(QStringLiteral("edge-%1.conf").arg(i));
+        QFile edgeFile(edgePath);
+        QVERIFY(edgeFile.open(QIODevice::WriteOnly));
+        const auto contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + edgeCases.at(i) + '\n';
+        QCOMPARE(edgeFile.write(contents), contents.size());
+        edgeFile.close();
+        const auto expected = QSettings(edgePath, QSettings::IniFormat)
+                                  .value(QStringLiteral("Explorer/currentPath")).toString();
+        QCOMPARE(SettingsService(edgePath).load().currentPath, expected);
+    }
 }
 
 void SettingsServiceTest::serializesWithQSettingsLockAndMergesRecentExternalChanges()

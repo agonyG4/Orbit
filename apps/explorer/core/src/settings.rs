@@ -507,6 +507,41 @@ fn decode_qt_string(raw: &str) -> Option<String> {
             't' => out.push('\t'),
             '\\' => out.push('\\'),
             '"' => out.push('"'),
+            'x' => {
+                let digits: String = chars.by_ref().take(4).collect();
+                if digits.len() != 4 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return None;
+                }
+                if chars
+                    .clone()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_hexdigit())
+                {
+                    return None;
+                }
+                let unit = u32::from_str_radix(&digits, 16).ok()?;
+                out.push(char::from_u32(unit)?);
+            }
+            first @ '0'..='7' => {
+                let mut value = u32::from(first as u8 - b'0');
+                for _ in 0..2 {
+                    match chars.clone().next() {
+                        Some(next @ '0'..='7') => {
+                            chars.next();
+                            value = (value << 3) | u32::from(next as u8 - b'0');
+                        }
+                        _ => break,
+                    }
+                }
+                if chars
+                    .clone()
+                    .next()
+                    .is_some_and(|ch| ('0'..='7').contains(&ch))
+                {
+                    return None;
+                }
+                out.push(char::from_u32(value)?);
+            }
             // QSettings has additional escape/list rules. Fall back instead
             // of guessing for sequences this codec has not differentially
             // verified against Qt's IniFormat implementation.
