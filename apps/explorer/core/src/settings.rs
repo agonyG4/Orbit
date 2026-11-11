@@ -498,29 +498,20 @@ fn decode_qt_string(raw: &str) -> Option<String> {
         return None;
     }
     if list {
-        // Only accept list elements whose Qt interpretation is unambiguous.
+        // Validate each element using the same codec as scalar values.
         // QVariant converts a QStringList to an empty string, false or zero.
-        if raw.contains('\\') {
-            return None;
-        }
         let mut in_quotes = false;
+        let mut escaped = false;
         let mut start = 0;
         for (index, byte) in raw.bytes().enumerate().chain([(raw.len(), b',')]) {
-            if byte == b'"' {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
                 in_quotes = !in_quotes;
             } else if byte == b',' && !in_quotes {
-                let part = raw[start..index].trim();
-                let part = if part.starts_with('"') && part.ends_with('"') && part.len() >= 2 {
-                    &part[1..part.len() - 1]
-                } else {
-                    part
-                };
-                if !part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b" ,;_./-".contains(&b))
-                {
-                    return None;
-                }
+                decode_qt_string(&raw[start..index])?;
                 start = index + 1;
             }
         }

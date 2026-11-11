@@ -31,7 +31,8 @@ private slots:
     void roundTripsQtNamedControlEscapes();
     void convertsQtBooleanStringsWithoutFallback();
     void readsIniListsAndCommentsWithoutFallback();
-    void fallsBackForEscapedQuotedList();
+    void readsEscapedQuotedListsWithoutFallback();
+    void fallsBackForUnsupportedListElements();
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
     void preservesFilePermissionsAndMatchesQtSymlinkBehavior();
@@ -77,20 +78,47 @@ void SettingsServiceTest::readsIniListsAndCommentsWithoutFallback()
     }
 }
 
-void SettingsServiceTest::fallsBackForEscapedQuotedList()
+void SettingsServiceTest::readsEscapedQuotedListsWithoutFallback()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
-    const auto path = directory.filePath(QStringLiteral("escaped-list.conf"));
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    const QByteArray contents = "[Explorer]\ncurrentPath=\"a\\\"b\",c\n";
-    QCOMPARE(file.write(contents), contents.size());
-    file.close();
-    QVERIFY(!explorer_settings_ini_compatible(path.toUtf8().constData()));
-    QSettings reference(path, QSettings::IniFormat);
-    QCOMPARE(SettingsService(path).load().currentPath,
-             reference.value(QStringLiteral("Explorer/currentPath")).toString());
+    const QList<QByteArray> values {"\"a\\\"b\",c", "a,\"b\\\\c\"", "\"a\\nb\",c",
+                                    "\"café\",\"文件\"", "\"a,b\",\"c\\\"d\""};
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const auto path = directory.filePath(QStringLiteral("escaped-list-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + values[index]
+            + QByteArrayLiteral("\nshowPreview=") + values[index]
+            + QByteArrayLiteral("\nzoomLevel=") + values[index] + '\n';
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), values[index].constData());
+        QSettings reference(path, QSettings::IniFormat);
+        const auto actual = SettingsService(path).load();
+        QCOMPARE(actual.currentPath, reference.value(QStringLiteral("Explorer/currentPath")).toString());
+        QCOMPARE(actual.showPreview, reference.value(QStringLiteral("Explorer/showPreview")).toBool());
+        QCOMPARE(actual.zoomLevel, reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble());
+    }
+}
+
+void SettingsServiceTest::fallsBackForUnsupportedListElements()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QByteArray> values {"a,\\,b", "a,@Variant(unverified)"};
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const auto path = directory.filePath(QStringLiteral("unsupported-list-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + values[index] + '\n';
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+        QVERIFY2(!explorer_settings_ini_compatible(path.toUtf8().constData()), values[index].constData());
+        QSettings reference(path, QSettings::IniFormat);
+        QCOMPARE(SettingsService(path).load().currentPath,
+                 reference.value(QStringLiteral("Explorer/currentPath")).toString());
+    }
 }
 
 void SettingsServiceTest::convertsQtBooleanStringsWithoutFallback()
