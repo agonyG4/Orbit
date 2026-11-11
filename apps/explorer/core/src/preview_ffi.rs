@@ -1,6 +1,8 @@
 //! Owned snapshots keep callback-facing data alive across Qt reentrancy.
 #![deny(unsafe_op_in_unsafe_fn)]
-use crate::preview::{Batch, Entry, Item, Preview, Timers, Update, direct_image, visible_range};
+use crate::preview::{
+    Batch, Entry, Item, Preview, Timers, Update, direct_image, preview_kind, visible_range,
+};
 use crate::{ExplorerCoreString, ExplorerCoreStringList};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{ptr, slice, str};
@@ -414,6 +416,39 @@ pub unsafe extern "C" fn explorer_preview_direct_image(
         let path = str::from_utf8(bytes).map_err(|_| 1)?;
         // SAFETY: caller supplies a separate writable boolean output.
         unsafe { *out = direct_image(path) };
+        Ok(())
+    })) {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => e,
+        Err(_) => 2,
+    }
+}
+
+/// # Safety
+/// Path is readable UTF-8 for the call; it may be empty when a backend URL exists.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_preview_kind(
+    remote: bool,
+    directory: bool,
+    broken: bool,
+    has_backend_url: bool,
+    path: ExplorerCoreString,
+    out: *mut i32,
+) -> i32 {
+    match catch_unwind(AssertUnwindSafe(|| -> Result<(), i32> {
+        if out.is_null() || path.len > isize::MAX as usize || (path.data.is_null() && path.len != 0)
+        {
+            return Err(1);
+        }
+        let bytes = if path.len == 0 {
+            &[]
+        } else {
+            // SAFETY: caller supplies the readable byte range for this call.
+            unsafe { slice::from_raw_parts(path.data, path.len) }
+        };
+        let path = str::from_utf8(bytes).map_err(|_| 1)?;
+        // SAFETY: caller supplies a separate writable integer output.
+        unsafe { *out = preview_kind(remote, directory, broken, has_backend_url, path) };
         Ok(())
     })) {
         Ok(Ok(())) => 0,

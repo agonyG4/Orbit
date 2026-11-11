@@ -125,6 +125,26 @@ pub fn direct_image(path: &str) -> bool {
         .any(|candidate| ext.eq_ignore_ascii_case(candidate))
     })
 }
+
+/// Selects the preview source after applying the eligibility and precedence rules.
+/// Returns 0 for no preview, 1 for a backend URL, and 2 for a direct image URL.
+pub fn preview_kind(
+    remote: bool,
+    directory: bool,
+    broken: bool,
+    has_backend_url: bool,
+    path: &str,
+) -> i32 {
+    if !crate::thumbnail_work::explorer_thumbnail_preview_allowed(remote, directory, broken) {
+        0
+    } else if has_backend_url {
+        1
+    } else if direct_image(path) {
+        2
+    } else {
+        0
+    }
+}
 pub fn visible_range(first: i32, last: i32, count: usize) -> std::ops::Range<usize> {
     if last < first || last < 0 {
         return 0..0;
@@ -616,6 +636,16 @@ mod tests {
         entry.limited = true;
         p.visible(0, 0, 512, &[entry], 0);
         assert!(!p.pending());
+    }
+
+    #[test]
+    fn preview_kind_preserves_policy_precedence() {
+        assert_eq!(preview_kind(false, false, false, false, "/photo.PNG"), 2);
+        assert_eq!(preview_kind(false, false, false, true, "/photo.txt"), 1);
+        assert_eq!(preview_kind(false, false, false, false, "/document.txt"), 0);
+        assert_eq!(preview_kind(true, false, false, true, "/photo.png"), 0);
+        assert_eq!(preview_kind(false, true, false, false, "/photo.png"), 0);
+        assert_eq!(preview_kind(false, false, true, false, "/photo.png"), 0);
     }
     #[test]
     fn old_requests_block_transport_but_do_not_suppress_new_generation() {

@@ -1,4 +1,3 @@
-#include "thumbnail_work_core.h"
 #include "controllers/preview_controller.h"
 #include <QDateTime>
 #include <QJsonArray>
@@ -136,18 +135,18 @@ QVector<DirectoryEntry> PreviewController::entriesForPaths(ExplorerCoreStringLis
 }
 QUrl PreviewController::previewUrl(const DirectoryEntry& entry, bool remoteDirectoryActive) const
 {
-    if (!explorer_thumbnail_preview_allowed(remoteDirectoryActive || entry.fileRemote,
-                                            entry.fileIsDir, entry.fileSymlinkBroken))
-        return { };
-    if (!entry.filePreviewUrl.isEmpty())
-        return entry.filePreviewUrl;
-    const auto path = entry.filePath.toLower().toUtf8();
-    bool direct = false;
-    const auto status = explorer_preview_direct_image(string(path), &direct);
+    const bool hasBackendUrl = !entry.filePreviewUrl.isEmpty();
+    const auto path = hasBackendUrl ? QByteArray() : entry.filePath.toLower().toUtf8();
+    int32_t kind = 0;
+    const auto status = explorer_preview_kind(remoteDirectoryActive || entry.fileRemote,
+        entry.fileIsDir, entry.fileSymlinkBroken, hasBackendUrl, string(path), &kind);
     if (status != EXPLORER_CORE_OK)
-        qFatal("Explorer preview extension check failed: %d", status);
-    return direct ? (entry.fileUrl.isEmpty() ? QUrl::fromLocalFile(entry.filePath) : entry.fileUrl)
-                  : QUrl();
+        qFatal("Explorer preview policy failed: %d", status);
+    if (kind == 1)
+        return entry.filePreviewUrl;
+    if (kind != 2)
+        return { };
+    return entry.fileUrl.isEmpty() ? QUrl::fromLocalFile(entry.filePath) : entry.fileUrl;
 }
 void PreviewController::beginGeneration(quint64 generation, bool remoteDirectoryActive)
 {

@@ -81,6 +81,9 @@ extern "C"
     /* Bounds an inclusive viewport to the model and returns a half-open range. */
     ExplorerPreviewRange explorer_preview_visible_range(int32_t first, int32_t last, size_t count);
     bool explorer_preview_can_apply(const ExplorerPreview* state, uint64_t generation, bool valid_url);
+    /* Preview source: 0 none, 1 backend URL, 2 direct image URL. */
+    int32_t explorer_preview_kind(bool remote, bool directory, bool broken, bool has_backend_url,
+        ExplorerCoreString path, int32_t* out);
     /* Stateless extension check; borrowed UTF-8 input and writable boolean output. */
     int32_t explorer_preview_direct_image(ExplorerCoreString path, bool* out);
     ExplorerPreview* explorer_preview_new(void);

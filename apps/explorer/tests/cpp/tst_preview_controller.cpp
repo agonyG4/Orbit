@@ -78,7 +78,7 @@ void PreviewControllerTest::preservesBackendPreviewUrl()
     DirectoryModel model;
     FakeRustBackendClient client;
     PreviewController controller(&client, &model);
-    DirectoryEntry entry = previewEntry(QStringLiteral("/fixture/photo.png"));
+    DirectoryEntry entry = previewEntry(QStringLiteral("/fixture/document.txt"));
     entry.filePreviewUrl = QUrl(QStringLiteral("file:///cache/preview.png"));
 
     QCOMPARE(controller.previewUrl(entry, false), entry.filePreviewUrl);
@@ -93,10 +93,13 @@ void PreviewControllerTest::suppressesRemoteAndDirectoryPreviews()
     image.fileRemote = true;
     DirectoryEntry directory = previewEntry(QStringLiteral("/fixture/photos"));
     directory.fileIsDir = true;
+    DirectoryEntry broken = previewEntry(QStringLiteral("/fixture/broken-link.png"));
+    broken.fileSymlinkBroken = true;
 
     QVERIFY(controller.previewUrl(image, true).isEmpty());
     QVERIFY(controller.previewUrl(image, false).isEmpty());
     QVERIFY(controller.previewUrl(directory, false).isEmpty());
+    QVERIFY(controller.previewUrl(broken, false).isEmpty());
 }
 
 void PreviewControllerTest::rejectsUnsupportedPreviewTypes()
