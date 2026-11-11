@@ -1,15 +1,22 @@
 #include "backend/fake_backend_client.h"
+#include "backend/backend_protocol_bridge.h"
 #include "controllers/preview_controller.h"
 #include "controllers/thumbnail_preparation_controller.h"
 #include "models/directory_model.h"
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <algorithm>
+#include <cstring>
+#include <memory>
 #ifdef Q_OS_LINUX
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <unistd.h>
 #endif
 using namespace Astrea::Explorer::Native::Backend;
 using namespace Astrea::Explorer::Native::Services;
@@ -24,8 +31,121 @@ class ThumbnailPreparationControllerTest : public QObject
     void foregroundRequestPreventsWarmDispatch();
     void excludesSharedThumbnailCache();
     void prioritizesNewestImages();
+    void filesystemScanMatchesQtIteratorAtVisitLimit();
+    void filesystemScanMatchesQtForHiddenLinksAndUnreadableEntries();
+    void filesystemScanMatchesQtForPreEpochTimestamps();
+    void filesystemScanMatchesQtForMissingRoot();
     void resolvesDeviceFromPath();
 };
+
+namespace
+{
+using namespace Astrea::Explorer::Native::Backend;
+
+bool scanLocal(void *, ExplorerCoreString)
+{
+    return true;
+}
+
+uint8_t scanAutomatic(void *, ExplorerCoreString)
+{
+    return uint8_t(ThumbnailPreparationPolicy::Mode::Automatic);
+}
+
+bool scanReadable(void *, ExplorerCoreString path)
+{
+    return QFileInfo(ProtocolBridge::string(path)).isReadable();
+}
+
+bool scanNotCancelled(void *)
+{
+    return false;
+}
+
+struct Candidate
+{
+    QString path;
+    int64_t modified;
+};
+
+QVector<Candidate> qtScanOracle(const QString &root, size_t offset)
+{
+    const ExplorerDirectoryKey rootKey{root.utf16(), size_t(root.size())};
+    const ExplorerDirectoryKey prepared[] = {rootKey};
+    const ExplorerDirectoryKey empty{};
+    const std::unique_ptr<ExplorerThumbnailScan, decltype(&explorer_thumbnail_scan_free)> scan(
+        explorer_thumbnail_scan_new(rootKey, empty, prepared, 1), &explorer_thumbnail_scan_free);
+    QVector<Candidate> files;
+    while (scan)
+    {
+        const auto next = explorer_thumbnail_scan_next(scan.get());
+        if (next.len == 0)
+            break;
+        QString directory(qsizetype(next.len), Qt::Uninitialized);
+        std::memcpy(directory.data(), next.data, next.len * sizeof(uint16_t));
+        QDirIterator it(directory,
+                        QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+        while (it.hasNext() && explorer_thumbnail_scan_visit(scan.get()))
+        {
+            it.next();
+            const QFileInfo info = it.fileInfo();
+            const QString path = info.absoluteFilePath();
+            const bool supported = info.isFile() && info.isReadable()
+                && explorer_thumbnail_supported(ProtocolBridge::bytes(
+                       info.suffix().toLower().toUtf8()), false);
+            const bool preparedFile = supported
+                && explorer_thumbnail_scan_prepared(
+                    scan.get(), {path.utf16(), size_t(path.size())}, scanAutomatic(nullptr, {}));
+            const auto action = explorer_thumbnail_scan_entry(
+                info.isDir(), info.isFile(), info.isReadable(), info.isSymLink(), supported,
+                preparedFile);
+            if (action == ExplorerThumbnailScanTraverseDirectory)
+                explorer_thumbnail_scan_push(scan.get(), {path.utf16(), size_t(path.size())});
+            else if (action == ExplorerThumbnailScanQueueFile)
+                files.append({path, info.lastModified().toMSecsSinceEpoch()});
+        }
+    }
+
+    QVector<ExplorerThumbnailCandidate> candidates;
+    candidates.reserve(files.size());
+    for (const auto &file : files)
+        candidates.append({{file.path.utf16(), size_t(file.path.size())}, file.modified});
+    QVector<size_t> indices(candidates.size());
+    const auto window = explorer_thumbnail_window(
+        candidates.constData(), size_t(candidates.size()), offset, indices.data());
+    QVector<Candidate> result;
+    result.reserve(qsizetype(window.count));
+    for (size_t i = 0; i < window.count; ++i)
+        result.append(files.at(qsizetype(indices.at(qsizetype(i)))));
+    return result;
+}
+
+QVector<Candidate> rustScan(const QString &root, size_t offset)
+{
+    const auto encodedRoot = root.toUtf8();
+    const QStringList prepared{root};
+    const ProtocolBridge::Strings encodedPrepared(prepared);
+    const std::unique_ptr<ExplorerScannedFiles, decltype(&explorer_thumbnail_scan_files_free)> scan(
+        explorer_thumbnail_scan_files(ProtocolBridge::bytes(encodedRoot), {}, encodedPrepared.view(),
+                                      offset, nullptr, scanLocal, scanAutomatic, scanReadable,
+                                      scanNotCancelled),
+        &explorer_thumbnail_scan_files_free);
+    QVector<Candidate> result;
+    if (!scan)
+        return result;
+    size_t next = 0;
+    const auto count = explorer_thumbnail_scan_files_count(scan.get(), &next);
+    result.reserve(qsizetype(count));
+    for (size_t i = 0; i < count; ++i)
+    {
+        int64_t modified = 0;
+        result.append({ProtocolBridge::string(
+                           explorer_thumbnail_scan_files_item(scan.get(), i, &modified)),
+                       modified});
+    }
+    return result;
+}
+} // namespace
 static void touch(const QString &path)
 {
     QFile f(path);
@@ -75,6 +195,104 @@ void ThumbnailPreparationControllerTest::prioritizesNewestImages()
     QTRY_COMPARE(client.utilityRequests().size(), 1);
     QCOMPARE(client.utilityRequests().first().arguments, QStringList({"256", newer, older}));
     controller.setEnabled(false);
+}
+void ThumbnailPreparationControllerTest::filesystemScanMatchesQtIteratorAtVisitLimit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    constexpr int fileCount = 4097;
+    for (int i = 0; i < fileCount; ++i)
+    {
+        const QString path = dir.filePath(QStringLiteral("%1.png").arg(i, 4, 10, QLatin1Char('0')));
+        touch(path);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.setFileTime(QDateTime::fromMSecsSinceEpoch(1'700'000'000'000LL + i % 7),
+                                 QFileDevice::FileModificationTime));
+    }
+
+    const auto expected = qtScanOracle(dir.path(), 0);
+    const auto actual = rustScan(dir.path(), 0);
+    QCOMPARE(actual.size(), expected.size());
+    for (qsizetype i = 0; i < expected.size(); ++i)
+    {
+        QCOMPARE(actual.at(i).path, expected.at(i).path);
+        QCOMPARE(actual.at(i).modified, expected.at(i).modified);
+    }
+}
+void ThumbnailPreparationControllerTest::filesystemScanMatchesQtForHiddenLinksAndUnreadableEntries()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    touch(dir.filePath("visible.png"));
+    touch(dir.filePath(".hidden.png"));
+    touch(dir.filePath("unreadable.png"));
+    QFile unreadable(dir.filePath("unreadable.png"));
+    QVERIFY(unreadable.setPermissions(QFileDevice::WriteOwner));
+    const auto restorePermissions = qScopeGuard(
+        [&unreadable]() { unreadable.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner); });
+    QVERIFY(QFile::link(dir.filePath("visible.png"), dir.filePath("alias.png")));
+#ifdef Q_OS_LINUX
+    QByteArray invalidUtf8 = QFile::encodeName(dir.path()) + "/invalid";
+    invalidUtf8.append(char(0xff));
+    invalidUtf8 += ".png";
+    const int descriptor = ::open(invalidUtf8.constData(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    QVERIFY(descriptor >= 0);
+    ::close(descriptor);
+    const auto removeInvalidUtf8 = qScopeGuard(
+        [&invalidUtf8]() { ::unlink(invalidUtf8.constData()); });
+#endif
+
+    const auto expected = qtScanOracle(dir.path(), 0);
+    const auto actual = rustScan(dir.path(), 0);
+    QCOMPARE(actual.size(), expected.size());
+    for (qsizetype i = 0; i < expected.size(); ++i)
+    {
+        QCOMPARE(actual.at(i).path, expected.at(i).path);
+        QCOMPARE(actual.at(i).modified, expected.at(i).modified);
+    }
+    QVERIFY(std::any_of(actual.cbegin(), actual.cend(), [&](const Candidate &candidate)
+                        { return candidate.path == dir.filePath("visible.png"); }));
+}
+void ThumbnailPreparationControllerTest::filesystemScanMatchesQtForPreEpochTimestamps()
+{
+#ifdef Q_OS_LINUX
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString first = dir.filePath("minus-one-ms.png");
+    const QString second = dir.filePath("minus-one-second-one-ms.png");
+    touch(first);
+    touch(second);
+    const auto setMtime = [](const QString &path, time_t seconds, long nanoseconds)
+    {
+        const QByteArray encoded = QFile::encodeName(path);
+        const timespec times[2] = {{0, UTIME_OMIT}, {seconds, nanoseconds}};
+        return ::utimensat(AT_FDCWD, encoded.constData(), times, 0) == 0;
+    };
+    QVERIFY(setMtime(first, -1, 999'000'000));
+    QVERIFY(setMtime(second, -2, 999'000'000));
+
+    const auto expected = qtScanOracle(dir.path(), 0);
+    const auto actual = rustScan(dir.path(), 0);
+    QCOMPARE(actual.size(), expected.size());
+    for (qsizetype i = 0; i < expected.size(); ++i)
+    {
+        QCOMPARE(actual.at(i).path, expected.at(i).path);
+        QCOMPARE(actual.at(i).modified, expected.at(i).modified);
+    }
+    QCOMPARE(actual.first().modified, int64_t(-1));
+    QCOMPARE(actual.last().modified, int64_t(-1001));
+#endif
+}
+void ThumbnailPreparationControllerTest::filesystemScanMatchesQtForMissingRoot()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString missing = dir.filePath("removed-root");
+    QVERIFY(QDir().mkdir(missing));
+    QVERIFY(QDir(missing).removeRecursively());
+    QVERIFY(qtScanOracle(missing, 0).isEmpty());
+    QVERIFY(rustScan(missing, 0).isEmpty());
 }
 void ThumbnailPreparationControllerTest::warmsBoundedBatchesAndYieldsToForeground()
 {
