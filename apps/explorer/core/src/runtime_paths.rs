@@ -84,6 +84,28 @@ pub(crate) fn is_qt_absolute_path(path: &[u16]) -> bool {
     matches!(path.first(), Some(&47) | Some(&58))
 }
 
+pub(crate) fn absolute_directory(path: &str, cwd: &str) -> String {
+    let path = if path.is_empty() { "." } else { path };
+    let path = if path.starts_with('/') {
+        path.to_owned()
+    } else {
+        format!("{cwd}/{path}")
+    };
+    crate::mime_apps::clean_path(&path)
+}
+
+pub(crate) fn absolute_parent(path: &str, cwd: &str) -> String {
+    let absolute = absolute_directory(path, cwd);
+    if path.ends_with('/') {
+        return absolute;
+    }
+    match absolute.rfind('/') {
+        Some(0) => "/".into(),
+        Some(index) => absolute[..index].into(),
+        None => ".".into(),
+    }
+}
+
 fn join(root: &[u16], relative: &str) -> Vec<u16> {
     let mut path = root.to_vec();
     if !path.ends_with(&[u16::from(b'/')]) {

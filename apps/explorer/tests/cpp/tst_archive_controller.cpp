@@ -74,6 +74,7 @@ private slots:
     void createsMixedSourcesAndConsumesRealProgress();
     void extractionActionsUseDistinctDestinationModes();
     void smartExtractionReportsPublishedPathOnlyForCurrentFolder();
+    void publishedParentMatchesQtPathRules();
     void createSelectsPublishedArchiveAndReportsRefusedStarts();
     void serializesJobsAndCancelsByRequestIdentity();
     void passwordContinuationUsesStructuredStates();
@@ -89,6 +90,7 @@ private slots:
     void completionCallbacksCanStartAnotherLogicalWorkflow();
     void capabilitiesCallbackSeesCommittedStateAndCanStartWork();
 };
+
 
 struct ArchiveFixture
 {
@@ -265,6 +267,31 @@ void ArchiveControllerTest::smartExtractionReportsPublishedPathOnlyForCurrentFol
     QCOMPARE(fixture.archive.destinationResult(), QStringLiteral("/tmp/elsewhere/archive"));
     QCOMPARE(publishedSpy.count(), 1);
     QCOMPARE(fixture.navigation.currentPath(), current);
+}
+
+void ArchiveControllerTest::publishedParentMatchesQtPathRules()
+{
+    ArchiveFixture fixture;
+    fixture.loadCapabilities();
+    fixture.navigation.navigateTo(QStringLiteral("/tmp/current"));
+    const auto current = fixture.navigation.currentPath();
+    QSignalSpy published(&fixture.archive, &ArchiveController::extractedPathReady);
+    const QStringList destinations {QStringLiteral("/tmp/current/file.zip"),
+        QStringLiteral("/tmp/current/./file.zip"), QStringLiteral("/tmp/current/a/../file.zip"),
+        QStringLiteral("/tmp/current/folder/"), QStringLiteral("/tmp/other/file.zip"),
+        QStringLiteral("relative.zip"), QStringLiteral(":/fixture/file.zip")};
+    for (const auto &destination : destinations) {
+        QVERIFY(fixture.archive.startArchiveCreation({QStringLiteral("/tmp/current/item")},
+                    QStringLiteral("bundle"), QStringLiteral("zip"), QStringLiteral("balanced")));
+        ArchiveOperationResult result;
+        result.operation = QStringLiteral("create");
+        result.state = QStringLiteral("success");
+        result.destination = destination;
+        const auto previous = published.size();
+        fixture.client.completeArchiveOperation(fixture.archive.request(), result);
+        const bool expected = QDir::cleanPath(current) == QDir::cleanPath(QFileInfo(destination).absolutePath());
+        QCOMPARE(published.size() - previous, expected ? 1 : 0);
+    }
 }
 
 void ArchiveControllerTest::serializesJobsAndCancelsByRequestIdentity()

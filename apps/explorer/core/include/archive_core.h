@@ -73,13 +73,14 @@ typedef struct ExplorerArchiveInput
     /* CREATE: filename of first source, request.path is the trimmed name.
      * EXTRACT: native filename/case-folded filename/lowercase path; request.destination is
      * folder name for DEFAULT, destination path otherwise. current is native
-     * navigation path for starts, cleaned navigation path for FINISHED.
-     * FINISHED: parent is cleaned absolute parent of the published destination;
+     * navigation path for starts and FINISHED.
+     * FINISHED: parent is supplied only when qt_path_fallback is true;
      * conflict_name is native filename of destination (or requested fallback).
      * PASSWORD/CONFLICT: text. FAILED: result.error_code/error_message. */
     ExplorerCoreString filename, lower_filename, lower_path, current, parent, conflict_name, text;
     ExplorerArchiveResult result;
     ExplorerArchiveProgress progress;
+    bool qt_path_fallback;
 } ExplorerArchiveInput;
 enum ExplorerArchiveText
 {

@@ -317,26 +317,8 @@ pub unsafe extern "C" fn explorer_core_discard_pending_outside(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            let absolute = |path: &str| {
-                let path = if path.is_empty() { "." } else { path };
-                let path = if path.starts_with('/') {
-                    path.to_owned()
-                } else {
-                    format!("{cwd}/{path}")
-                };
-                crate::mime_apps::clean_path(&path)
-            };
-            let pending_path = absolute(pending);
-            let parent = if pending.ends_with('/') {
-                pending_path.as_str()
-            } else {
-                match pending_path.rfind('/') {
-                    Some(0) => "/",
-                    Some(index) => &pending_path[..index],
-                    None => ".",
-                }
-            };
-            parent == absolute(folder)
+            crate::runtime_paths::absolute_parent(pending, &cwd)
+                == crate::runtime_paths::absolute_directory(folder, &cwd)
         };
         if !same {
             s.pending_path.clear();

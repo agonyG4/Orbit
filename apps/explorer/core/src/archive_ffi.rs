@@ -78,6 +78,7 @@ pub struct ExplorerArchiveInput {
     text: ExplorerCoreString,
     result: ExplorerArchiveResult,
     progress: ExplorerArchiveProgress,
+    qt_path_fallback: bool,
 }
 #[repr(C)]
 pub struct ExplorerArchiveView {
@@ -410,13 +411,34 @@ pub unsafe extern "C" fn explorer_archive_apply(
                         status: text(&p.progress.status)?,
                     },
                 },
-                13 => Action::Finished {
-                    id: p.id,
-                    result: result(&p.result)?,
-                    current: text(&p.current)?,
-                    parent: text(&p.parent)?,
-                    conflict_name: text(&p.conflict_name)?,
-                },
+                13 => {
+                    let result = result(&p.result)?;
+                    let current = text(&p.current)?;
+                    let (current, parent) = if p.qt_path_fallback {
+                        (current, text(&p.parent)?)
+                    } else {
+                        let cwd = std::env::current_dir()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        let current = if current.is_empty() {
+                            current
+                        } else {
+                            crate::mime_apps::clean_path(&current)
+                        };
+                        (
+                            current,
+                            crate::runtime_paths::absolute_parent(&result.destination, &cwd),
+                        )
+                    };
+                    Action::Finished {
+                        id: p.id,
+                        result,
+                        current,
+                        parent,
+                        conflict_name: text(&p.conflict_name)?,
+                    }
+                }
                 14 => Action::Failed {
                     id: p.id,
                     code: text(&p.result.error_code)?,

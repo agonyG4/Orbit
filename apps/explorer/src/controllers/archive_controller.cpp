@@ -468,8 +468,13 @@ void ArchiveController::handleFinished(BackendRequestId id, const ArchiveOperati
     input.id = id;
     input.result = owned.result(result);
     const auto current = navigationPath();
-    input.current = owned.add(current.isEmpty() ? QString() : QDir::cleanPath(current));
-    input.parent = owned.add(QDir::cleanPath(QFileInfo(result.destination).absolutePath()));
+    const auto needsQt = [](const QString &path) {
+        return path.startsWith(QLatin1Char(':')) || QString::fromUtf8(path.toUtf8()) != path;
+    };
+    input.qt_path_fallback = needsQt(current) || needsQt(result.destination);
+    input.current = owned.add(input.qt_path_fallback && !current.isEmpty() ? QDir::cleanPath(current) : current);
+    if (input.qt_path_fallback)
+        input.parent = owned.add(QDir::cleanPath(QFileInfo(result.destination).absolutePath()));
     const auto conflictDestination = result.destination.isEmpty()
                                          ? text(EXPLORER_ARCHIVE_REQUESTED_DESTINATION)
                                          : result.destination;
