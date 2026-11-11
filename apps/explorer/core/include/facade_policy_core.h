@@ -56,6 +56,12 @@ bool explorer_facade_metrics_update(ExplorerFacadeMetrics *state, uint64_t id, b
                                     ExplorerDirectoryKey error);
 bool explorer_facade_metrics_failed(ExplorerFacadeMetrics *state, uint64_t id, ExplorerDirectoryKey error);
 bool explorer_facade_trash_uses_xdg(ExplorerDirectoryKey path);
+/* Qt is consulted only for resource paths or strings the platform encoding
+ * cannot represent faithfully. */
+bool explorer_facade_path_exists(ExplorerDirectoryKey path,
+                                 bool (*qt_exists)(void *, ExplorerDirectoryKey), void *context);
+size_t explorer_facade_join_path(ExplorerDirectoryKey base, ExplorerDirectoryKey name,
+                                 uint16_t *output, size_t capacity);
 size_t explorer_facade_path(uint8_t kind, ExplorerDirectoryKey runtime, ExplorerDirectoryKey uid,
                             ExplorerDirectoryKey xdg_data, ExplorerDirectoryKey home,
                             uint16_t *output, size_t capacity);

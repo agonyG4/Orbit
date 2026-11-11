@@ -1625,7 +1625,10 @@ bool AppStateFacade::canExtractArchive(const QString &path) const
 }
 bool AppStateFacade::pathExists(const QString &path) const
 {
-    return !path.isEmpty() && QFileInfo::exists(path);
+    const auto qtExists = [](void *, ExplorerDirectoryKey value) {
+        return QFileInfo::exists(qtString(value));
+    };
+    return explorer_facade_path_exists(nativeString(path), qtExists, nullptr);
 }
 void AppStateFacade::startFolderCompression(const QString &path, const QString &format)
 {
@@ -1974,7 +1977,15 @@ QString AppStateFacade::joinPath(
     const QString &directory,
     const QString &fileName) const
 {
-    return QDir(directory).filePath(fileName);
+    const auto base = nativeString(directory);
+    const auto name = nativeString(fileName);
+    const size_t length = explorer_facade_join_path(base, name, nullptr, 0);
+    if (length == std::numeric_limits<size_t>::max())
+        return {};
+    QString path(qsizetype(length), Qt::Uninitialized);
+    if (explorer_facade_join_path(base, name, reinterpret_cast<uint16_t *>(path.data()), length) != length)
+        return {};
+    return path;
 }
 
 QStringList AppStateFacade::selectedPathsInCurrentFolder() const

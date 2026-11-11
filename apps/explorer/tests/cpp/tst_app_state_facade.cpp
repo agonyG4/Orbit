@@ -51,6 +51,7 @@ private slots:
     void exposesCoreQmlContract();
     void locksPublicQmlContract();
     void facadePathsMatchQtPathJoining();
+    void pathHelpersMatchQt();
     void routesAndPersistsFolderPreparationMode();
     void exposesResolverAndDialogCompatibility();
     void writesPortalResultUsingConfiguredPaths();
@@ -132,6 +133,37 @@ struct FacadeFixture
     SelectionController selection {&model};
     PreviewController preview {&client, &model};
 };
+
+void AppStateFacadeTest::pathHelpersMatchQt()
+{
+    FacadeFixture fixture;
+    AppStateFacade facade(&fixture.navigation, &fixture.selection, &fixture.model);
+    QString invalid;
+    invalid.append(QChar(0xd800));
+    const QStringList bases {QString(), QStringLiteral("/"), QStringLiteral("//"),
+                             QStringLiteral("folder/"), QStringLiteral("folder///"),
+                             QStringLiteral("../a//b"), QStringLiteral(":/resource"), invalid};
+    const QStringList names {QString(), QStringLiteral("file"), QStringLiteral("/absolute"),
+                             QStringLiteral("../file"), QStringLiteral("a//b"),
+                             QStringLiteral(":/resource"), invalid};
+    for (const auto &base : bases)
+        for (const auto &name : names)
+            QCOMPARE(facade.joinPath(base, name), QDir(base).filePath(name));
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath(QStringLiteral("file"));
+    QFile file(filePath);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    const QString broken = directory.filePath(QStringLiteral("broken"));
+    QVERIFY(QFile::link(directory.filePath(QStringLiteral("missing")), broken));
+    const QStringList paths {QString(), directory.path(), filePath, broken,
+                             directory.filePath(QStringLiteral("missing")),
+                             QStringLiteral(":/missing"), invalid};
+    for (const auto &path : paths)
+        QCOMPARE(facade.pathExists(path), !path.isEmpty() && QFileInfo::exists(path));
+}
 
 void AppStateFacadeTest::writesPortalResultUsingConfiguredPaths()
 {

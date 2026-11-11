@@ -2,17 +2,65 @@
 use crate::directory_index_ffi::ExplorerDirectoryKey;
 
 fn qt_file_path(base: &[u16], name: &[u16]) -> Vec<u16> {
+    let slash = u16::from(b'/');
+    if name.first() == Some(&slash) || name.starts_with(&[u16::from(b':'), slash]) {
+        return name.to_vec();
+    }
     let mut path = Vec::with_capacity(base.len() + name.len() + 1);
     if base.is_empty() {
         path.push(u16::from(b'.'));
     } else {
         path.extend_from_slice(base);
     }
-    if base.is_empty() || base.last() != Some(&u16::from(b'/')) {
-        path.push(u16::from(b'/'));
+    if path.len() > 1 && path.last() == Some(&slash) {
+        path.pop();
+    }
+    if !name.is_empty() && path.last() != Some(&slash) {
+        path.push(slash);
     }
     path.extend_from_slice(name);
     path
+}
+
+/// # Safety
+/// Both input ranges must be readable and output must hold `capacity` units.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_join_path(
+    base: ExplorerDirectoryKey,
+    name: ExplorerDirectoryKey,
+    output: *mut u16,
+    capacity: usize,
+) -> usize {
+    let (Ok(base), Ok(name)) = (unsafe { base.units() }, unsafe { name.units() }) else {
+        return usize::MAX;
+    };
+    let path = qt_file_path(base, name);
+    if capacity >= path.len() && !output.is_null() && !path.is_empty() {
+        // SAFETY: the caller provides enough writable UTF-16 units.
+        unsafe { std::ptr::copy_nonoverlapping(path.as_ptr(), output, path.len()) };
+    }
+    path.len()
+}
+
+/// # Safety
+/// The input is readable, and the callback must not retain it or unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_path_exists(
+    path: ExplorerDirectoryKey,
+    qt_exists: Option<unsafe extern "C" fn(*mut std::ffi::c_void, ExplorerDirectoryKey) -> bool>,
+    context: *mut std::ffi::c_void,
+) -> bool {
+    let Ok(units) = (unsafe { path.units() }) else {
+        return false;
+    };
+    if units.is_empty() {
+        return false;
+    }
+    let decoded = String::from_utf16(units);
+    if units[0] == u16::from(b':') || units.contains(&0) || decoded.is_err() {
+        return qt_exists.is_some_and(|callback| unsafe { callback(context, path) });
+    }
+    decoded.is_ok_and(|path| std::fs::metadata(path).is_ok())
 }
 
 fn facade_path(
