@@ -31,6 +31,7 @@ private slots:
     void roundTripsQtNamedControlEscapes();
     void convertsQtBooleanStringsWithoutFallback();
     void readsIniListsAndCommentsWithoutFallback();
+    void fallsBackForEscapedQuotedList();
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
     void preservesFilePermissionsAndMatchesQtSymlinkBehavior();
@@ -48,12 +49,14 @@ void SettingsServiceTest::readsIniListsAndCommentsWithoutFallback()
     QVERIFY(directory.isValid());
     const QList<QByteArray> values {"a,b", "a, b, c", "a,", ",", "a,,b",
                                     "a;b", "a; comment", "false,true", "42,7",
-                                    "\"a,b\""};
+                                    "\"a,b\"", "\"a\",\"b\"", "a,\"b,c\"",
+                                    "\"a,b\",c", "\"a;b\",c", "\"a,b\"; comment"};
     for (qsizetype index = 0; index < values.size(); ++index) {
         const auto path = directory.filePath(QStringLiteral("list-%1.conf").arg(index));
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
-        const QByteArray numeric = values[index].contains(',') && !values[index].startsWith('"')
+        const QByteArray numeric = (values[index].contains(',') && !values[index].startsWith('"'))
+                || (index >= 10 && index <= 13)
             ? values[index] : QByteArrayLiteral("1");
         const auto contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + values[index]
             + QByteArrayLiteral("\nshowPreview=") + values[index]
@@ -72,6 +75,22 @@ void SettingsServiceTest::readsIniListsAndCommentsWithoutFallback()
         QCOMPARE(reference.value(QStringLiteral("Explorer/showPreview")).toBool(), actual.showPreview);
         QCOMPARE(reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble(), actual.zoomLevel);
     }
+}
+
+void SettingsServiceTest::fallsBackForEscapedQuotedList()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("escaped-list.conf"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray contents = "[Explorer]\ncurrentPath=\"a\\\"b\",c\n";
+    QCOMPARE(file.write(contents), contents.size());
+    file.close();
+    QVERIFY(!explorer_settings_ini_compatible(path.toUtf8().constData()));
+    QSettings reference(path, QSettings::IniFormat);
+    QCOMPARE(SettingsService(path).load().currentPath,
+             reference.value(QStringLiteral("Explorer/currentPath")).toString());
 }
 
 void SettingsServiceTest::convertsQtBooleanStringsWithoutFallback()

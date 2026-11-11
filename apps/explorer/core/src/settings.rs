@@ -475,28 +475,61 @@ fn parse_qt_unicode_unit(bytes: &[u8]) -> Option<u16> {
 
 fn decode_qt_string(raw: &str) -> Option<String> {
     let mut raw = raw.trim();
-    if !raw.starts_with('"') {
-        if let Some(index) = raw.find(';') {
-            let value = &raw[..index];
-            if value.contains(['\\', '"']) {
-                return None;
-            }
-            raw = value.trim_end();
-        }
-        if raw.contains(',') {
-            // A plain unquoted comma produces a QStringList. QVariant's
-            // string, bool and double conversions all yield empty/false/zero.
-            // Quoted or escaped list elements retain the Qt fallback.
-            if raw
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b" ,_./-".contains(&byte))
-            {
-                return Some(String::new());
-            }
-            return None;
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut quote_count = 0;
+    let mut list = false;
+    for (index, byte) in raw.bytes().enumerate() {
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+            quote_count += 1;
+        } else if !quoted && byte == b';' {
+            raw = raw[..index].trim_end();
+            break;
+        } else if !quoted && byte == b',' {
+            list = true;
         }
     }
+    if quoted || escaped {
+        return None;
+    }
+    if list {
+        // Only accept list elements whose Qt interpretation is unambiguous.
+        // QVariant converts a QStringList to an empty string, false or zero.
+        if raw.contains('\\') {
+            return None;
+        }
+        let mut in_quotes = false;
+        let mut start = 0;
+        for (index, byte) in raw.bytes().enumerate().chain([(raw.len(), b',')]) {
+            if byte == b'"' {
+                in_quotes = !in_quotes;
+            } else if byte == b',' && !in_quotes {
+                let part = raw[start..index].trim();
+                let part = if part.starts_with('"') && part.ends_with('"') && part.len() >= 2 {
+                    &part[1..part.len() - 1]
+                } else {
+                    part
+                };
+                if !part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b" ,;_./-".contains(&b))
+                {
+                    return None;
+                }
+                start = index + 1;
+            }
+        }
+        return Some(String::new());
+    }
     let quoted = raw.starts_with('"');
+    if quote_count != if quoted { 2 } else { 0 } {
+        return None;
+    }
     let raw = if quoted {
         if !raw.ends_with('"') || raw.len() < 2 {
             return None;
