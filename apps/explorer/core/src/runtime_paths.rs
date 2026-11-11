@@ -89,6 +89,36 @@ fn join(root: &[u16], relative: &str) -> Vec<u16> {
     path
 }
 
+fn normalize_runtime_path(base: &[u16], relative: Option<&str>, cwd: &[u16]) -> Vec<u16> {
+    let mut path = if let Some(relative) = relative {
+        if base.is_empty() {
+            units(relative)
+        } else {
+            join(base, relative)
+        }
+    } else {
+        base.to_vec()
+    };
+    if path
+        .iter()
+        .all(|unit| char::from_u32(u32::from(*unit)).is_some_and(char::is_whitespace))
+    {
+        return Vec::new();
+    }
+    if path.first() != Some(&u16::from(b'/')) {
+        let mut absolute = cwd.to_vec();
+        if !absolute.ends_with(&[u16::from(b'/')]) {
+            absolute.push(u16::from(b'/'));
+        }
+        absolute.extend(path);
+        path = absolute;
+    }
+    // QFileInfo converts paths through the platform encoding, replacing
+    // unpaired UTF-16 surrogates when constructing its absolute path.
+    let platform_path: Vec<u16> = String::from_utf16_lossy(&path).encode_utf16().collect();
+    crate::favorite_drag::normalize_path(&platform_path)
+}
+
 fn candidate(
     paths: &mut RuntimePaths,
     root: &[u16],
@@ -239,26 +269,16 @@ pub struct RuntimeView {
 }
 
 type Probe = unsafe extern "C" fn(*mut c_void, ExplorerDirectoryKey, u8) -> bool;
-type Normalize = unsafe extern "C" fn(
-    *mut c_void,
-    ExplorerDirectoryKey,
-    ExplorerDirectoryKey,
-    bool,
-) -> ExplorerDirectoryKey;
-
 /// # Safety
-/// Input ranges must be readable. Callbacks run synchronously, must not retain
-/// borrowed paths or unwind, and normalization must return a readable UTF-16
-/// range valid until the next callback.
+/// Input ranges must be readable. The callback runs synchronously and must not
+/// retain borrowed paths or unwind.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_runtime_resolve(
     input: *const RuntimeInput,
     probe: Option<Probe>,
-    normalize: Option<Normalize>,
     context: *mut c_void,
 ) -> *mut RuntimePaths {
-    let (Some(input), Some(probe), Some(normalize)) = (unsafe { input.as_ref() }, probe, normalize)
-    else {
+    let (Some(input), Some(probe)) = (unsafe { input.as_ref() }, probe) else {
         return ptr::null_mut();
     };
     let paths = unsafe {
@@ -272,24 +292,17 @@ pub unsafe extern "C" fn explorer_runtime_resolve(
     let (Ok(supplied), Ok(executable), Ok(development), Ok(home)) = paths else {
         return ptr::null_mut();
     };
+    let cwd = std::env::current_dir()
+        .ok()
+        .map(|path| units(&path.to_string_lossy()))
+        .unwrap_or_default();
     Box::into_raw(Box::new(prepare_and_resolve(
         input.explicit_set,
         supplied,
         executable,
         development,
         home,
-        |base, relative| {
-            let relative_units = units(relative.unwrap_or_default());
-            let normalized = unsafe {
-                normalize(
-                    context,
-                    view(base),
-                    view(&relative_units),
-                    relative.is_some(),
-                )
-            };
-            unsafe { normalized.units() }.unwrap_or_default().to_vec()
-        },
+        |base, relative| normalize_runtime_path(base, relative, &cwd),
         |path, kind| unsafe { probe(context, view(path), kind) },
     )))
 }

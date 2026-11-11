@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "runtime/explorer_runtime_paths.h"
+#include "runtime_paths_core.h"
 #include "backend/backend_json_bridge.h"
 #include "i18n_core.h"
 
@@ -160,6 +161,7 @@ class RuntimePathsTest final : public QObject
 private slots:
     void explicitRootWins();
     void explicitRootPreservesWhitespaceAndCleansSegments();
+    void rustNormalizesRuntimeRootsLikeQt();
     void explicitEmptyRootIsRejectedWithoutFallback();
     void invalidExplicitRootIsRejectedWithoutFallback();
     void invalidInstalledRootFallsThroughToDevelopment();
@@ -173,6 +175,30 @@ private slots:
     void loadsTranslationCatalogsWithFallback();
     void i18nDiscoveryMatchesQDirOrderingAndFiltering();
 };
+
+void RuntimePathsTest::rustNormalizesRuntimeRootsLikeQt()
+{
+    QString unpaired = QStringLiteral("/tmp/");
+    unpaired.append(QChar(0xd800));
+    unpaired.append(QStringLiteral("/./root"));
+    QString embeddedNul = QStringLiteral("/tmp/before");
+    embeddedNul.append(QChar(0));
+    embeddedNul.append(QStringLiteral("/after"));
+    const QStringList paths {QStringLiteral("relative/../runtime"),
+                             QStringLiteral("/tmp//folder/../runtime/"),
+                             QStringLiteral("  relative name  "), QStringLiteral("/../../tmp"),
+                             unpaired, embeddedNul};
+    const auto probe = [](void *, ExplorerDirectoryKey, uint8_t) { return true; };
+    for (const auto &path : paths) {
+        const ExplorerRuntimeInput input {true, {path.utf16(), size_t(path.size())}, {}, {}, {}};
+        auto *resolution = explorer_runtime_resolve(&input, probe, nullptr);
+        QVERIFY(resolution != nullptr);
+        const auto root = explorer_runtime_view(resolution).root;
+        const auto actual = QString::fromUtf16(root.data, qsizetype(root.len));
+        QCOMPARE(actual, QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
+        explorer_runtime_free(resolution);
+    }
+}
 
 void RuntimePathsTest::explicitRootPreservesWhitespaceAndCleansSegments()
 {

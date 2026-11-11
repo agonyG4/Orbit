@@ -14,7 +14,7 @@ pub struct FavoriteDrag {
     path: Option<Vec<u16>>,
 }
 
-fn normalize_path(path: &[u16]) -> Vec<u16> {
+pub(crate) fn normalize_path(path: &[u16]) -> Vec<u16> {
     const SLASH: u16 = b'/' as u16;
     const DOT: u16 = b'.' as u16;
     if path.first() != Some(&SLASH) {

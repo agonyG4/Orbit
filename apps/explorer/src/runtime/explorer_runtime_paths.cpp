@@ -1,6 +1,5 @@
 #include "runtime/explorer_runtime_paths.h"
 
-#include <QDir>
 #include <QFileInfo>
 
 #include <cstring>
@@ -10,13 +9,6 @@
 
 namespace Astrea::Explorer::Native::Runtime {
 namespace {
-
-QString absoluteCleanPath(const QString &path)
-{
-    if (path.trimmed().isEmpty())
-        return {};
-    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-}
 
 ExplorerDirectoryKey nativeString(const QString &value)
 {
@@ -47,15 +39,6 @@ bool probePath(void *, ExplorerDirectoryKey path, uint8_t kind)
     }
 }
 
-ExplorerDirectoryKey normalizePath(void *context, ExplorerDirectoryKey base,
-                                  ExplorerDirectoryKey relative, bool join)
-{
-    auto &storage = *static_cast<QString *>(context);
-    const QString path = qtString(base);
-    storage = absoluteCleanPath(join ? QDir(path).filePath(qtString(relative)) : path);
-    return nativeString(storage);
-}
-
 } // namespace
 
 ExplorerRuntimePaths ExplorerRuntimeResolver::resolve(
@@ -71,9 +54,8 @@ ExplorerRuntimePaths ExplorerRuntimeResolver::resolve(
         explicitSet, nativeString(supplied), nativeString(executableDirectory),
         nativeString(development), nativeString(homeDirectory),
     };
-    QString normalizedPath;
     const std::unique_ptr<ExplorerRuntimeResolution, decltype(&explorer_runtime_free)> resolution(
-        explorer_runtime_resolve(&input, probePath, normalizePath, &normalizedPath),
+        explorer_runtime_resolve(&input, probePath, nullptr),
         &explorer_runtime_free);
     if (!resolution)
         qFatal("Invalid Explorer runtime resolver input");

@@ -33,14 +33,10 @@ enum ExplorerRuntimeProbeKind {
     EXPLORER_RUNTIME_EXECUTABLE,
 };
 typedef bool (*ExplorerRuntimeProbe)(void *context, ExplorerDirectoryKey path, uint8_t kind);
-typedef ExplorerDirectoryKey (*ExplorerRuntimeNormalize)(void *context, ExplorerDirectoryKey base,
-                                                         ExplorerDirectoryKey relative, bool join);
-
-/* Callbacks borrow their inputs synchronously. The normalized view must remain
- * valid until the next callback. Result views borrow from the resolution. */
+/* The callback borrows its input synchronously. Result views borrow from the resolution. */
 ExplorerRuntimeResolution *explorer_runtime_resolve(const ExplorerRuntimeInput *input,
                                                      ExplorerRuntimeProbe probe,
-                                                     ExplorerRuntimeNormalize normalize, void *context);
+                                                     void *context);
 ExplorerRuntimeView explorer_runtime_view(const ExplorerRuntimeResolution *paths);
 ExplorerDirectoryKey explorer_runtime_list_item(const ExplorerRuntimeResolution *paths,
                                                 bool diagnostic, size_t index);
