@@ -29,6 +29,7 @@ private slots:
     void readsQtEscapedStringsAndQuotedDelimiters();
     void readsQtOctalHexAndControlEscapes();
     void roundTripsQtNamedControlEscapes();
+    void convertsQtBooleanStringsWithoutFallback();
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
     void preservesFilePermissionsAndMatchesQtSymlinkBehavior();
@@ -39,6 +40,27 @@ private slots:
     void matchesQtDoubleConversionForExtremeStrings();
     void fallsBackForNulAndUnpairedSurrogatePaths();
 };
+
+void SettingsServiceTest::convertsQtBooleanStringsWithoutFallback()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QByteArray> values {"true", "FALSE", "0", "1", "unusual", "no", "off",
+                                    "\" false \"", "\" 0 \"", "\"\"", "123",
+                                    QByteArrayLiteral("fal\xc5\xbf" "e")};
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("bool-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\nshowPreview=") + values[index] + '\n';
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+        const bool expected = QSettings(path, QSettings::IniFormat)
+                                  .value(QStringLiteral("Explorer/showPreview")).toBool();
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), values[index].constData());
+        QCOMPARE(SettingsService(path).load().showPreview, expected);
+    }
+}
 
 void SettingsServiceTest::roundTripsQtNamedControlEscapes()
 {

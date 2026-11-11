@@ -545,17 +545,7 @@ fn decode_qt_string(raw: &str) -> Option<String> {
 
 fn qt_to_bool(raw: &str) -> Option<bool> {
     let value = decode_qt_string(raw)?;
-    if value != value.trim() {
-        return None;
-    }
-    let value = value.to_ascii_lowercase();
-    match value.as_str() {
-        "true" | "1" => Some(true),
-        "false" | "0" | "" => Some(false),
-        // QVariant's QString-to-bool conversion has edge cases beyond this
-        // portable subset; let QSettings handle values outside it.
-        _ => None,
-    }
+    Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
 }
 
 fn qt_to_double(raw: &str) -> Option<f64> {
