@@ -3,12 +3,15 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QScopeGuard>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QtTest>
 
 #include "services/launch_service.h"
 #include "launch_policy_core.h"
+#include "backend/backend_protocol_bridge.h"
 
 using namespace Astrea::Explorer::Native::Services;
 
@@ -26,7 +29,58 @@ private slots:
     void rejectsEmptyLaunchPaths();
     void rejectsMissingAbsoluteLauncherAtLaunchTime();
     void checksAbsoluteLauncherLikeQt();
+    void wallpaperExecutableSearchMatchesQt();
 };
+
+void LaunchServiceTest::wallpaperExecutableSearchMatchesQt()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const auto first = fixture.filePath(QStringLiteral("first"));
+    const auto second = fixture.filePath(QStringLiteral("second"));
+    QVERIFY(QDir().mkpath(first));
+    QVERIFY(QDir().mkpath(second));
+    const auto create = [](const QString &path) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) return false;
+        file.close();
+        return file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    };
+    const QString awww = QDir(first).filePath(QStringLiteral("awww"));
+    const QString swww = QDir(second).filePath(QStringLiteral("swww"));
+    QVERIFY(create(awww));
+    QVERIFY(create(swww));
+    const bool wasSet = qEnvironmentVariableIsSet("PATH");
+    const QByteArray previous = qgetenv("PATH");
+    const auto restore = qScopeGuard([&] { if (wasSet) qputenv("PATH", previous); else qunsetenv("PATH"); });
+    const auto check = [] {
+        QString expected = QStandardPaths::findExecutable(QStringLiteral("awww"));
+        if (expected.isEmpty()) expected = QStandardPaths::findExecutable(QStringLiteral("swww"));
+        const std::unique_ptr<ExplorerBackendBuffer, decltype(&explorer_backend_buffer_free)> result(
+            explorer_wallpaper_resolve_program(), &explorer_backend_buffer_free);
+        QVERIFY(result != nullptr);
+        QCOMPARE(Astrea::Explorer::Native::Backend::ProtocolBridge::string(
+                     explorer_backend_buffer_view(result.get())), expected);
+    };
+    qputenv("PATH", (second + QLatin1Char(':') + first).toUtf8());
+    check();
+    QVERIFY(QFile::setPermissions(awww, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+    check();
+    QVERIFY(QFile::remove(awww));
+    qputenv("PATH", (QStringLiteral(":") + QDir::current().relativeFilePath(second) + QStringLiteral("::")).toUtf8());
+    check();
+    qputenv("PATH", (first + QStringLiteral("/../second/./")).toUtf8());
+    check();
+    const auto real = fixture.filePath(QStringLiteral("real"));
+    QVERIFY(QDir().mkpath(real + QStringLiteral("/nested")));
+    QVERIFY(create(real + QStringLiteral("/awww")));
+    const auto link = QDir(first).filePath(QStringLiteral("indirect"));
+    QVERIFY(QFile::link(real + QStringLiteral("/nested"), link));
+    qputenv("PATH", (link + QStringLiteral("/..")).toUtf8());
+    check();
+    qputenv("PATH", QByteArray());
+    check();
+}
 
 void LaunchServiceTest::checksAbsoluteLauncherLikeQt()
 {

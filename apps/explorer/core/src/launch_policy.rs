@@ -124,15 +124,38 @@ pub unsafe extern "C" fn explorer_launch_item(path: ExplorerCoreString, director
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn explorer_wallpaper_provider(awww: bool, swww: bool) -> u8 {
-    if awww {
-        1
-    } else if swww {
-        2
-    } else {
-        0
+fn wallpaper_program() -> String {
+    let paths = std::env::var_os("PATH")
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let current = std::env::current_dir().unwrap_or_default();
+    for program in ["awww", "swww"] {
+        for directory in paths.split(':').filter(|entry| !entry.is_empty()) {
+            let candidate = std::path::Path::new(directory).join(program);
+            let absolute = if candidate.is_absolute() {
+                candidate
+            } else {
+                current.join(candidate)
+            };
+            let path = crate::mime_apps::clean_path(&absolute.to_string_lossy());
+            if std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file())
+                && crate::runtime_paths::access_path(&path, libc::X_OK)
+            {
+                return path;
+            }
+        }
     }
+    String::new()
+}
+
+/// Returns an owned buffer, released using `explorer_backend_buffer_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_wallpaper_resolve_program() -> *mut crate::backend_protocol::Buffer {
+    std::panic::catch_unwind(|| crate::backend_protocol::Buffer(wallpaper_program().into_bytes()))
+        .ok()
+        .map_or(std::ptr::null_mut(), |buffer| {
+            Box::into_raw(Box::new(buffer))
+        })
 }
 
 #[unsafe(no_mangle)]

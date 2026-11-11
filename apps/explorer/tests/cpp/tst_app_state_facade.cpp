@@ -56,6 +56,7 @@ private slots:
     void writesPortalResultUsingConfiguredPaths();
     void projectsAppImageInstallLifecycle();
     void projectsSynchronousWallpaperFailure();
+    void wallpaperUsesAvailableExecutable();
     void matchesDialogWildcardsLikeQt();
     void propagatesNavigationAndBackendFailure();
     void preservesSelectionAcrossModelRefresh();
@@ -236,6 +237,37 @@ void AppStateFacadeTest::projectsAppImageInstallLifecycle()
     fixture.client.completeUtility(1, result);
     QTRY_VERIFY(!facade.appImageInstallRunning());
     QCOMPARE(changed.count(), 2);
+}
+
+void AppStateFacadeTest::wallpaperUsesAvailableExecutable()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto first = directory.filePath(QStringLiteral("awww"));
+    const auto second = directory.filePath(QStringLiteral("swww"));
+    const auto create = [](const QString &path, const QByteArray &content) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(content) != content.size()) return false;
+        file.close();
+        return file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    };
+    QVERIFY(create(first, "#!/bin/sh\n[ \"$1\" = img ] && [ \"$2\" = /tmp/example.png ]\n"));
+    QVERIFY(create(second, "#!/bin/sh\nexit 7\n"));
+    const bool wasSet = qEnvironmentVariableIsSet("PATH");
+    const auto previous = qgetenv("PATH");
+    const auto restore = qScopeGuard([&] { if (wasSet) qputenv("PATH", previous); else qunsetenv("PATH"); });
+    qputenv("PATH", directory.path().toUtf8());
+    WallpaperService service;
+    QSignalSpy finished(&service, &WallpaperService::finished);
+    const auto firstId = service.apply(QStringLiteral("/tmp/example.png"));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(0).toULongLong(), firstId);
+    QCOMPARE(finished.at(0).at(1).toBool(), true);
+    QVERIFY(QFile::remove(first));
+    const auto secondId = service.apply(QStringLiteral("/tmp/example.png"));
+    QTRY_COMPARE(finished.size(), 2);
+    QCOMPARE(finished.at(1).at(0).toULongLong(), secondId);
+    QCOMPARE(finished.at(1).at(1).toBool(), false);
 }
 
 void AppStateFacadeTest::projectsSynchronousWallpaperFailure()

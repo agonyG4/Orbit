@@ -12,15 +12,11 @@ enum ExplorerLaunchKind {
     EXPLORER_LAUNCH_WINDOWS,
     EXPLORER_LAUNCH_DESKTOP_TARGETS,
 };
-enum ExplorerWallpaperProvider {
-    EXPLORER_WALLPAPER_NONE,
-    EXPLORER_WALLPAPER_AWWW,
-    EXPLORER_WALLPAPER_SWWW,
-};
 ExplorerBackendArguments *explorer_launch_arguments(uint8_t kind, ExplorerCoreString path,
                                                    ExplorerCoreStringList files, ExplorerCoreStringList urls);
 uint8_t explorer_launch_item(ExplorerCoreString path, bool directory);
-uint8_t explorer_wallpaper_provider(bool awww, bool swww);
+/* Owned buffer containing the selected executable path, or an empty string. */
+ExplorerBackendBuffer *explorer_wallpaper_resolve_program(void);
 ExplorerCoreString explorer_wallpaper_subcommand(void);
 bool explorer_wallpaper_exit(bool normal, int32_t code);
 typedef struct ExplorerWallpaperRequests ExplorerWallpaperRequests;

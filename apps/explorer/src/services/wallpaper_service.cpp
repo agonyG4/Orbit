@@ -1,6 +1,6 @@
 #include "services/wallpaper_service.h"
 
-#include <QStandardPaths>
+#include <memory>
 #include <utility>
 
 #include "launch_policy_core.h"
@@ -24,11 +24,11 @@ WallpaperService::~WallpaperService()
 quint64 WallpaperService::apply(const QString &path)
 {
     const quint64 requestId = explorer_wallpaper_request_begin(m_requests);
-    const QString awww = QStandardPaths::findExecutable(QStringLiteral("awww"));
-    const QString swww = awww.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("swww")) : QString();
-    const auto provider = explorer_wallpaper_provider(!awww.isEmpty(), !swww.isEmpty());
-    const QString &resolved = provider == EXPLORER_WALLPAPER_AWWW ? awww : swww;
-    if (provider == EXPLORER_WALLPAPER_NONE) {
+    const std::unique_ptr<ExplorerBackendBuffer, decltype(&explorer_backend_buffer_free)> program(
+        explorer_wallpaper_resolve_program(), &explorer_backend_buffer_free);
+    const QString resolved = program
+        ? Backend::ProtocolBridge::string(explorer_backend_buffer_view(program.get())) : QString();
+    if (resolved.isEmpty()) {
         explorer_wallpaper_request_terminal(m_requests, requestId, false, 0, false);
         emit finished(requestId, false, Backend::ProtocolBridge::string(explorer_wallpaper_unavailable_error()));
         return requestId;
