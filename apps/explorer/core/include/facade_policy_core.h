@@ -9,6 +9,11 @@ extern "C" {
  * next mutation or free. Input strings borrow readable ranges for the call. */
 typedef struct ExplorerFacadeMetrics ExplorerFacadeMetrics;
 typedef struct ExplorerFacadeActions ExplorerFacadeActions;
+typedef struct ExplorerFacadeModelRevision ExplorerFacadeModelRevision;
+ExplorerFacadeModelRevision *explorer_facade_model_revision_new(void);
+void explorer_facade_model_revision_free(ExplorerFacadeModelRevision *state);
+int32_t explorer_facade_model_revision_advance(ExplorerFacadeModelRevision *state);
+int32_t explorer_facade_model_revision_value(const ExplorerFacadeModelRevision *state);
 enum ExplorerFacadeAction { EXPLORER_FACADE_APPIMAGE, EXPLORER_FACADE_WALLPAPER };
 ExplorerFacadeActions *explorer_facade_actions_new(void);
 void explorer_facade_actions_free(ExplorerFacadeActions *state);

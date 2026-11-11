@@ -736,7 +736,8 @@ int AppStateFacade::lastSelectedIndex() const
 
 int AppStateFacade::fileModelRevision() const
 {
-    return m_fileModelRevision;
+    // Reading the value must not advance it; keep a separate view in Rust.
+    return explorer_facade_model_revision_value(m_fileModelRevision.get());
 }
 
 bool AppStateFacade::fileModelFilling() const
@@ -2272,7 +2273,7 @@ void AppStateFacade::handleSelection(
 
 void AppStateFacade::handleModelChanged()
 {
-    ++m_fileModelRevision;
+    explorer_facade_model_revision_advance(m_fileModelRevision.get());
     emit fileModelRevisionChanged();
 }
 

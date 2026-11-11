@@ -1215,6 +1215,7 @@ void AppStateFacadeTest::delegatesQmlModelMutationsToNativeBoundary()
     second.insert(QStringLiteral("fileKind"), QStringLiteral("TXT"));
 
     QSignalSpy revisionSpy(&facade, &AppStateFacade::fileModelRevisionChanged);
+    QCOMPARE(facade.fileModelRevision(), 0);
     QVERIFY(facade.replaceFileModel({first, second}));
     QCOMPARE(fixture.model.count(), 2);
     facade.selectByName(QStringLiteral("second.txt"));
@@ -1227,6 +1228,7 @@ void AppStateFacadeTest::delegatesQmlModelMutationsToNativeBoundary()
         fixture.model.data(fixture.model.index(0, 0), DirectoryModel::FileKindRole).toString(),
         QStringLiteral("IMAGE"));
     QVERIFY(revisionSpy.count() >= 2);
+    QCOMPARE(facade.fileModelRevision(), revisionSpy.count());
 
     QCOMPARE(
         facade.removePathsFromFileModel({QStringLiteral("/fixture/second.txt")}),

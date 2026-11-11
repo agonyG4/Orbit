@@ -255,6 +255,48 @@ pub struct Counts {
 }
 
 #[derive(Default)]
+pub struct ModelRevision(i32);
+
+impl ModelRevision {
+    fn advance(&mut self) -> i32 {
+        self.0 = self.0.wrapping_add(1);
+        self.0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_facade_model_revision_new() -> *mut ModelRevision {
+    Box::into_raw(Box::default())
+}
+
+/// # Safety
+/// State is null or a live allocation consumed exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_model_revision_free(state: *mut ModelRevision) {
+    if !state.is_null() {
+        drop(unsafe { Box::from_raw(state) });
+    }
+}
+
+/// # Safety
+/// State is live and exclusively accessed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_model_revision_advance(
+    state: &mut ModelRevision,
+) -> i32 {
+    state.advance()
+}
+
+/// # Safety
+/// State is live and shared without concurrent mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_model_revision_value(
+    state: &ModelRevision,
+) -> i32 {
+    state.0
+}
+
+#[derive(Default)]
 pub struct Metrics {
     epoch: u64,
     awaiting_start: bool,
@@ -597,6 +639,16 @@ pub extern "C" fn explorer_facade_drop_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_revision_advances_only_when_requested_and_wraps_like_an_int_counter() {
+        let mut revision = ModelRevision::default();
+        assert_eq!(revision.0, 0);
+        assert_eq!(revision.advance(), 1);
+        assert_eq!(revision.advance(), 2);
+        revision.0 = i32::MAX;
+        assert_eq!(revision.advance(), i32::MIN);
+    }
 
     #[test]
     fn facade_paths_match_qt_file_path_joining_and_xdg_fallback() {

@@ -637,7 +637,8 @@ private:
     Services::IconThemeService *m_iconThemeService = nullptr;
     QString m_openWithPath;
     Runtime::ExplorerRuntimePaths m_runtimePaths;
-    int m_fileModelRevision = 0;
+    std::unique_ptr<ExplorerFacadeModelRevision, decltype(&explorer_facade_model_revision_free)> m_fileModelRevision{
+        explorer_facade_model_revision_new(), &explorer_facade_model_revision_free};
     bool m_dialogActive = false;
     QString m_dialogMode {QStringLiteral("browse")};
     QStringList m_dialogFilePatterns;
