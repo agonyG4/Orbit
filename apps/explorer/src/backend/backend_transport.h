@@ -6,6 +6,8 @@
 
 #include "backend/backend_types.h"
 
+struct ExplorerBackendRequestIdAllocator;
+
 namespace Astrea::Explorer::Native::Backend {
 
 class BackendTransport : public QObject
@@ -46,7 +48,7 @@ protected:
         const BackendTransportError &error);
 
 private:
-    BackendRequestId m_nextRequestId = 1;
+    ExplorerBackendRequestIdAllocator *m_requestIdAllocator = nullptr;
 };
 
 } // namespace Astrea::Explorer::Native::Backend

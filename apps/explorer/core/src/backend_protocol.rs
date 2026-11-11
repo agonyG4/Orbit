@@ -98,6 +98,28 @@ pub struct RequestLifecycle {
     waiting: VecDeque<u64>,
 }
 
+/// Per-transport request IDs shared by the Qt process transports.
+pub struct RequestIdAllocator {
+    next: u64,
+}
+
+impl Default for RequestIdAllocator {
+    fn default() -> Self {
+        Self { next: 1 }
+    }
+}
+
+impl RequestIdAllocator {
+    fn allocate(&mut self) -> u64 {
+        let id = self.next;
+        self.next = self.next.wrapping_add(1);
+        if self.next == 0 {
+            self.next = 1;
+        }
+        id
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LifecycleState {
     Queued,
@@ -275,6 +297,23 @@ impl RequestLifecycle {
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_backend_lifecycle_new() -> *mut RequestLifecycle {
     Box::into_raw(Box::new(RequestLifecycle::default()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_backend_request_id_allocator_new() -> *mut RequestIdAllocator {
+    Box::into_raw(Box::new(RequestIdAllocator::default()))
+}
+
+/// # Safety
+/// Allocator is live and exclusively accessed by its owning Qt thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_backend_request_id_allocate(
+    allocator: *mut RequestIdAllocator,
+) -> u64 {
+    if allocator.is_null() {
+        return 0;
+    }
+    unsafe { &mut *allocator }.allocate()
 }
 
 /// # Safety
@@ -625,6 +664,10 @@ free!(explorer_backend_frame_free, Frame);
 free!(explorer_backend_buffer_free, Buffer);
 free!(explorer_backend_arguments_free, Arguments);
 free!(explorer_backend_lifecycle_free, RequestLifecycle);
+free!(
+    explorer_backend_request_id_allocator_free,
+    RequestIdAllocator
+);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_backend_worker_new() -> *mut Worker {
@@ -881,6 +924,17 @@ mod tests {
             explorer_backend_process_outcome(false, 0),
             ProcessOutcome::Crashed
         ));
+    }
+
+    #[test]
+    fn request_id_allocator_starts_at_one_and_wraps_without_zero() {
+        let mut allocator = RequestIdAllocator::default();
+        assert_eq!(allocator.allocate(), 1);
+        assert_eq!(allocator.allocate(), 2);
+
+        allocator.next = u64::MAX;
+        assert_eq!(allocator.allocate(), u64::MAX);
+        assert_eq!(allocator.allocate(), 1);
     }
 
     #[test]

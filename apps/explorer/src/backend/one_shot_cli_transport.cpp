@@ -21,19 +21,18 @@ BackendTransportError terminalError(ExplorerBackendTerminalCause cause)
 
 BackendTransport::BackendTransport(QObject *parent)
     : QObject(parent)
+    , m_requestIdAllocator(explorer_backend_request_id_allocator_new())
 {
 }
 
-BackendTransport::~BackendTransport() = default;
+BackendTransport::~BackendTransport()
+{
+    explorer_backend_request_id_allocator_free(m_requestIdAllocator);
+}
 
 BackendRequestId BackendTransport::allocateRequestId()
 {
-    const BackendRequestId requestId = m_nextRequestId;
-    ++m_nextRequestId;
-    if (m_nextRequestId == 0) {
-        m_nextRequestId = 1;
-    }
-    return requestId;
+    return explorer_backend_request_id_allocate(m_requestIdAllocator);
 }
 
 void BackendTransport::emitCompleted(BackendRequestId requestId, const QByteArray &payload)

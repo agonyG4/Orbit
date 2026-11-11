@@ -72,6 +72,10 @@ void explorer_backend_arguments_free(ExplorerBackendArguments *args);
 /* Request lifecycle policy shared by Qt process transports. Call from the
  * owning Qt thread; state is opaque and each operation is serialized. */
 typedef struct ExplorerBackendLifecycle ExplorerBackendLifecycle;
+typedef struct ExplorerBackendRequestIdAllocator ExplorerBackendRequestIdAllocator;
+ExplorerBackendRequestIdAllocator *explorer_backend_request_id_allocator_new(void);
+uint64_t explorer_backend_request_id_allocate(ExplorerBackendRequestIdAllocator *allocator);
+void explorer_backend_request_id_allocator_free(ExplorerBackendRequestIdAllocator *allocator);
 enum ExplorerBackendProcessOutcome {
     EXPLORER_BACKEND_PROCESS_SUCCESS = 0,
     EXPLORER_BACKEND_PROCESS_CRASHED = 1,
