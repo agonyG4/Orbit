@@ -34,6 +34,7 @@ class ThumbnailPreparationControllerTest : public QObject
     void filesystemScanMatchesQtIteratorAtVisitLimit();
     void filesystemScanMatchesQtForHiddenLinksAndUnreadableEntries();
     void filesystemScanMatchesQtForReadPermissions();
+    void folderChecksMatchQt();
     void filesystemScanMatchesQtForPreEpochTimestamps();
     void filesystemScanMatchesQtForMissingRoot();
     void resolvesDeviceFromPath();
@@ -148,6 +149,43 @@ static void touch(const QString &path)
     QVERIFY(f.open(QIODevice::WriteOnly));
     f.write("fixture");
 }
+
+void ThumbnailPreparationControllerTest::folderChecksMatchQt()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString folder = dir.filePath(QStringLiteral("folder"));
+    QVERIFY(QDir().mkdir(folder));
+    const QString link = dir.filePath(QStringLiteral("folder-link"));
+    QVERIFY(QFile::link(folder, link));
+    const QString file = dir.filePath(QStringLiteral("file"));
+    touch(file);
+    QVERIFY(QDir().mkdir(dir.filePath(QStringLiteral("\uFFFD"))));
+    QString unpaired = dir.path() + QLatin1Char('/');
+    unpaired.append(QChar(0xd800));
+    const QStringList paths {folder, folder + QLatin1Char('/'), link, link + QLatin1Char('/'),
+                             file, dir.filePath(QStringLiteral("missing")), QStringLiteral("."),
+                             QStringLiteral(":/missing"), unpaired};
+    const auto storage = [](void *context, int32_t fact) {
+        const auto &path = *static_cast<const QString *>(context);
+        if (fact == ExplorerThumbnailFolderStorage) return true;
+        if (!path.startsWith(QLatin1Char(':'))) return false;
+        if (fact == ExplorerThumbnailFolderDirectory) return QFileInfo(path).isDir();
+        if (fact == ExplorerThumbnailFolderSymlink) return QFileInfo(path).isSymLink();
+        return QDir::isAbsolutePath(path);
+    };
+    for (const auto &path : paths) {
+        const QFileInfo info(path);
+        const bool directory = info.isDir() && !info.isSymLink();
+        const ExplorerDirectoryKey key{path.utf16(), size_t(path.size())};
+        QCOMPARE(explorer_thumbnail_folder_observation_eligible(true, key, const_cast<QString *>(&path), storage),
+                 QDir::isAbsolutePath(path) && directory);
+        QCOMPARE(explorer_thumbnail_folder_mode_request(ProtocolBridge::bytes(QByteArrayLiteral("always")), key,
+                                                       const_cast<QString *>(&path), storage),
+                 directory ? 1 : -1);
+    }
+}
+
 static ThumbnailPreparationOptions fastOptions()
 {
     return {40, 30, 300, 30};

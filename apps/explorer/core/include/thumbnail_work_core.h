@@ -87,9 +87,9 @@ typedef enum ExplorerThumbnailFolderFact {
     ExplorerThumbnailFolderStorage = 3
 } ExplorerThumbnailFolderFact;
 typedef bool (*ExplorerThumbnailFolderFactCallback)(void *context, int32_t fact);
-bool explorer_thumbnail_folder_observation_eligible(bool eligible, void *context,
+bool explorer_thumbnail_folder_observation_eligible(bool eligible, ExplorerDirectoryKey path, void *context,
                                                     ExplorerThumbnailFolderFactCallback fact);
-int32_t explorer_thumbnail_folder_mode_request(ExplorerCoreString mode, void *context,
+int32_t explorer_thumbnail_folder_mode_request(ExplorerCoreString mode, ExplorerDirectoryKey path, void *context,
                                                ExplorerThumbnailFolderFactCallback fact);
 ExplorerCoreString explorer_thumbnail_folder_mode_label(int32_t mode);
 uint16_t explorer_thumbnail_tier(ExplorerCoreString tier);

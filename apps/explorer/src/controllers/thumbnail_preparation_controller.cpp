@@ -56,8 +56,6 @@ extern "C" bool folderFact(void *opaque, int32_t fact)
     auto &facts = *static_cast<FolderFacts *>(opaque);
     switch (fact)
     {
-    case ExplorerThumbnailFolderAbsolute:
-        return QDir::isAbsolutePath(facts.path);
     case ExplorerThumbnailFolderDirectory:
         return facts.fileInfo().isDir();
     case ExplorerThumbnailFolderSymlink:
@@ -168,7 +166,7 @@ void ThumbnailPreparationController::observeFolder(const QString &path, bool eli
     noteActivity();
     QString canonical;
     FolderFacts facts{path};
-    if (explorer_thumbnail_folder_observation_eligible(eligible, &facts, folderFact))
+    if (explorer_thumbnail_folder_observation_eligible(eligible, pathKey(path), &facts, folderFact))
         canonical = facts.fileInfo().canonicalFilePath();
     const auto delay = explorer_thumbnail_folders_observe(
         m_folders.get(), pathKey(canonical), m_options.visitDwellMs);
@@ -183,7 +181,7 @@ bool ThumbnailPreparationController::setFolderMode(const QString &path, const QS
     const auto modeBytes = mode.toUtf8();
     FolderFacts facts{path};
     const auto parsed = explorer_thumbnail_folder_mode_request(
-        bytes(modeBytes), &facts, folderFact);
+        bytes(modeBytes), pathKey(path), &facts, folderFact);
     if (parsed < 0)
     {
         return false;

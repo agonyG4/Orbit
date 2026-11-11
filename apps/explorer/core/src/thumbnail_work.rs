@@ -1039,36 +1039,62 @@ fn folder_mode_request(mode: &[u8], fact: &mut impl FnMut(FolderFact) -> bool) -
 }
 
 unsafe fn folder_fact_callback(
+    path: &[u16],
     context: *mut std::ffi::c_void,
     callback: Option<unsafe extern "C" fn(*mut std::ffi::c_void, i32) -> bool>,
-) -> impl FnMut(FolderFact) -> bool {
-    move |fact| callback.is_some_and(|callback| unsafe { callback(context, fact as i32) })
+) -> impl FnMut(FolderFact) -> bool + '_ {
+    let name = String::from_utf16_lossy(path);
+    move |fact| {
+        if fact == FolderFact::Absolute {
+            return crate::runtime_paths::is_qt_absolute_path(path);
+        }
+        if fact == FolderFact::Storage || path.first() == Some(&u16::from(b':')) {
+            return callback.is_some_and(|callback| unsafe { callback(context, fact as i32) });
+        }
+        match fact {
+            FolderFact::Directory => std::fs::metadata(&name).is_ok_and(|info| info.is_dir()),
+            FolderFact::Symlink => {
+                std::fs::symlink_metadata(&name).is_ok_and(|info| info.file_type().is_symlink())
+            }
+            _ => false,
+        }
+    }
 }
 
+/// # Safety
+/// The path and synchronous callback context must remain readable during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_thumbnail_folder_observation_eligible(
     eligible: bool,
+    path: ExplorerDirectoryKey,
     context: *mut std::ffi::c_void,
     callback: Option<unsafe extern "C" fn(*mut std::ffi::c_void, i32) -> bool>,
 ) -> bool {
+    let Ok(path) = (unsafe { path.units() }) else {
+        return false;
+    };
     folder_observation_eligible(
-        &mut unsafe { folder_fact_callback(context, callback) },
+        &mut unsafe { folder_fact_callback(path, context, callback) },
         eligible,
     )
 }
 
 /// # Safety
-/// Mode must be a readable UTF-8 byte range.
+/// Mode and path must be readable, and the callback context must remain live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_thumbnail_folder_mode_request(
     mode: ExplorerCoreString,
+    path: ExplorerDirectoryKey,
     context: *mut std::ffi::c_void,
     callback: Option<unsafe extern "C" fn(*mut std::ffi::c_void, i32) -> bool>,
 ) -> i32 {
+    let Ok(path) = (unsafe { path.units() }) else {
+        return -1;
+    };
     unsafe { array(mode.data, mode.len) }
         .and_then(|mode| {
             folder_mode_request(mode, &mut unsafe {
-                folder_fact_callback(context, callback)
+                folder_fact_callback(path, context, callback)
             })
         })
         .map_or(-1, i32::from)
