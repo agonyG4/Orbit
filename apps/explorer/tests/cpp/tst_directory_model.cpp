@@ -20,6 +20,7 @@ private slots:
     void updatesOnlyMatchingPreview();
     void updatesMetadataWithoutResettingUnrelatedEntries();
     void metadataPatchKeepsQtConversionPresenceAndRoleOrder();
+    void variantListConversionMatchesLegacyPolicy();
     void emitsSingleContentChangedForMetadataBatch();
     void exposesVisualMetadataRolesAndPartialUpdates();
     void removesPathsWithStableRowsAndGenerationChecks();
@@ -54,6 +55,70 @@ DirectoryEntry makeEntry(
     entry.fileRemote = true;
     entry.fileMetadataLimited = true;
     entry.fileFilesystem = QStringLiteral("fuse.test");
+    return entry;
+}
+
+DirectoryEntry legacyVariantEntry(const QVariantMap &item)
+{
+    DirectoryEntry entry;
+    entry.fileName = item.value(QStringLiteral("fileName")).toString();
+    entry.filePath = item.value(QStringLiteral("filePath")).toString();
+    const auto variantUrl = [](const QVariant &value) {
+        if (value.canConvert<QUrl>()) {
+            const QUrl url = value.toUrl();
+            if (url.isValid() && !url.isEmpty()) return url;
+        }
+        return QUrl(value.toString());
+    };
+    const auto variantDateTime = [](const QVariant &value) {
+        if (value.canConvert<QDateTime>()) {
+            const QDateTime dateTime = value.toDateTime();
+            if (dateTime.isValid()) return dateTime;
+        }
+        bool ok = false;
+        const qint64 milliseconds = value.toLongLong(&ok);
+        if (ok && milliseconds > 0) return QDateTime::fromMSecsSinceEpoch(milliseconds);
+        return QDateTime::fromString(value.toString(), Qt::ISODate);
+    };
+    const auto variantStringList = [](const QVariant &value) {
+        if (value.canConvert<QStringList>()) return value.toStringList();
+        QStringList result;
+        for (const QVariant &part : value.toList())
+            if (part.metaType().id() == QMetaType::QString) result.append(part.toString());
+        return result;
+    };
+    entry.fileUrl = item.contains(QStringLiteral("fileUrl"))
+        ? variantUrl(item.value(QStringLiteral("fileUrl"))) : QUrl::fromLocalFile(entry.filePath);
+    entry.fileIsDir = item.value(QStringLiteral("fileIsDir")).toBool();
+    entry.fileExecutable = item.value(QStringLiteral("fileExecutable")).toBool();
+    entry.fileHidden = item.value(QStringLiteral("fileHidden")).toBool();
+    entry.fileSize = item.value(QStringLiteral("fileSize")).toLongLong();
+    entry.fileModified = variantDateTime(item.value(QStringLiteral("fileModified")));
+    entry.fileKind = item.value(QStringLiteral("fileKind")).toString();
+    entry.filePreviewUrl = variantUrl(item.value(QStringLiteral("filePreviewUrl")));
+    entry.filePreviewTier = item.value(QStringLiteral("filePreviewTier")).toString();
+    entry.fileRemote = item.value(QStringLiteral("fileRemote")).toBool();
+    entry.fileMetadataLimited = item.value(QStringLiteral("fileMetadataLimited")).toBool();
+    entry.fileFilesystem = item.value(QStringLiteral("fileFilesystem")).toString();
+    entry.lastAccessed = item.value(QStringLiteral("lastAccessed")).toLongLong();
+    entry.recentSource = item.value(QStringLiteral("recentSource")).toString();
+    entry.fileIconName = item.value(QStringLiteral("fileIconName")).toString();
+    entry.fileIconNames = variantStringList(item.value(QStringLiteral("fileIconNames")));
+    entry.fileIconFileUrl = item.contains(QStringLiteral("fileIconFileUrl"))
+        ? variantUrl(item.value(QStringLiteral("fileIconFileUrl"))) : QUrl();
+    entry.fileIconFileVersion = item.value(QStringLiteral("fileIconFileVersion")).toString();
+    entry.fileEmblemNames = variantStringList(item.value(QStringLiteral("fileEmblemNames")));
+    entry.fileIconMetadataReady = item.value(QStringLiteral("fileIconMetadataReady")).toBool();
+    entry.fileIsSymlink = item.value(QStringLiteral("fileIsSymlink")).toBool();
+    entry.fileSymlinkBroken = item.value(QStringLiteral("fileSymlinkBroken")).toBool();
+    entry.trashItemId = item.value(QStringLiteral("trashItemId")).toString();
+    entry.trashInfoPath = item.value(QStringLiteral("trashInfoPath")).toString();
+    entry.trashLocationId = item.value(QStringLiteral("trashLocationId")).toString();
+    entry.trashOriginalPath = item.value(QStringLiteral("trashOriginalPath")).toString();
+    entry.trashDeletionDate = variantDateTime(item.value(QStringLiteral("trashDeletionDate")));
+    entry.trashMountTopdir = item.value(QStringLiteral("trashMountTopdir")).toString();
+    entry.trashAvailable = item.value(QStringLiteral("trashAvailable")).toBool();
+    entry.trashOrphanState = item.value(QStringLiteral("trashOrphanState")).toString();
     return entry;
 }
 
@@ -316,6 +381,88 @@ void DirectoryModelTest::metadataPatchKeepsQtConversionPresenceAndRoleOrder()
     QCOMPARE(model.updateMetadata({update}, 3), 0);
     QCOMPARE(changedSpy.count(), 0);
     QCOMPARE(contentSpy.count(), 0);
+}
+
+void DirectoryModelTest::variantListConversionMatchesLegacyPolicy()
+{
+    QVariantMap complete;
+    complete.insert(QStringLiteral("fileName"), QStringLiteral("sample.txt"));
+    complete.insert(QStringLiteral("filePath"), QStringLiteral("/tmp/sample.txt"));
+    complete.insert(QStringLiteral("fileUrl"), QUrl(QStringLiteral("https://example.test/sample")));
+    complete.insert(QStringLiteral("fileIsDir"), true);
+    complete.insert(QStringLiteral("fileExecutable"), 1);
+    complete.insert(QStringLiteral("fileHidden"), true);
+    complete.insert(QStringLiteral("fileSize"), QStringLiteral("84"));
+    complete.insert(QStringLiteral("fileModified"), qint64(1723265945000));
+    complete.insert(QStringLiteral("fileKind"), QStringLiteral("TXT"));
+    complete.insert(QStringLiteral("filePreviewUrl"), QStringLiteral("file:///tmp/preview"));
+    complete.insert(QStringLiteral("filePreviewTier"), QStringLiteral("large"));
+    complete.insert(QStringLiteral("fileRemote"), true);
+    complete.insert(QStringLiteral("fileMetadataLimited"), true);
+    complete.insert(QStringLiteral("fileFilesystem"), QStringLiteral("fuse.test"));
+    complete.insert(QStringLiteral("lastAccessed"), qint64(1234));
+    complete.insert(QStringLiteral("recentSource"), QStringLiteral("recent"));
+    complete.insert(QStringLiteral("fileIconName"), QStringLiteral("text-x-generic"));
+    complete.insert(QStringLiteral("fileIconNames"), QStringList{QStringLiteral("text-x-generic")});
+    complete.insert(QStringLiteral("fileIconFileUrl"), QStringLiteral("file:///tmp/icon.svg"));
+    complete.insert(QStringLiteral("fileIconFileVersion"), QStringLiteral("2"));
+    complete.insert(QStringLiteral("fileEmblemNames"), QStringList{QStringLiteral("readonly")});
+    complete.insert(QStringLiteral("fileIconMetadataReady"), true);
+    complete.insert(QStringLiteral("fileIsSymlink"), true);
+    complete.insert(QStringLiteral("fileSymlinkBroken"), false);
+    complete.insert(QStringLiteral("trashItemId"), QStringLiteral("id"));
+    complete.insert(QStringLiteral("trashInfoPath"), QStringLiteral("/trash/info"));
+    complete.insert(QStringLiteral("trashLocationId"), QStringLiteral("volume"));
+    complete.insert(QStringLiteral("trashOriginalPath"), QStringLiteral("/tmp/original"));
+    complete.insert(QStringLiteral("trashDeletionDate"), QStringLiteral("2024-08-10T00:00:00Z"));
+    complete.insert(QStringLiteral("trashMountTopdir"), QStringLiteral("/mnt/volume"));
+    complete.insert(QStringLiteral("trashAvailable"), true);
+    complete.insert(QStringLiteral("trashOrphanState"), QStringLiteral("orphan"));
+
+    QVariantMap absentUrls;
+    absentUrls.insert(QStringLiteral("filePath"), QStringLiteral("/tmp/fallback"));
+    QVariantMap presentNullUrls;
+    presentNullUrls.insert(QStringLiteral("filePath"), QStringLiteral("/tmp/not-used"));
+    presentNullUrls.insert(QStringLiteral("fileUrl"), QVariant{});
+    presentNullUrls.insert(QStringLiteral("fileIconFileUrl"), QVariant{});
+    QString invalidUtf16Path;
+    invalidUtf16Path.append(QChar(0xD800));
+    QVariantMap invalidPath;
+    invalidPath.insert(QStringLiteral("filePath"), invalidUtf16Path);
+    invalidPath.insert(QStringLiteral("fileKind"), QStringLiteral("opaque-path"));
+    QVariantMap emptyPath;
+    emptyPath.insert(QStringLiteral("filePath"), QString{});
+
+    const QVariantList input = {QVariant::fromValue(complete), QVariant::fromValue(absentUrls),
+                                QVariant::fromValue(presentNullUrls), QVariant::fromValue(invalidPath),
+                                QVariant::fromValue(emptyPath), QStringLiteral("not-a-map")};
+    QVector<DirectoryEntry> legacy;
+    for (const QVariant &item : input) {
+        const DirectoryEntry entry = legacyVariantEntry(item.toMap());
+        if (!entry.filePath.isEmpty()) legacy.append(entry);
+    }
+    const QVector<DirectoryEntry> actual = DirectoryModel::entriesFromVariantList(input);
+    QCOMPARE(actual.size(), legacy.size());
+    for (qsizetype i = 0; i < actual.size(); ++i) {
+        const auto &a = actual.at(i);
+        const auto &e = legacy.at(i);
+        QCOMPARE(a.fileName, e.fileName); QCOMPARE(a.filePath, e.filePath); QCOMPARE(a.fileUrl, e.fileUrl);
+        QCOMPARE(a.fileIsDir, e.fileIsDir); QCOMPARE(a.fileExecutable, e.fileExecutable);
+        QCOMPARE(a.fileHidden, e.fileHidden); QCOMPARE(a.fileSize, e.fileSize);
+        QCOMPARE(a.fileModified, e.fileModified); QCOMPARE(a.fileKind, e.fileKind);
+        QCOMPARE(a.filePreviewUrl, e.filePreviewUrl); QCOMPARE(a.filePreviewTier, e.filePreviewTier);
+        QCOMPARE(a.fileRemote, e.fileRemote); QCOMPARE(a.fileMetadataLimited, e.fileMetadataLimited);
+        QCOMPARE(a.fileFilesystem, e.fileFilesystem); QCOMPARE(a.lastAccessed, e.lastAccessed);
+        QCOMPARE(a.recentSource, e.recentSource); QCOMPARE(a.fileIconName, e.fileIconName);
+        QCOMPARE(a.fileIconNames, e.fileIconNames); QCOMPARE(a.fileIconFileUrl, e.fileIconFileUrl);
+        QCOMPARE(a.fileIconFileVersion, e.fileIconFileVersion); QCOMPARE(a.fileEmblemNames, e.fileEmblemNames);
+        QCOMPARE(a.fileIconMetadataReady, e.fileIconMetadataReady); QCOMPARE(a.fileIsSymlink, e.fileIsSymlink);
+        QCOMPARE(a.fileSymlinkBroken, e.fileSymlinkBroken); QCOMPARE(a.trashItemId, e.trashItemId);
+        QCOMPARE(a.trashInfoPath, e.trashInfoPath); QCOMPARE(a.trashLocationId, e.trashLocationId);
+        QCOMPARE(a.trashOriginalPath, e.trashOriginalPath); QCOMPARE(a.trashDeletionDate, e.trashDeletionDate);
+        QCOMPARE(a.trashMountTopdir, e.trashMountTopdir); QCOMPARE(a.trashAvailable, e.trashAvailable);
+        QCOMPARE(a.trashOrphanState, e.trashOrphanState);
+    }
 }
 
 void DirectoryModelTest::emitsSingleContentChangedForMetadataBatch()

@@ -75,45 +75,110 @@ QStringList variantStringList(const QVariant &value)
     return result;
 }
 
-DirectoryEntry entryFromVariant(const QVariantMap &item)
+QVector<ExplorerDirectoryEntryField> entryFieldPlan(const QVariantMap &item, const QString &filePath,
+                                                    bool *include)
+{
+    const QStringList names = item.keys();
+    QVector<QByteArray> encodedKeys;
+    QVector<ExplorerCoreString> keys;
+    encodedKeys.reserve(names.size());
+    keys.reserve(names.size());
+    for (const QString &name : names) {
+        encodedKeys.append(name.toUtf8());
+        const QByteArray &encoded = encodedKeys.constLast();
+        keys.append({reinterpret_cast<const uint8_t *>(encoded.constData()), size_t(encoded.size())});
+    }
+    std::array<ExplorerDirectoryEntryField, EXPLORER_DIRECTORY_ENTRY_FIELD_COUNT> output{};
+    size_t outputLength = 0;
+    requireIndex(explorer_directory_entry_field_plan(
+        keys.constData(), size_t(keys.size()), directoryKey(filePath), include, output.data(), output.size(),
+        &outputLength));
+    QVector<ExplorerDirectoryEntryField> result;
+    result.reserve(qsizetype(outputLength));
+    for (size_t index = 0; index < outputLength; ++index)
+        result.append(output[index]);
+    return result;
+}
+
+DirectoryEntry entryFromVariant(const QVariantMap &item, bool *include)
 {
     DirectoryEntry entry;
-    entry.fileName = item.value(QStringLiteral("fileName")).toString();
-    entry.filePath = item.value(QStringLiteral("filePath")).toString();
-    entry.fileUrl = item.contains(QStringLiteral("fileUrl"))
-        ? variantUrl(item.value(QStringLiteral("fileUrl")))
-        : QUrl::fromLocalFile(entry.filePath);
-    entry.fileIsDir = item.value(QStringLiteral("fileIsDir")).toBool();
-    entry.fileExecutable = item.value(QStringLiteral("fileExecutable")).toBool();
-    entry.fileHidden = item.value(QStringLiteral("fileHidden")).toBool();
-    entry.fileSize = item.value(QStringLiteral("fileSize")).toLongLong();
-    entry.fileModified = variantDateTime(item.value(QStringLiteral("fileModified")));
-    entry.fileKind = item.value(QStringLiteral("fileKind")).toString();
-    entry.filePreviewUrl = variantUrl(item.value(QStringLiteral("filePreviewUrl")));
-    entry.filePreviewTier = item.value(QStringLiteral("filePreviewTier")).toString();
-    entry.fileRemote = item.value(QStringLiteral("fileRemote")).toBool();
-    entry.fileMetadataLimited = item.value(QStringLiteral("fileMetadataLimited")).toBool();
-    entry.fileFilesystem = item.value(QStringLiteral("fileFilesystem")).toString();
-    entry.lastAccessed = item.value(QStringLiteral("lastAccessed")).toLongLong();
-    entry.recentSource = item.value(QStringLiteral("recentSource")).toString();
-    entry.fileIconName = item.value(QStringLiteral("fileIconName")).toString();
-    entry.fileIconNames = variantStringList(item.value(QStringLiteral("fileIconNames")));
-    entry.fileIconFileUrl = item.contains(QStringLiteral("fileIconFileUrl"))
-        ? variantUrl(item.value(QStringLiteral("fileIconFileUrl")))
-        : QUrl();
-    entry.fileIconFileVersion = item.value(QStringLiteral("fileIconFileVersion")).toString();
-    entry.fileEmblemNames = variantStringList(item.value(QStringLiteral("fileEmblemNames")));
-    entry.fileIconMetadataReady = item.value(QStringLiteral("fileIconMetadataReady")).toBool();
-    entry.fileIsSymlink = item.value(QStringLiteral("fileIsSymlink")).toBool();
-    entry.fileSymlinkBroken = item.value(QStringLiteral("fileSymlinkBroken")).toBool();
-    entry.trashItemId = item.value(QStringLiteral("trashItemId")).toString();
-    entry.trashInfoPath = item.value(QStringLiteral("trashInfoPath")).toString();
-    entry.trashLocationId = item.value(QStringLiteral("trashLocationId")).toString();
-    entry.trashOriginalPath = item.value(QStringLiteral("trashOriginalPath")).toString();
-    entry.trashDeletionDate = variantDateTime(item.value(QStringLiteral("trashDeletionDate")));
-    entry.trashMountTopdir = item.value(QStringLiteral("trashMountTopdir")).toString();
-    entry.trashAvailable = item.value(QStringLiteral("trashAvailable")).toBool();
-    entry.trashOrphanState = item.value(QStringLiteral("trashOrphanState")).toString();
+    const QString path = item.value(QStringLiteral("filePath")).toString();
+    const auto plan = entryFieldPlan(item, path, include);
+    bool fileUrlPresent = false;
+    for (const ExplorerDirectoryEntryField &selected : plan) {
+        switch (selected.field) {
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_NAME:
+            entry.fileName = item.value(QStringLiteral("fileName")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_PATH:
+            entry.filePath = path; break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_URL:
+            fileUrlPresent = true;
+            entry.fileUrl = variantUrl(item.value(QStringLiteral("fileUrl"))); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_IS_DIR:
+            entry.fileIsDir = item.value(QStringLiteral("fileIsDir")).toBool(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_EXECUTABLE:
+            entry.fileExecutable = item.value(QStringLiteral("fileExecutable")).toBool(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_HIDDEN:
+            entry.fileHidden = item.value(QStringLiteral("fileHidden")).toBool(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_SIZE:
+            entry.fileSize = item.value(QStringLiteral("fileSize")).toLongLong(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_MODIFIED:
+            entry.fileModified = variantDateTime(item.value(QStringLiteral("fileModified"))); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_KIND:
+            entry.fileKind = item.value(QStringLiteral("fileKind")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_PREVIEW_URL:
+            entry.filePreviewUrl = variantUrl(item.value(QStringLiteral("filePreviewUrl"))); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_PREVIEW_TIER:
+            entry.filePreviewTier = item.value(QStringLiteral("filePreviewTier")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_REMOTE:
+            entry.fileRemote = item.value(QStringLiteral("fileRemote")).toBool(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_METADATA_LIMITED:
+            entry.fileMetadataLimited = item.value(QStringLiteral("fileMetadataLimited")).toBool(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_FILESYSTEM:
+            entry.fileFilesystem = item.value(QStringLiteral("fileFilesystem")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_LAST_ACCESSED:
+            entry.lastAccessed = item.value(QStringLiteral("lastAccessed")).toLongLong(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_RECENT_SOURCE:
+            entry.recentSource = item.value(QStringLiteral("recentSource")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_NAME:
+            entry.fileIconName = item.value(QStringLiteral("fileIconName")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_NAMES:
+            entry.fileIconNames = variantStringList(item.value(QStringLiteral("fileIconNames"))); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_FILE_URL:
+            entry.fileIconFileUrl = variantUrl(item.value(QStringLiteral("fileIconFileUrl"))); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_FILE_VERSION:
+            entry.fileIconFileVersion = item.value(QStringLiteral("fileIconFileVersion")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_EMBLEM_NAMES:
+            entry.fileEmblemNames = variantStringList(item.value(QStringLiteral("fileEmblemNames"))); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_METADATA_READY:
+            entry.fileIconMetadataReady = item.value(QStringLiteral("fileIconMetadataReady")).toBool(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_IS_SYMLINK:
+            entry.fileIsSymlink = item.value(QStringLiteral("fileIsSymlink")).toBool(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_SYMLINK_BROKEN:
+            entry.fileSymlinkBroken = item.value(QStringLiteral("fileSymlinkBroken")).toBool(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_ITEM_ID:
+            entry.trashItemId = item.value(QStringLiteral("trashItemId")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_INFO_PATH:
+            entry.trashInfoPath = item.value(QStringLiteral("trashInfoPath")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_LOCATION_ID:
+            entry.trashLocationId = item.value(QStringLiteral("trashLocationId")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_ORIGINAL_PATH:
+            entry.trashOriginalPath = item.value(QStringLiteral("trashOriginalPath")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_DELETION_DATE:
+            entry.trashDeletionDate = variantDateTime(item.value(QStringLiteral("trashDeletionDate"))); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_MOUNT_TOPDIR:
+            entry.trashMountTopdir = item.value(QStringLiteral("trashMountTopdir")).toString(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_AVAILABLE:
+            entry.trashAvailable = item.value(QStringLiteral("trashAvailable")).toBool(); break;
+        case EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_ORPHAN_STATE:
+            entry.trashOrphanState = item.value(QStringLiteral("trashOrphanState")).toString(); break;
+        default:
+            qFatal("Unexpected Explorer directory entry field: %d", selected.field);
+        }
+    }
+    if (!fileUrlPresent)
+        entry.fileUrl = QUrl::fromLocalFile(entry.filePath);
     return entry;
 }
 
@@ -541,8 +606,9 @@ QVector<DirectoryEntry> DirectoryModel::entriesFromVariantList(const QVariantLis
     QVector<DirectoryEntry> entries;
     entries.reserve(items.size());
     for (const QVariant &value : items) {
-        const DirectoryEntry entry = entryFromVariant(value.toMap());
-        if (!entry.filePath.isEmpty()) {
+        bool include = false;
+        const DirectoryEntry entry = entryFromVariant(value.toMap(), &include);
+        if (include) {
             entries.append(entry);
         }
     }

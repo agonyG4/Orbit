@@ -38,6 +38,63 @@ pub struct MetadataFieldPatch {
     pub role: i32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EntryField {
+    pub field: i32,
+}
+
+const ENTRY_FIELDS: [(&str, i32); 32] = [
+    ("fileName", 1),
+    ("filePath", 2),
+    ("fileUrl", 3),
+    ("fileIsDir", 4),
+    ("fileExecutable", 5),
+    ("fileHidden", 6),
+    ("fileSize", 7),
+    ("fileModified", 8),
+    ("fileKind", 9),
+    ("filePreviewUrl", 10),
+    ("filePreviewTier", 11),
+    ("fileRemote", 12),
+    ("fileMetadataLimited", 13),
+    ("fileFilesystem", 14),
+    ("lastAccessed", 15),
+    ("recentSource", 16),
+    ("fileIconName", 17),
+    ("fileIconNames", 18),
+    ("fileIconFileUrl", 19),
+    ("fileIconFileVersion", 20),
+    ("fileEmblemNames", 21),
+    ("fileIconMetadataReady", 22),
+    ("fileIsSymlink", 23),
+    ("fileSymlinkBroken", 24),
+    ("trashItemId", 25),
+    ("trashInfoPath", 26),
+    ("trashLocationId", 27),
+    ("trashOriginalPath", 28),
+    ("trashDeletionDate", 29),
+    ("trashMountTopdir", 30),
+    ("trashAvailable", 31),
+    ("trashOrphanState", 32),
+];
+
+/// Selects present entry fields in the canonical DirectoryEntry order and
+/// applies the path-presence policy without interpreting UTF-16 code units.
+pub fn entry_field_plan<P: AsRef<[u16]>>(keys: &[&str], file_path: P) -> (bool, Vec<EntryField>) {
+    let present: HashSet<&str> = keys.iter().copied().collect();
+    let include = !file_path.as_ref().is_empty();
+    let fields = ENTRY_FIELDS
+        .iter()
+        .filter_map(|(key, field)| {
+            present
+                .contains(key)
+                .then_some(EntryField { field: *field })
+        })
+        .collect();
+    (include, fields)
+}
+
 const METADATA_FIELDS: [(&str, i32, i32); 22] = [
     ("fileName", 1, 257),
     ("fileUrl", 2, 259),
@@ -299,6 +356,34 @@ mod tests {
     fn metadata_patch_plan_is_empty_for_absent_or_unsupported_fields() {
         assert!(metadata_patch_plan(&[]).is_empty());
         assert!(metadata_patch_plan(&["filePath", "filePreviewTier", "trashItemId"]).is_empty());
+    }
+
+    #[test]
+    fn entry_field_plan_preserves_presence_order_and_exact_utf16_path_policy() {
+        let path = [b'/' as u16, 0xD800];
+        let (include, fields) = entry_field_plan(
+            &[
+                "trashOrphanState",
+                "fileUrl",
+                "fileName",
+                "fileUrl",
+                "unknown",
+            ],
+            path,
+        );
+        assert!(include);
+        assert_eq!(
+            fields.iter().map(|field| field.field).collect::<Vec<_>>(),
+            [1, 3, 32]
+        );
+        assert!(!entry_field_plan::<&[u16]>(&["filePath"], &[]).0);
+    }
+
+    #[test]
+    fn entry_field_plan_does_not_treat_an_absent_key_as_present() {
+        let (include, fields) = entry_field_plan(&["filePath"], [b'/' as u16, b't' as u16]);
+        assert!(include);
+        assert_eq!(fields, [EntryField { field: 2 }]);
     }
 
     fn key(s: &str) -> Vec<u16> {

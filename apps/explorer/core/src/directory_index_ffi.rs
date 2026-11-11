@@ -1,7 +1,8 @@
 //! Borrowed native UTF-16 inputs and independently owned directory mutation plans.
 #![deny(unsafe_op_in_unsafe_fn)]
 use crate::directory_index::{
-    DirectoryIndex, MetadataFieldPatch, Replacement, RowsPlan, metadata_patch_plan,
+    DirectoryIndex, EntryField, MetadataFieldPatch, Replacement, RowsPlan, entry_field_plan,
+    metadata_patch_plan,
 };
 use crate::ffi::ExplorerCoreString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -316,6 +317,43 @@ pub unsafe extern "C" fn explorer_directory_metadata_patch_plan(
         output[..plan.len()].copy_from_slice(&plan);
         // SAFETY: checked non-null above; caller provides one writable usize.
         unsafe { *output_len = plan.len() };
+        Ok(())
+    })
+}
+
+/// # Safety
+/// Keys and nested UTF-8 ranges plus the UTF-16 path must be readable. Outputs
+/// must be writable and separate from inputs; capacity must fit all 32 fields.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_directory_entry_field_plan(
+    keys: *const ExplorerCoreString,
+    count: usize,
+    file_path: ExplorerDirectoryKey,
+    include: *mut bool,
+    output: *mut EntryField,
+    output_capacity: usize,
+    output_len: *mut usize,
+) -> i32 {
+    status(|| {
+        if include.is_null() || output_len.is_null() || output_capacity < 32 {
+            return Err(1);
+        }
+        // SAFETY: caller provides readable key descriptors, UTF-8 names, and path.
+        let keys = unsafe { array(keys, count)? }
+            .iter()
+            .map(|key| unsafe { utf8(key) })
+            .collect::<Result<Vec<_>, _>>()?;
+        // SAFETY: the borrowed UTF-16 path is valid for this call.
+        let path = unsafe { file_path.units()? };
+        let (should_include, plan) = entry_field_plan(&keys, path);
+        // SAFETY: output ranges are separate writable caller-owned memory.
+        let output = unsafe { output_array(output, output_capacity)? };
+        output[..plan.len()].copy_from_slice(&plan);
+        // SAFETY: required output pointers were checked above.
+        unsafe {
+            *include = should_include;
+            *output_len = plan.len();
+        }
         Ok(())
     })
 }

@@ -70,11 +70,58 @@ typedef struct ExplorerDirectoryMetadataFieldPatch
     int32_t field;
     int32_t role;
 } ExplorerDirectoryMetadataFieldPatch;
+typedef struct ExplorerDirectoryEntryField
+{
+    int32_t field;
+} ExplorerDirectoryEntryField;
+enum ExplorerDirectoryEntryFieldId
+{
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_NAME = 1,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_PATH,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_URL,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_IS_DIR,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_EXECUTABLE,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_HIDDEN,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_SIZE,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_MODIFIED,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_KIND,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_PREVIEW_URL,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_PREVIEW_TIER,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_REMOTE,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_METADATA_LIMITED,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_FILESYSTEM,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_LAST_ACCESSED,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_RECENT_SOURCE,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_NAME,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_NAMES,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_FILE_URL,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_FILE_VERSION,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_EMBLEM_NAMES,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_ICON_METADATA_READY,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_IS_SYMLINK,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_FILE_SYMLINK_BROKEN,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_ITEM_ID,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_INFO_PATH,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_LOCATION_ID,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_ORIGINAL_PATH,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_DELETION_DATE,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_MOUNT_TOPDIR,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_AVAILABLE,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_TRASH_ORPHAN_STATE,
+    EXPLORER_DIRECTORY_ENTRY_FIELD_COUNT = 32
+};
 typedef struct ExplorerDirectoryKey
 {
     const uint16_t *data;
     size_t len;
 } ExplorerDirectoryKey;
+/* Selects present DirectoryEntry fields in canonical order, preserving Qt's
+ * absent-field defaults in the adapter. Path inclusion is the exact non-empty
+ * UTF-16 check used by entriesFromVariantList; code units are not validated. */
+int32_t explorer_directory_entry_field_plan(const ExplorerCoreString *keys, size_t count,
+                                            ExplorerDirectoryKey file_path, bool *include,
+                                            ExplorerDirectoryEntryField *output,
+                                            size_t output_capacity, size_t *output_len);
 typedef struct ExplorerDirectoryRowsView
 {
     const intptr_t *rows;
