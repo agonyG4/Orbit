@@ -26,11 +26,18 @@ não foram classificados como código de produção a portar.
    coordena o cache de linhas, modelo, watcher e backend; estado e política do
    cache já estão em Rust. Investigar a propriedade das linhas antes de alterar
    a interface, preservando notificações e gerações. `tst_navigation_controller`
-   cobre os principais fluxos.
+   cobre os principais fluxos. Uma revisão adicional confirmou que o planejamento
+   de listagem, o controle das requisições e a seleção de metadados já passam
+   pelo core. O fluxo restante aplica operações ao modelo Qt e protege cada
+   ponto de emissão contra destruição ou navegação reentrante.
 4. **Compatibilidade de configurações e associações:** `settings_service.cpp` e
    `mime_apps_service.cpp` mantêm adaptações e fallbacks Qt, inclusive semântica
    de INI e locking. Investigar substituição apenas com testes de equivalência
-   e atomicidade; parsing e decisões principais já estão no core.
+   e atomicidade; parsing e decisões principais já estão no core. No fallback
+   de configurações, o Rust já decide as chaves e projeta os valores; QSettings
+   mantém as conversões QVariant, sincronização e merge com alterações externas.
+   QLockFile mantém a interoperabilidade entre processos, coberta pelo teste
+   `serializesWithQSettingsLockAndMergesRecentExternalChanges`.
 
 ## Inventário dos arquivos `.cpp` de produção
 
