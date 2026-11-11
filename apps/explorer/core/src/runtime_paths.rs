@@ -123,14 +123,17 @@ fn normalize_runtime_path(base: &[u16], relative: Option<&str>, cwd: &[u16]) -> 
     crate::favorite_drag::normalize_path(&platform_path)
 }
 
-pub(crate) fn executable_access(path: &[u16]) -> bool {
+pub(crate) fn access_path(path: &str, mode: i32) -> bool {
     use std::os::unix::ffi::OsStrExt;
-    let path = String::from_utf16_lossy(path);
-    let Ok(path) = std::ffi::CString::new(std::ffi::OsStr::new(&path).as_bytes()) else {
+    let Ok(path) = std::ffi::CString::new(std::ffi::OsStr::new(path).as_bytes()) else {
         return false;
     };
     // SAFETY: the C string is NUL-terminated and remains live for the call.
-    unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
+    unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), mode, libc::AT_EACCESS) == 0 }
+}
+
+pub(crate) fn executable_access(path: &[u16]) -> bool {
+    access_path(&String::from_utf16_lossy(path), libc::X_OK)
 }
 
 fn probe_runtime_path(path: &[u16], kind: u8) -> bool {

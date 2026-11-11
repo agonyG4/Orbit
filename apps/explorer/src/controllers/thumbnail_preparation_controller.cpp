@@ -318,15 +318,12 @@ ThumbnailPreparationController::scanRoot(const QString &root,
         const auto &ctx = *static_cast<Context *>(opaque);
         return uint8_t(ctx.policy.mode(ProtocolBridge::string(path)));
     };
-    const auto readable = [](void *, ExplorerCoreString path) {
-        return QFileInfo(ProtocolBridge::string(path)).isReadable();
-    };
     const auto isCancelled = [](void *opaque) {
         return static_cast<Context *>(opaque)->cancelled->load();
     };
     const std::unique_ptr<ExplorerScannedFiles, decltype(&explorer_thumbnail_scan_files_free)> scan(
         explorer_thumbnail_scan_files(bytes(encodedRoot), bytes(encodedCache), roots.view(),
-            size_t(qMax(0, offset)), &context, local, mode, readable, isCancelled),
+            size_t(qMax(0, offset)), &context, local, mode, isCancelled),
         &explorer_thumbnail_scan_files_free);
     if (!scan) return result;
     size_t next = 0;

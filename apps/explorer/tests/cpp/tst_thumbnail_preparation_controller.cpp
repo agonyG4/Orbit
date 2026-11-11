@@ -33,6 +33,7 @@ class ThumbnailPreparationControllerTest : public QObject
     void prioritizesNewestImages();
     void filesystemScanMatchesQtIteratorAtVisitLimit();
     void filesystemScanMatchesQtForHiddenLinksAndUnreadableEntries();
+    void filesystemScanMatchesQtForReadPermissions();
     void filesystemScanMatchesQtForPreEpochTimestamps();
     void filesystemScanMatchesQtForMissingRoot();
     void resolvesDeviceFromPath();
@@ -50,11 +51,6 @@ bool scanLocal(void *, ExplorerCoreString)
 uint8_t scanAutomatic(void *, ExplorerCoreString)
 {
     return uint8_t(ThumbnailPreparationPolicy::Mode::Automatic);
-}
-
-bool scanReadable(void *, ExplorerCoreString path)
-{
-    return QFileInfo(ProtocolBridge::string(path)).isReadable();
 }
 
 bool scanNotCancelled(void *)
@@ -127,7 +123,7 @@ QVector<Candidate> rustScan(const QString &root, size_t offset)
     const ProtocolBridge::Strings encodedPrepared(prepared);
     const std::unique_ptr<ExplorerScannedFiles, decltype(&explorer_thumbnail_scan_files_free)> scan(
         explorer_thumbnail_scan_files(ProtocolBridge::bytes(encodedRoot), {}, encodedPrepared.view(),
-                                      offset, nullptr, scanLocal, scanAutomatic, scanReadable,
+                                      offset, nullptr, scanLocal, scanAutomatic,
                                       scanNotCancelled),
         &explorer_thumbnail_scan_files_free);
     QVector<Candidate> result;
@@ -254,6 +250,28 @@ void ThumbnailPreparationControllerTest::filesystemScanMatchesQtForHiddenLinksAn
     QVERIFY(std::any_of(actual.cbegin(), actual.cend(), [&](const Candidate &candidate)
                         { return candidate.path == dir.filePath("visible.png"); }));
 }
+
+void ThumbnailPreparationControllerTest::filesystemScanMatchesQtForReadPermissions()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QList<QFileDevice::Permissions> permissions {
+        QFileDevice::Permissions{}, QFileDevice::WriteOwner,
+        QFileDevice::ReadOwner, QFileDevice::ReadGroup, QFileDevice::ReadOther};
+    for (qsizetype i = 0; i < permissions.size(); ++i) {
+        const auto path = dir.filePath(QStringLiteral("image-%1.png").arg(i));
+        touch(path);
+        QVERIFY(QFile::setPermissions(path, permissions[i]));
+    }
+    const auto expected = qtScanOracle(dir.path(), 0);
+    const auto actual = rustScan(dir.path(), 0);
+    QCOMPARE(actual.size(), expected.size());
+    for (qsizetype i = 0; i < expected.size(); ++i) {
+        QCOMPARE(actual.at(i).path, expected.at(i).path);
+        QCOMPARE(actual.at(i).modified, expected.at(i).modified);
+    }
+}
+
 void ThumbnailPreparationControllerTest::filesystemScanMatchesQtForPreEpochTimestamps()
 {
 #ifdef Q_OS_LINUX

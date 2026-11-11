@@ -76,7 +76,9 @@ impl ThumbnailDecodedCache {
     }
 
     fn unlink(&mut self, index: usize) {
-        let Some(entry) = self.nodes[index].as_ref() else { return };
+        let Some(entry) = self.nodes[index].as_ref() else {
+            return;
+        };
         let (previous, next) = (entry.previous, entry.next);
         if let Some(previous) = previous {
             self.nodes[previous].as_mut().unwrap().next = next;
@@ -331,7 +333,6 @@ pub unsafe extern "C" fn explorer_thumbnail_scan_files(
     context: *mut c_void,
     local: ScanPredicate,
     mode: ScanMode,
-    readable: ScanPredicate,
     cancelled: ScanCancelled,
 ) -> *mut ScannedFiles {
     let run = || -> Option<ScannedFiles> {
@@ -353,7 +354,7 @@ pub unsafe extern "C" fn explorer_thumbnail_scan_files(
             offset,
             |path| unsafe { local(context, scan_string(path)) },
             |path| unsafe { mode(context, scan_string(path)) },
-            |path| unsafe { readable(context, scan_string(path)) },
+            |path| crate::runtime_paths::access_path(path, libc::R_OK),
             || unsafe { cancelled(context) },
         ))
     };
@@ -1364,9 +1365,7 @@ pub extern "C" fn explorer_thumbnail_decoded_cache_new() -> *mut ThumbnailDecode
 /// # Safety
 /// `cache` is null or a live cache handle consumed exactly once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_free(
-    cache: *mut ThumbnailDecodedCache,
-) {
+pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_free(cache: *mut ThumbnailDecodedCache) {
     if !cache.is_null() {
         drop(unsafe { Box::from_raw(cache) });
     }
@@ -1381,9 +1380,8 @@ pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_set_budget(
     context: *mut c_void,
     remove: ThumbnailCacheEvicted,
 ) {
-    let run = || unsafe {
-        thumbnail_cache_remove_evictions(cache.set_budget(budget), context, remove)
-    };
+    let run =
+        || unsafe { thumbnail_cache_remove_evictions(cache.set_budget(budget), context, remove) };
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
 }
 
@@ -1394,8 +1392,12 @@ pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_touch(
     cache: &mut ThumbnailDecodedCache,
     key: ExplorerCoreString,
 ) -> bool {
-    let Some(bytes) = (unsafe { array(key.data, key.len) }) else { return false };
-    let Ok(key) = std::str::from_utf8(bytes) else { return false };
+    let Some(bytes) = (unsafe { array(key.data, key.len) }) else {
+        return false;
+    };
+    let Ok(key) = std::str::from_utf8(bytes) else {
+        return false;
+    };
     cache.touch(key)
 }
 
@@ -1410,8 +1412,12 @@ pub unsafe extern "C" fn explorer_thumbnail_decoded_cache_insert(
     context: *mut c_void,
     remove: ThumbnailCacheEvicted,
 ) -> bool {
-    let Some(bytes) = (unsafe { array(key.data, key.len) }) else { return false };
-    let Ok(key) = std::str::from_utf8(bytes) else { return false };
+    let Some(bytes) = (unsafe { array(key.data, key.len) }) else {
+        return false;
+    };
+    let Ok(key) = std::str::from_utf8(bytes) else {
+        return false;
+    };
     let run = || {
         if cost > cache.budget || cost <= 0 {
             return false;

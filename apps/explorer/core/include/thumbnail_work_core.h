@@ -58,7 +58,7 @@ typedef struct ExplorerScannedFiles ExplorerScannedFiles;
 ExplorerScannedFiles *explorer_thumbnail_scan_files(
     ExplorerCoreString root, ExplorerCoreString cache, ExplorerCoreStringList prepared, size_t offset,
     void *context, bool (*local)(void *, ExplorerCoreString), uint8_t (*mode)(void *, ExplorerCoreString),
-    bool (*readable)(void *, ExplorerCoreString), bool (*cancelled)(void *));
+    bool (*cancelled)(void *));
 void explorer_thumbnail_scan_files_free(ExplorerScannedFiles *result);
 size_t explorer_thumbnail_scan_files_count(const ExplorerScannedFiles *result, size_t *next);
 ExplorerCoreString explorer_thumbnail_scan_files_item(const ExplorerScannedFiles *result, size_t index,
