@@ -8,9 +8,12 @@ extern "C" {
  * aligned borrowed UTF-8/array ranges for the call; outputs separate/writable.
  * All returned views belong to independently owned snapshots until free.
  * Invalid ABI input does not mutate state; PANIC is fatal. No Qt callbacks run
- * while Rust holds state. Native Qt text/path conversions are supplied as inputs. */
+ * while Rust holds state. Filename and trimming projections use the explicit
+ * UTF-16 archive helpers below; path normalization remains in Qt. */
 typedef struct ExplorerArchive ExplorerArchive;
 typedef struct ExplorerArchiveSnapshot ExplorerArchiveSnapshot;
+typedef struct ExplorerArchiveQtString { const uint16_t *data; size_t len; } ExplorerArchiveQtString;
+typedef struct ExplorerArchiveQtBuffer { uint16_t *data; size_t len; } ExplorerArchiveQtBuffer;
 typedef struct ExplorerArchiveNumbers
 {
     int32_t done, total;
@@ -139,6 +142,11 @@ int32_t explorer_archive_can_extract(const ExplorerArchive *state, ExplorerCoreS
 /* Native filename and its Qt case-folded projection; owned byte output uses core_bytes_free. */
 int32_t explorer_archive_stem(ExplorerCoreString filename, ExplorerCoreString lower_filename,
                               ExplorerCoreBytes *out);
+/* Qt-compatible filename and trimming projections for Unix paths. UTF-16 descriptors preserve NULs
+ * and unpaired surrogates. Returned buffers are freed with the matching helper. */
+int32_t explorer_archive_qt_file_name(ExplorerArchiveQtString path, ExplorerArchiveQtBuffer *out);
+int32_t explorer_archive_qt_trimmed(ExplorerArchiveQtString value, ExplorerArchiveQtBuffer *out);
+void explorer_archive_qt_buffer_free(ExplorerArchiveQtBuffer value);
 #ifdef __cplusplus
 }
 #endif

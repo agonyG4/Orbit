@@ -28,6 +28,29 @@ void require(int32_t status)
     if (status != EXPLORER_CORE_OK)
         qFatal("Explorer archive core failed: %d", status);
 }
+ExplorerArchiveQtString qtString(const QString &value)
+{
+    return {reinterpret_cast<const uint16_t *>(value.utf16()), size_t(value.size())};
+}
+QString qtResult(ExplorerArchiveQtBuffer value)
+{
+    const auto result = QString::fromUtf16(reinterpret_cast<const char16_t *>(value.data),
+                                           qsizetype(value.len));
+    explorer_archive_qt_buffer_free(value);
+    return result;
+}
+QString archiveFileName(const QString &path)
+{
+    ExplorerArchiveQtBuffer result{};
+    require(explorer_archive_qt_file_name(qtString(path), &result));
+    return qtResult(result);
+}
+QString trimmed(const QString &value)
+{
+    ExplorerArchiveQtBuffer result{};
+    require(explorer_archive_qt_trimmed(qtString(value), &result));
+    return qtResult(result);
+}
 ExplorerArchiveNumbers numbers(int done, int total, qint64 bytesDone, qint64 bytesTotal,
                                double progress, int percent)
 {
@@ -343,7 +366,7 @@ bool ArchiveController::canExtractArchive(const QString &path) const
 }
 QString ArchiveController::canonicalArchiveStem(const QString &path)
 {
-    const auto filename = QFileInfo(path).fileName();
+    const auto filename = archiveFileName(path);
     const auto bytes = filename.toUtf8(), lower = filename.toCaseFolded().toUtf8();
     ExplorerCoreBytes result{};
     require(explorer_archive_stem(string(bytes), string(lower), &result));
@@ -355,7 +378,7 @@ void ArchiveController::extract(int operation, const QString &path, const QStrin
 {
     Input owned;
     ExplorerArchiveInput input{};
-    const auto filename = QFileInfo(path).fileName();
+    const auto filename = archiveFileName(path);
     input.request.path = owned.add(path);
     input.lower_path = owned.add(path.toLower());
     input.filename = owned.add(filename);
@@ -386,9 +409,9 @@ bool ArchiveController::startArchiveCreation(const QStringList &sources, const Q
     Input owned;
     ExplorerArchiveInput input{};
     input.request.sources = owned.add(sources);
-    input.request.path = owned.add(name.trimmed());
+    input.request.path = owned.add(trimmed(name));
     input.filename =
-        owned.add(sources.isEmpty() ? QString() : QFileInfo(sources.first()).fileName());
+        owned.add(sources.isEmpty() ? QString() : archiveFileName(sources.first()));
     input.current = owned.add(navigationPath());
     input.request.format = owned.add(format);
     input.request.profile = owned.add(profile);
@@ -422,7 +445,7 @@ void ArchiveController::cancelArchiveOperation()
 }
 void ArchiveController::startFolderCompression(const QString &path, const QString &format)
 {
-    startArchiveCreation({path}, QFileInfo(path).fileName(), format, QStringLiteral("balanced"));
+    startArchiveCreation({path}, archiveFileName(path), format, QStringLiteral("balanced"));
 }
 void ArchiveController::handleProgress(BackendRequestId id, const ArchiveOperationProgress &p)
 {
@@ -450,7 +473,7 @@ void ArchiveController::handleFinished(BackendRequestId id, const ArchiveOperati
     const auto conflictDestination = result.destination.isEmpty()
                                          ? text(EXPLORER_ARCHIVE_REQUESTED_DESTINATION)
                                          : result.destination;
-    input.conflict_name = owned.add(QFileInfo(conflictDestination).fileName());
+    input.conflict_name = owned.add(archiveFileName(conflictDestination));
     apply(EXPLORER_ARCHIVE_FINISHED, input);
 }
 void ArchiveController::handleFailure(const BackendError &error)

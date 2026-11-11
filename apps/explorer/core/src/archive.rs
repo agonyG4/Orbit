@@ -1,4 +1,4 @@
-//! Archive workflow policy. Qt supplies native filename, trimming and path projections.
+//! Archive workflow policy and Qt-compatible path/name projections.
 use crate::mime_apps::join_path;
 #[derive(Clone, Debug, Default)]
 pub struct Capability {
@@ -233,6 +233,46 @@ pub fn stem(name: &str, lower: &str) -> String {
     }
     name.to_owned()
 }
+
+/// QFileInfo::fileName for the Unix path syntax used by the Explorer build.
+/// Work on UTF-16 units so unpaired surrogates and embedded NULs survive the FFI.
+pub fn qt_file_name(path: &[u16]) -> Vec<u16> {
+    let end = path
+        .iter()
+        .rposition(|unit| *unit == b'/' as u16)
+        .map_or(0, |i| i + 1);
+    path[end..].to_vec()
+}
+
+/// QString::trimmed using QChar's whitespace categories for BMP code units.
+pub fn qt_trimmed(value: &[u16]) -> Vec<u16> {
+    fn is_space(unit: u16) -> bool {
+        matches!(
+            unit,
+            0x0009
+                ..=0x000d
+                    | 0x0020
+                    | 0x0085
+                    | 0x00a0
+                    | 0x1680
+                    | 0x2028
+                    | 0x2029
+                    | 0x202f
+                    | 0x205f
+                    | 0x3000
+        ) || (0x2000..=0x200a).contains(&unit)
+    }
+    let start = value
+        .iter()
+        .position(|unit| !is_space(*unit))
+        .unwrap_or(value.len());
+    let end = value
+        .iter()
+        .rposition(|unit| !is_space(*unit))
+        .map_or(start, |i| i + 1);
+    value[start..end].to_vec()
+}
+
 pub fn extension(format: &str) -> &'static str {
     match format {
         "7z" => ".7z",
@@ -651,6 +691,17 @@ impl Archive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn qt_projections_preserve_utf16_units_and_path_boundaries() {
+        let path = [b'/' as u16, b'a' as u16, 0xd800, b'/' as u16, b'b' as u16];
+        assert_eq!(qt_file_name(&path), [b'b' as u16]);
+        assert_eq!(qt_file_name(&[b'/' as u16]), Vec::<u16>::new());
+    }
+    #[test]
+    fn qt_trimmed_uses_unicode_whitespace_and_keeps_nul() {
+        let value = [0x00a0, b'a' as u16, 0, b'b' as u16, 0x3000];
+        assert_eq!(qt_trimmed(&value), [b'a' as u16, 0, b'b' as u16]);
+    }
     fn extract() -> Action {
         Action::Extract {
             path: "/tmp/a.zip".into(),

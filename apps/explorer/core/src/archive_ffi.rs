@@ -1,7 +1,8 @@
 //! Typed archive protocol and independent Qt projection/effect snapshots.
 #![deny(unsafe_op_in_unsafe_fn)]
 use crate::archive::{
-    Action, Archive, Capability, Effect, Numbers, Progress, Request, ResultData, stem,
+    Action, Archive, Capability, Effect, Numbers, Progress, Request, ResultData, qt_file_name,
+    qt_trimmed, stem,
 };
 use crate::{ExplorerCoreBytes, ExplorerCoreString, ExplorerCoreStringList};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -104,6 +105,16 @@ pub struct ExplorerArchiveView {
     completed_result: ExplorerArchiveResult,
 }
 pub struct ExplorerArchive(Archive);
+#[repr(C)]
+pub struct ExplorerArchiveQtString {
+    data: *const u16,
+    len: usize,
+}
+#[repr(C)]
+pub struct ExplorerArchiveQtBuffer {
+    data: *mut u16,
+    len: usize,
+}
 pub struct ExplorerArchiveSnapshot {
     state: Archive,
     effects: Vec<Effect>,
@@ -569,6 +580,65 @@ pub unsafe extern "C" fn explorer_archive_stem(
         }
         Ok(())
     })
+}
+
+unsafe fn qt_units(value: &ExplorerArchiveQtString) -> Result<&[u16], i32> {
+    if value.len > isize::MAX as usize / size_of::<u16>()
+        || (value.data.is_null() && value.len != 0)
+    {
+        return Err(1);
+    }
+    if value.len == 0 {
+        Ok(&[])
+    } else {
+        // SAFETY: the exported contract requires a readable aligned UTF-16 range.
+        Ok(unsafe { slice::from_raw_parts(value.data, value.len) })
+    }
+}
+fn qt_buffer(value: Vec<u16>, out: *mut ExplorerArchiveQtBuffer) -> Result<(), i32> {
+    if out.is_null() {
+        return Err(1);
+    }
+    let value = value.into_boxed_slice();
+    let len = value.len();
+    // SAFETY: output is writable and ownership transfers to the matching free function.
+    unsafe {
+        *out = ExplorerArchiveQtBuffer {
+            data: Box::into_raw(value).cast::<u16>(),
+            len,
+        };
+    }
+    Ok(())
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_archive_qt_file_name(
+    path: ExplorerArchiveQtString,
+    out: *mut ExplorerArchiveQtBuffer,
+) -> i32 {
+    status(|| {
+        let path = unsafe { qt_units(&path)? };
+        qt_buffer(qt_file_name(path), out)
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_archive_qt_trimmed(
+    value: ExplorerArchiveQtString,
+    out: *mut ExplorerArchiveQtBuffer,
+) -> i32 {
+    status(|| {
+        let value = unsafe { qt_units(&value)? };
+        qt_buffer(qt_trimmed(value), out)
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_archive_qt_buffer_free(value: ExplorerArchiveQtBuffer) {
+    if !value.data.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let raw = ptr::slice_from_raw_parts_mut(value.data, value.len);
+            // SAFETY: this exact allocation was transferred by qt_buffer.
+            drop(unsafe { Box::from_raw(raw) });
+        }));
+    }
 }
 
 #[cfg(test)]

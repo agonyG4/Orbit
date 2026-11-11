@@ -1,4 +1,6 @@
 #include <QSignalSpy>
+#include <QDir>
+#include <QFileInfo>
 #include <QtTest>
 
 #include "backend/fake_backend_client.h"
@@ -12,6 +14,35 @@ using namespace Astrea::Explorer::Native::Backend;
 using namespace Astrea::Explorer::Native::Services;
 
 namespace {
+
+ExplorerArchiveQtString archiveQtString(const QString &value)
+{
+    return {reinterpret_cast<const uint16_t *>(value.utf16()), size_t(value.size())};
+}
+
+QString archiveQtOutput(ExplorerArchiveQtBuffer value)
+{
+    const auto result = QString::fromUtf16(reinterpret_cast<const char16_t *>(value.data),
+                                           qsizetype(value.len));
+    explorer_archive_qt_buffer_free(value);
+    return result;
+}
+
+QString rustFileName(const QString &path)
+{
+    ExplorerArchiveQtBuffer result{};
+    if (explorer_archive_qt_file_name(archiveQtString(path), &result) != EXPLORER_CORE_OK)
+        qFatal("archive qt file name projection failed");
+    return archiveQtOutput(result);
+}
+
+QString rustTrimmed(const QString &value)
+{
+    ExplorerArchiveQtBuffer result{};
+    if (explorer_archive_qt_trimmed(archiveQtString(value), &result) != EXPLORER_CORE_OK)
+        qFatal("archive qt trim projection failed");
+    return archiveQtOutput(result);
+}
 
 ArchiveCapability capability(
     const QString &id,
@@ -52,6 +83,7 @@ private slots:
     void activeCancellationUsesCancelledWorkflowState();
     void rejectsUnsafeArchiveNames();
     void canonicalArchiveStemSupportsCompoundFormats();
+    void pathNameProjectionsMatchQtIncludingUtf16EdgeCases();
     void staleResultsDoNotMutateTheWorkflow();
     void refusedStartsAndContinuationsPreserveTheirFailureStates();
     void completionCallbacksCanStartAnotherLogicalWorkflow();
@@ -415,6 +447,52 @@ void ArchiveControllerTest::canonicalArchiveStemSupportsCompoundFormats()
     const auto expected = unicode.endsWith(QStringLiteral(".tar.zst"), Qt::CaseInsensitive)
         ? QStringLiteral("Archive") : unicode;
     QCOMPARE(ArchiveController::canonicalArchiveStem(unicode), expected);
+}
+
+void ArchiveControllerTest::pathNameProjectionsMatchQtIncludingUtf16EdgeCases()
+{
+    QString unpaired;
+    const char16_t unpairedUnits[] = {u'/', u'x', 0xd800, u'/', u'y'};
+    unpaired = QString::fromUtf16(unpairedUnits, qsizetype(std::size(unpairedUnits)));
+    QString embeddedNul;
+    const char16_t nulUnits[] = {u'/', u'a', 0, u'b'};
+    embeddedNul = QString::fromUtf16(nulUnits, qsizetype(std::size(nulUnits)));
+
+    const QStringList paths {
+        QString(), QStringLiteral("/"), QStringLiteral("//"), QStringLiteral("a/"),
+        QStringLiteral("a//b"), QStringLiteral("a/../b"), QStringLiteral(".hidden"),
+        QStringLiteral("../relative/file.tar.gz"), QStringLiteral("/a/../../b"),
+        unpaired, embeddedNul,
+    };
+    for (const auto &path : paths) {
+        QCOMPARE(rustFileName(path), QFileInfo(path).fileName());
+    }
+
+    const QStringList segments {QString(), QStringLiteral("."), QStringLiteral(".."),
+                                QStringLiteral("a"), QStringLiteral("b")};
+    for (const auto &first : segments) {
+        for (const auto &second : segments) {
+            for (const auto &third : segments) {
+                const QString relative = QStringList{first, second, third}.join(QLatin1Char('/'));
+                for (const auto &path : {relative, QLatin1Char('/') + relative}) {
+                    QCOMPARE(rustFileName(path), QFileInfo(path).fileName());
+                }
+            }
+        }
+    }
+
+    const QStringList names {
+        QString(), QStringLiteral("  archive.zip  "), QString::fromUtf8("\xc2\xa0" "archive" "\xe2\x80\xaf"),
+        QString::fromUtf8("\xe3\x80\x80" "archive" "\xe3\x80\x80"), embeddedNul, unpaired,
+    };
+    for (const auto &name : names)
+        QCOMPARE(rustTrimmed(name), name.trimmed());
+
+    for (uint32_t unit = 0; unit <= 0xffff; ++unit) {
+        const char16_t units[] = {char16_t(unit), u'a', char16_t(unit)};
+        const QString value = QString::fromUtf16(units, 3);
+        QCOMPARE(rustTrimmed(value), value.trimmed());
+    }
 }
 
 void ArchiveControllerTest::staleResultsDoNotMutateTheWorkflow()
