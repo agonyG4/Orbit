@@ -14,6 +14,32 @@ pub struct FavoriteDrag {
     path: Option<Vec<u16>>,
 }
 
+fn normalize_path(path: &[u16]) -> Vec<u16> {
+    const SLASH: u16 = b'/' as u16;
+    const DOT: u16 = b'.' as u16;
+    if path.first() != Some(&SLASH) {
+        return path.to_vec();
+    }
+    let mut parts: Vec<&[u16]> = Vec::new();
+    for part in path.split(|unit| *unit == SLASH) {
+        match part {
+            [] | [DOT] => {}
+            [DOT, DOT] if parts.last().is_some_and(|last| *last != [DOT, DOT]) => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    let mut result = vec![SLASH];
+    for (index, part) in parts.into_iter().enumerate() {
+        if index != 0 {
+            result.push(SLASH);
+        }
+        result.extend_from_slice(part);
+    }
+    result
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn explorer_favorite_drag_new() -> *mut FavoriteDrag {
     Box::into_raw(Box::new(FavoriteDrag::default()))
@@ -50,6 +76,7 @@ pub unsafe extern "C" fn explorer_favorite_index_of_path(
     let Ok(path) = (unsafe { path.units() }) else {
         return -1;
     };
+    let path = normalize_path(path);
     let mut candidate = ExplorerDirectoryKey {
         data: std::ptr::null(),
         len: 0,
@@ -60,7 +87,7 @@ pub unsafe extern "C" fn explorer_favorite_index_of_path(
             continue;
         }
         // SAFETY: callback returns a valid key for the duration of this iteration.
-        if unsafe { candidate.units() }.is_ok_and(|units| units == path) {
+        if unsafe { candidate.units() }.is_ok_and(|units| normalize_path(units) == path) {
             return row;
         }
     }
@@ -82,7 +109,7 @@ pub unsafe extern "C" fn explorer_favorite_drag_begin(
     let Ok(path) = (unsafe { path.units() }) else {
         return false;
     };
-    state.path = Some(path.to_vec());
+    state.path = Some(normalize_path(path));
     true
 }
 
@@ -102,7 +129,7 @@ pub unsafe extern "C" fn explorer_favorite_drag_target(
         || count <= 0
         || unsafe { path.units() }
             .ok()
-            .is_none_or(|path| state.path.as_deref() != Some(path))
+            .is_none_or(|path| state.path.as_ref() != Some(&normalize_path(path)))
     {
         return -1;
     }

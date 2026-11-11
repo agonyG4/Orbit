@@ -1,4 +1,5 @@
 #include <QSignalSpy>
+#include <QDir>
 #include <QtTest>
 
 #include "models/sidebar_favorites_model.h"
@@ -12,6 +13,7 @@ class SidebarFavoritesModelTest final : public QObject
 private slots:
     void exposesFavoriteRoles();
     void findsFirstFavoriteByCleanedPath();
+    void rustMatchesQtPathNormalization();
     void movesRowsWithQtMoveSignals();
     void commitsOnlyAfterExplicitCommit();
     void cancelsBackToOriginalOrder();
@@ -50,6 +52,42 @@ void SidebarFavoritesModelTest::findsFirstFavoriteByCleanedPath()
     QCOMPARE(model.indexOfPath(QStringLiteral("/one")), 0);
     QCOMPARE(model.indexOfPath(QStringLiteral("relative/../one")), 2);
     QCOMPARE(model.indexOfPath(QStringLiteral("/missing")), -1);
+}
+
+void SidebarFavoritesModelTest::rustMatchesQtPathNormalization()
+{
+    QString surrogate = QStringLiteral("/raw/");
+    surrogate.append(QChar(0xd800));
+    surrogate.append(QStringLiteral("/../end"));
+    QString retainedSurrogate = QStringLiteral("/raw/");
+    retainedSurrogate.append(QChar(0xd800));
+    retainedSurrogate.append(QStringLiteral("//end/."));
+    const QStringList paths {QStringLiteral("/a/../b"), QStringLiteral("//a///./b/"),
+                             QStringLiteral("/a/../../b"), QStringLiteral("/../.."),
+                             QStringLiteral("/a//"), surrogate, retainedSurrogate};
+    const auto pathAt = [](void *context, intptr_t, ExplorerDirectoryKey *output) {
+        const auto &path = *static_cast<const QString *>(context);
+        *output = {path.utf16(), size_t(path.size())};
+        return true;
+    };
+    for (const QString &path : paths) {
+        const QString clean = QDir::cleanPath(path);
+        QCOMPARE(explorer_favorite_index_of_path({clean.utf16(), size_t(clean.size())}, 1,
+                                                 pathAt, const_cast<QString *>(&path)), 0);
+        QCOMPARE(explorer_favorite_index_of_path({path.utf16(), size_t(path.size())}, 1,
+                                                 pathAt, const_cast<QString *>(&clean)), 0);
+    }
+    QString relative = QStringLiteral("a/../b");
+    const QString relativeClean = QStringLiteral("b");
+    QCOMPARE(explorer_favorite_index_of_path({relativeClean.utf16(), size_t(relativeClean.size())},
+                                             1, pathAt, &relative), -1);
+    auto *drag = explorer_favorite_drag_new();
+    const QString original = QStringLiteral("/a/../b");
+    const QString equivalent = QStringLiteral("/b/.");
+    QVERIFY(explorer_favorite_drag_begin(drag, {original.utf16(), size_t(original.size())}, 0));
+    QCOMPARE(explorer_favorite_drag_target(drag, {equivalent.utf16(), size_t(equivalent.size())},
+                                          0, 1, 2), 1);
+    explorer_favorite_drag_free(drag);
 }
 
 void SidebarFavoritesModelTest::movesRowsWithQtMoveSignals()

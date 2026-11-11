@@ -1,7 +1,5 @@
 #include "models/sidebar_favorites_model.h"
 
-#include <QDir>
-
 namespace Astrea::Explorer::Native::Backend {
 
 namespace {
@@ -9,11 +7,6 @@ namespace {
 ExplorerDirectoryKey nativeString(const QString &path)
 {
     return {path.utf16(), size_t(path.size())};
-}
-
-QString normalizedPath(const QString &path)
-{
-    return path.startsWith(QLatin1Char('/')) ? QDir::cleanPath(path) : path;
 }
 
 struct FavoritePathContext
@@ -28,8 +21,7 @@ bool favoritePathAt(void *context, intptr_t row, ExplorerDirectoryKey *outPath)
     if (!paths || !paths->items || !outPath || row < 0 || row >= paths->items->size())
         return false;
 
-    paths->candidate = normalizedPath(
-        paths->items->at(int(row)).toMap().value(QStringLiteral("path")).toString());
+    paths->candidate = paths->items->at(int(row)).toMap().value(QStringLiteral("path")).toString();
     *outPath = nativeString(paths->candidate);
     return true;
 }
@@ -97,9 +89,8 @@ void SidebarFavoritesModel::setItems(const QVariantList &items)
 
 int SidebarFavoritesModel::indexOfPath(const QString &path) const
 {
-    const QString normalized = normalizedPath(path);
     FavoritePathContext context{&m_items, {}};
-    return int(explorer_favorite_index_of_path(nativeString(normalized), m_items.size(),
+    return int(explorer_favorite_index_of_path(nativeString(path), m_items.size(),
                                                &favoritePathAt, &context));
 }
 
@@ -110,8 +101,7 @@ bool SidebarFavoritesModel::dragActive() const
 
 bool SidebarFavoritesModel::beginDrag(const QString &path)
 {
-    const auto normalized = normalizedPath(path);
-    if (!explorer_favorite_drag_begin(m_drag.get(), nativeString(normalized), indexOfPath(path)))
+    if (!explorer_favorite_drag_begin(m_drag.get(), nativeString(path), indexOfPath(path)))
         return false;
     m_dragOriginalItems = m_items;
     emit dragActiveChanged();
@@ -120,9 +110,8 @@ bool SidebarFavoritesModel::beginDrag(const QString &path)
 
 bool SidebarFavoritesModel::moveFavorite(const QString &path, int finalIndex)
 {
-    const auto normalized = normalizedPath(path);
     const auto source = indexOfPath(path);
-    const auto target = explorer_favorite_drag_target(m_drag.get(), nativeString(normalized),
+    const auto target = explorer_favorite_drag_target(m_drag.get(), nativeString(path),
                                                        source, finalIndex, m_items.size());
     return target >= 0 && moveRow(source, int(target));
 }
