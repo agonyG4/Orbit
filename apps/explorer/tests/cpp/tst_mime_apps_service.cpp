@@ -1,6 +1,7 @@
 #include <QFile>
 #include <QDir>
 #include <QTemporaryDir>
+#include <memory>
 #include <QLockFile>
 #include <QtTest>
 
@@ -101,16 +102,18 @@ void MimeAppsServiceTest::refreshesImportedCatalogAcrossFallbackTransitions()
     QCOMPARE(fallback, QStringList({QStringLiteral("org.example.Editor.desktop"),
                                     QStringLiteral("org.example.Reader.desktop")}));
 
-    Astrea::Explorer::Native::Services::DesktopApplicationCatalog catalog(paths);
-    QSignalSpy ready(&catalog, &Astrea::Explorer::Native::Services::DesktopApplicationCatalog::catalogReady);
-    catalog.discover();
+    auto catalog = std::make_unique<Astrea::Explorer::Native::Services::DesktopApplicationCatalog>(paths);
+    QSignalSpy ready(catalog.get(), &Astrea::Explorer::Native::Services::DesktopApplicationCatalog::catalogReady);
+    catalog->discover();
     QVERIFY(ready.wait(5000));
-    service.setCatalog(&catalog);
+    service.setCatalog(catalog.get());
     QCOMPARE(service.associationsForMime(QStringLiteral("text/plain")), fallback);
 
     service.setCatalog(nullptr);
     QCOMPARE(service.associationsForMime(QStringLiteral("text/plain")), fallback);
-    service.setCatalog(&catalog);
+    service.setCatalog(catalog.get());
+    QCOMPARE(service.associationsForMime(QStringLiteral("text/plain")), fallback);
+    catalog.reset();
     QCOMPARE(service.associationsForMime(QStringLiteral("text/plain")), fallback);
 }
 

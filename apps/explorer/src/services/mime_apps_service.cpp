@@ -20,18 +20,9 @@ MimeAppsService::MimeAppsService(QString filePath, int lockTimeoutMs, XdgPaths p
 void MimeAppsService::setCatalog(const DesktopApplicationCatalog *catalog) {
     m_catalogService = catalog;
 }
-std::shared_ptr<ExplorerDesktopCatalog> MimeAppsService::coreCatalog() const {
-    if (m_catalogService && m_catalogService->ready()) {
-        const auto &snapshot = m_catalogService->snapshot();
-        if (m_coreSource != &snapshot || !m_coreCatalog) {
-            auto core = CoreBridge::importCatalog(snapshot);
-            m_coreCatalog = std::shared_ptr<ExplorerDesktopCatalog>(
-                core.release(), &explorer_desktop_catalog_free);
-            m_coreSource = &snapshot;
-        }
-        return m_coreCatalog;
-    }
-    m_coreSource = nullptr;
+std::shared_ptr<const ExplorerDesktopCatalog> MimeAppsService::coreCatalog() const {
+    if (m_catalogService && m_catalogService->ready() && m_catalogService->coreCatalog())
+        return m_catalogService->coreCatalog();
     if (!m_fallbackCoreCatalog) {
         const CoreBridge::Strings roots(m_paths.applicationRoots());
         ExplorerDesktopCatalog *core = nullptr;

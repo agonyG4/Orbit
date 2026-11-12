@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <QPointer>
 #include "desktop_core.h"
 #include <QString>
 #include <QStringList>
@@ -26,7 +27,7 @@ public:
     QString filePath() const;
 
 private:
-    std::shared_ptr<ExplorerDesktopCatalog> coreCatalog() const;
+    std::shared_ptr<const ExplorerDesktopCatalog> coreCatalog() const;
     QStringList searchPaths() const;
     QStringList query(const QString &mime, bool defaults) const;
 
@@ -34,9 +35,7 @@ private:
     int m_lockTimeoutMs = 5000;
     XdgPaths m_paths;
     std::shared_ptr<ExplorerMimePathSelection> m_pathSelection;
-    const DesktopApplicationCatalog *m_catalogService = nullptr;
-    mutable const DesktopApplicationCatalog::Snapshot *m_coreSource = nullptr;
-    mutable std::shared_ptr<ExplorerDesktopCatalog> m_coreCatalog;
+    QPointer<const DesktopApplicationCatalog> m_catalogService;
     mutable std::shared_ptr<ExplorerDesktopCatalog> m_fallbackCoreCatalog;
 };
 

@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <memory>
 
 #include "services/xdg_paths.h"
 #include "desktop_core.h"
@@ -40,6 +41,8 @@ public:
     ~DesktopApplicationCatalog() override;
 
     const Snapshot &snapshot() const;
+    // Shared immutable Rust catalog; callers may retain it beyond this service's lifetime.
+    std::shared_ptr<const ExplorerDesktopCatalog> coreCatalog() const;
     bool ready() const;
     void discover();
 
@@ -57,8 +60,13 @@ signals:
     void catalogReady();
 
 private:
+    static Snapshot project(const ExplorerDesktopCatalog *catalog);
+    static std::shared_ptr<ExplorerDesktopCatalog> buildCore(
+        XdgPaths paths, const QStringList &roots = {});
+
     XdgPaths m_paths;
     Snapshot m_snapshot;
+    std::shared_ptr<ExplorerDesktopCatalog> m_coreCatalog;
     QPointer<QThread> m_discoveryThread;
     ExplorerDesktopDiscovery *m_discovery = nullptr;
 };

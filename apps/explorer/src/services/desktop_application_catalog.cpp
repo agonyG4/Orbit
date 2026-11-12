@@ -35,6 +35,10 @@ const DesktopApplicationCatalog::Snapshot &DesktopApplicationCatalog::snapshot()
     return m_snapshot;
 }
 
+std::shared_ptr<const ExplorerDesktopCatalog> DesktopApplicationCatalog::coreCatalog() const {
+    return m_coreCatalog;
+}
+
 bool DesktopApplicationCatalog::ready() const {
     return explorer_desktop_discovery_ready(m_discovery);
 }
@@ -53,19 +57,21 @@ void DesktopApplicationCatalog::discover() {
         if (!self || QThread::currentThread()->isInterruptionRequested()) {
             return;
         }
-        const Snapshot snapshot = build(paths);
+        auto core = buildCore(paths);
+        const Snapshot snapshot = project(core.get());
         if (!self || QThread::currentThread()->isInterruptionRequested()) {
             return;
         }
         QMetaObject::invokeMethod(
             self,
-            [self, snapshot, generation]() {
+            [self, core = std::move(core), snapshot, generation]() {
                 if (!self) return;
                 bool accepted = false;
                 CoreBridge::require(explorer_desktop_discovery_accept(
                     self->m_discovery, generation, &accepted));
                 if (!accepted) return;
                 self->m_snapshot = snapshot;
+                self->m_coreCatalog = std::move(core);
                 emit self->catalogReady();
             },
             Qt::QueuedConnection);
@@ -82,11 +88,21 @@ void DesktopApplicationCatalog::discover() {
 
 DesktopApplicationCatalog::Snapshot DesktopApplicationCatalog::build(XdgPaths paths,
                                                                      const QStringList &roots) {
+    return project(buildCore(std::move(paths), roots).get());
+}
+
+std::shared_ptr<ExplorerDesktopCatalog> DesktopApplicationCatalog::buildCore(
+    XdgPaths paths, const QStringList &roots) {
     const CoreBridge::Strings input(roots.isEmpty() ? paths.applicationRoots() : roots);
     ExplorerDesktopCatalog *result = nullptr;
     CoreBridge::require(explorer_desktop_build(input.view(), &result));
-    const auto release = qScopeGuard([result] { explorer_desktop_catalog_free(result); });
-    const auto entries = explorer_desktop_catalog_view(result);
+    return std::shared_ptr<ExplorerDesktopCatalog>(result, &explorer_desktop_catalog_free);
+}
+
+DesktopApplicationCatalog::Snapshot DesktopApplicationCatalog::project(
+    const ExplorerDesktopCatalog *catalog) {
+    if (!catalog) return {};
+    const auto entries = explorer_desktop_catalog_view(catalog);
     Snapshot snapshot;
     for (size_t index = 0; index < entries.len; ++index) {
         const auto entry = CoreBridge::application(entries.items[index]);

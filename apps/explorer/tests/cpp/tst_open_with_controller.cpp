@@ -7,6 +7,7 @@
 #include <QtTest>
 
 #include "controllers/open_with_controller.h"
+#include "services/desktop_core_bridge.h"
 
 using namespace Astrea::Explorer::Native::Backend;
 namespace Services = Astrea::Explorer::Native::Services;
@@ -19,6 +20,7 @@ private slots:
     void exposesTypedApplicationCatalogAndSelection();
     void catalogReadinessSurvivesApplicationsBeforeAndAfterDiscovery();
     void desktopCatalogDiscoveryIsGatedAndPublishesOnce();
+    void coreCatalogHandleOutlivesService();
     void reentrantDiscoveryKeepsNewestListAndDefault();
     void resolvesDesktopEntryForRecentHistory();
     void resolvesManyDesktopEntriesThroughOneIndexedCatalog();
@@ -80,9 +82,44 @@ void OpenWithControllerTest::desktopCatalogDiscoveryIsGatedAndPublishesOnce()
     QTRY_COMPARE(ready.size(), 1);
     QVERIFY(catalog.ready());
     QVERIFY(catalog.snapshot().contains(QStringLiteral("sample.desktop")));
+    const auto coreCatalog = catalog.coreCatalog();
+    QVERIFY(coreCatalog);
+    const auto coreEntries = explorer_desktop_catalog_view(coreCatalog.get());
+    QCOMPARE(coreEntries.len, size_t(catalog.snapshot().size()));
+    QCOMPARE(catalog.snapshot().value(QStringLiteral("sample.desktop")).name,
+             QStringLiteral("Sample"));
     catalog.discover();
     QCoreApplication::processEvents();
     QCOMPARE(ready.size(), 1);
+    QCOMPARE(catalog.coreCatalog().get(), coreCatalog.get());
+}
+
+void OpenWithControllerTest::coreCatalogHandleOutlivesService()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    Services::XdgPaths paths;
+    paths.dataHome = fixture.path();
+    const QString root = QDir(fixture.path()).filePath(QStringLiteral("applications"));
+    QVERIFY(QDir().mkpath(root));
+    QFile file(QDir(root).filePath(QStringLiteral("retained.desktop")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write("[Desktop Entry]\nType=Application\nName=Retained\nExec=retained\n") > 0);
+    file.close();
+
+    std::shared_ptr<const ExplorerDesktopCatalog> retained;
+    {
+        Services::DesktopApplicationCatalog catalog(paths);
+        QSignalSpy ready(&catalog, &Services::DesktopApplicationCatalog::catalogReady);
+        catalog.discover();
+        QVERIFY(ready.wait(5000));
+        retained = catalog.coreCatalog();
+    }
+
+    QVERIFY(retained);
+    const auto entries = explorer_desktop_catalog_view(retained.get());
+    QCOMPARE(entries.len, size_t(1));
+    QCOMPARE(Services::CoreBridge::application(entries.items[0]).name, QStringLiteral("Retained"));
 }
 
 void OpenWithControllerTest::keepsIdentityForUnreadableDesktopFiles()
