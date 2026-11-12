@@ -177,7 +177,7 @@ ArchiveController::~ArchiveController()
 }
 QString ArchiveController::text(int field) const
 {
-    return m_text[size_t(field)];
+    return string(m_view.text[size_t(field)]);
 }
 QString ArchiveController::navigationPath() const
 {
@@ -191,8 +191,6 @@ bool ArchiveController::apply(int operation, ExplorerArchiveInput input)
     const auto view = explorer_archive_view(snapshot.get());
     m_snapshot = snapshot;
     m_view = view;
-    for (size_t field = 0; field < m_text.size(); ++field)
-        m_text[field] = string(view.text[field]);
     if (operation == EXPLORER_ARCHIVE_READ)
         m_capabilityItems = capabilityItems(view);
     for (size_t index = 0; index < view.effect_count; ++index)

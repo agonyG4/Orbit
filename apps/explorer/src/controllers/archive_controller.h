@@ -3,7 +3,6 @@
 #include <QObject>
 #include <QVariantList>
 #include <memory>
-#include <array>
 #include "archive_core.h"
 
 #include "backend/backend_types.h"
@@ -106,7 +105,6 @@ class ArchiveController final : public QObject
     ExplorerArchive *m_core = nullptr;
     Snapshot m_snapshot;
     ExplorerArchiveView m_view{};
-    std::array<QString, EXPLORER_ARCHIVE_TEXT_COUNT> m_text;
     QVariantList m_capabilityItems;
 };
 
