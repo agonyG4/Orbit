@@ -597,6 +597,7 @@ pub struct ThumbnailFolders {
 pub struct ThumbnailPreparationWork {
     enabled: bool,
     foreground_busy: bool,
+    scan_running: bool,
     request: u64,
     request_pending: bool,
 }
@@ -618,19 +619,33 @@ impl ThumbnailPreparationWork {
         true
     }
 
-    fn ready(
-        &self,
-        foreground_pending: bool,
-        idle_elapsed_ms: i64,
-        idle_required_ms: i64,
-        scan_running: bool,
-    ) -> bool {
+    fn begin_scan(&mut self) -> bool {
+        if self.scan_running {
+            return false;
+        }
+        self.scan_running = true;
+        true
+    }
+
+    fn finish_scan(&mut self) -> bool {
+        std::mem::replace(&mut self.scan_running, false)
+    }
+
+    fn delay(&self, requested_ms: i32) -> i32 {
+        if self.enabled {
+            requested_ms.max(10)
+        } else {
+            0
+        }
+    }
+
+    fn ready(&self, foreground_pending: bool, idle_elapsed_ms: i64, idle_required_ms: i64) -> bool {
         self.enabled
             && !self.foreground_busy
             && !foreground_pending
             && idle_elapsed_ms >= idle_required_ms
             && !self.request_pending
-            && !scan_running
+            && !self.scan_running
     }
 
     fn finish_request(&mut self, request: u64) -> bool {
@@ -704,11 +719,7 @@ pub unsafe extern "C" fn explorer_thumbnail_work_delay(
     state: *const ThumbnailPreparationWork,
     requested_ms: i32,
 ) -> i32 {
-    if unsafe { &*state }.enabled {
-        requested_ms.max(10)
-    } else {
-        0
-    }
+    unsafe { &*state }.delay(requested_ms)
 }
 
 /// # Safety
@@ -719,14 +730,26 @@ pub unsafe extern "C" fn explorer_thumbnail_work_ready(
     foreground_pending: bool,
     idle_elapsed_ms: i64,
     idle_required_ms: i64,
-    scan_running: bool,
 ) -> bool {
-    unsafe { &*state }.ready(
-        foreground_pending,
-        idle_elapsed_ms,
-        idle_required_ms,
-        scan_running,
-    )
+    unsafe { &*state }.ready(foreground_pending, idle_elapsed_ms, idle_required_ms)
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_begin_scan(
+    state: &mut ThumbnailPreparationWork,
+) -> bool {
+    state.begin_scan()
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_finish_scan(
+    state: &mut ThumbnailPreparationWork,
+) -> bool {
+    state.finish_scan()
 }
 
 /// # Safety
@@ -1843,24 +1866,26 @@ mod tests {
     #[test]
     fn preparation_work_gates_foreground_idle_scan_and_request_lifecycle() {
         let mut work = ThumbnailPreparationWork::default();
-        assert!(!work.ready(false, 100, 100, false));
+        assert!(!work.ready(false, 100, 100));
         assert!(work.set_enabled(true));
-        assert!(work.ready(false, 100, 100, false));
-        assert!(!work.ready(true, 100, 100, false));
-        assert!(!work.ready(false, 99, 100, false));
-        assert!(!work.ready(false, 100, 100, true));
+        assert!(work.ready(false, 100, 100));
+        assert!(!work.ready(true, 100, 100));
+        assert!(!work.ready(false, 99, 100));
+        assert!(work.begin_scan());
+        assert!(!work.ready(false, 100, 100));
+        assert!(work.finish_scan());
         assert!(work.set_foreground_busy(true));
-        assert!(!work.ready(false, 100, 100, false));
+        assert!(!work.ready(false, 100, 100));
         assert!(work.set_foreground_busy(false));
         assert!(work.begin_request());
         work.bind_request(7);
-        assert!(!work.ready(false, 100, 100, false));
+        assert!(!work.ready(false, 100, 100));
         assert!(!work.finish_request(6));
-        assert!(!work.ready(false, 100, 100, false));
+        assert!(!work.ready(false, 100, 100));
         assert!(work.finish_request(7));
-        assert!(work.ready(false, 100, 100, false));
+        assert!(work.ready(false, 100, 100));
         assert!(work.set_enabled(false));
-        assert!(!work.ready(false, 100, 100, false));
+        assert!(!work.ready(false, 100, 100));
     }
 
     #[test]
@@ -1869,12 +1894,34 @@ mod tests {
         assert!(work.set_enabled(true));
         assert!(work.begin_request());
         work.bind_request(0);
-        assert!(work.ready(false, 100, 100, false));
+        assert!(work.ready(false, 100, 100));
         assert!(work.begin_request());
         work.bind_request(12);
         assert!(!work.begin_request());
         assert!(!work.finish_request(13));
         assert!(work.finish_request(12));
+    }
+
+    #[test]
+    fn preparation_work_tracks_scan_lifecycle_without_changing_delay() {
+        let mut work = ThumbnailPreparationWork::default();
+        assert!(!work.finish_scan());
+        assert_eq!(work.delay(40), 0);
+        assert!(work.set_enabled(true));
+        assert_eq!(work.delay(40), 40);
+        assert_eq!(work.delay(0), 10);
+        assert!(work.begin_scan());
+        assert!(!work.ready(false, 100, 100));
+        assert_eq!(work.delay(40), 40);
+        assert!(!work.begin_scan());
+        assert!(work.set_enabled(false));
+        assert!(work.set_enabled(true));
+        assert!(!work.ready(false, 100, 100));
+        assert!(!work.begin_scan());
+        assert!(!unsafe { explorer_thumbnail_work_accept_scan(&work, true) });
+        assert!(work.finish_scan());
+        assert!(!work.finish_scan());
+        assert!(work.ready(false, 100, 100));
     }
 
     #[test]

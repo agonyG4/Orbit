@@ -68,6 +68,5 @@ class ThumbnailPreparationController final : public QObject
         explorer_thumbnail_work_new(), &explorer_thumbnail_work_free};
     std::unique_ptr<ThumbnailFolders, decltype(&explorer_thumbnail_folders_free)> m_folders{
         explorer_thumbnail_folders_new(), &explorer_thumbnail_folders_free};
-    bool m_scanning = false;
 };
 } // namespace Astrea::Explorer::Native::Backend

@@ -137,8 +137,9 @@ bool explorer_thumbnail_work_set_enabled(ThumbnailPreparationWork *state, bool e
 bool explorer_thumbnail_work_set_foreground_busy(ThumbnailPreparationWork *state, bool busy);
 int32_t explorer_thumbnail_work_delay(const ThumbnailPreparationWork *state, int32_t requested_ms);
 bool explorer_thumbnail_work_ready(const ThumbnailPreparationWork *state, bool foreground_pending,
-                                   int64_t idle_elapsed_ms, int64_t idle_required_ms,
-                                   bool scan_running);
+                                   int64_t idle_elapsed_ms, int64_t idle_required_ms);
+bool explorer_thumbnail_work_begin_scan(ThumbnailPreparationWork *state);
+bool explorer_thumbnail_work_finish_scan(ThumbnailPreparationWork *state);
 bool explorer_thumbnail_work_start_request(ThumbnailPreparationWork *state);
 void explorer_thumbnail_work_bind_request(ThumbnailPreparationWork *state, uint64_t request);
 bool explorer_thumbnail_work_finish_request(ThumbnailPreparationWork *state, uint64_t request);

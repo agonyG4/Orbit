@@ -222,7 +222,7 @@ void ThumbnailPreparationController::tick()
     schedule();
     if (!explorer_thumbnail_work_ready(
             m_work.get(), m_foreground && m_foreground->hasPendingWork(), m_activity.elapsed(),
-            m_options.idleMs, m_scanning))
+            m_options.idleMs))
     {
         return;
     }
@@ -279,13 +279,14 @@ void ThumbnailPreparationController::tick()
     const auto cancelled = m_cancelled;
     const auto policy = *m_policy;
     const int offset = scan.offset;
-    m_scanning = true;
+    if (!explorer_thumbnail_work_begin_scan(m_work.get()))
+        return;
     m_scan.setFuture(QtConcurrent::run([chosen, policy, offset, cancelled]()
                                        { return scanRoot(chosen, policy, offset, cancelled); }));
 }
 void ThumbnailPreparationController::scanFinished()
 {
-    m_scanning = false;
+    explorer_thumbnail_work_finish_scan(m_work.get());
     const auto result = m_scan.result();
     if (!explorer_thumbnail_work_accept_scan(m_work.get(), !m_cancelled || m_cancelled->load()))
     {
