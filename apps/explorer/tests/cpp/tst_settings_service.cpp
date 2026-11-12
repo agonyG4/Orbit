@@ -36,7 +36,8 @@ private slots:
     void readsEscapedListCommasWithoutFallback();
     void readsEscapedCommasInScalarAndQuotedListWithoutFallback();
     void readsUnknownAsciiEscapesAsQSettingsDoesAndMergesOnSave();
-    void fallsBackForUnknownNonAsciiEscapes();
+    void readsEscapedApostrophesAndUnicodeLikeQSettingsAndMergesOnSave();
+    void fallsBackForMalformedUtf8Escapes();
     void fallsBackForUnsupportedListElements();
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
@@ -226,27 +227,57 @@ void SettingsServiceTest::readsUnknownAsciiEscapesAsQSettingsDoesAndMergesOnSave
     }
 }
 
-void SettingsServiceTest::fallsBackForUnknownNonAsciiEscapes()
+void SettingsServiceTest::readsEscapedApostrophesAndUnicodeLikeQSettingsAndMergesOnSave()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
-    const QList<QByteArray> values{QByteArrayLiteral("\\☃x"),
-                                   QByteArrayLiteral("\"pre\\'post\""),
-                                   QByteArrayLiteral("pre\\'post"),
-                                   QByteArrayLiteral("pre\\'post,z")};
+    const QList<QByteArray> values{
+        QByteArrayLiteral("\\'"), QByteArrayLiteral("pre\\'post"),
+        QByteArrayLiteral("\"pre\\'post\""), QByteArrayLiteral("\\☃"),
+        QByteArrayLiteral("x\\☃y"), QByteArrayLiteral("pre\\épost"),
+        QByteArrayLiteral("\\中"), QByteArrayLiteral("\\🚀"),
+        QByteArrayLiteral("\\𐐷"), QByteArrayLiteral("\\𝄞"),
+        QByteArrayLiteral("\"left\\☃middle\\'right\""),
+        QByteArrayLiteral("pre\\☃,\"café\\é\""),
+        QByteArrayLiteral("\\'\\☃,tail"),
+    };
     for (qsizetype index = 0; index < values.size(); ++index) {
-        const QString path = directory.filePath(QStringLiteral("unsupported-escape-%1.conf").arg(index));
+        const QString path = directory.filePath(QStringLiteral("escaped-apostrophe-unicode-%1.conf").arg(index));
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
-        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + values[index] + '\n';
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + values[index]
+            + QByteArrayLiteral("\n[Other]\nkeep=untouched\n");
         QCOMPARE(file.write(contents), contents.size());
         file.close();
 
         QSettings reference(path, QSettings::IniFormat);
         const QString expected = reference.value(QStringLiteral("Explorer/currentPath")).toString();
-        QVERIFY2(!explorer_settings_ini_compatible(path.toUtf8().constData()), values[index].constData());
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), values[index].constData());
         QCOMPARE(SettingsService(path).load().currentPath, expected);
+        QVERIFY(SettingsService(path).save(SettingsService(path).load()));
+        reference.sync();
+        QCOMPARE(reference.value(QStringLiteral("Explorer/currentPath")).toString(), expected);
+        QCOMPARE(reference.value(QStringLiteral("Other/keep")).toString(), QStringLiteral("untouched"));
     }
+}
+
+void SettingsServiceTest::fallsBackForMalformedUtf8Escapes()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("malformed-utf8-escape.conf"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=before\\")
+        + QByteArray(1, char(0xc3)) + QByteArrayLiteral("after\n");
+    QCOMPARE(file.write(contents), contents.size());
+    file.close();
+
+    const QByteArray encodedPath = path.toUtf8();
+    QVERIFY(!explorer_settings_ini_compatible(encodedPath.constData()));
+    QSettings reference(path, QSettings::IniFormat);
+    QCOMPARE(SettingsService(path).load().currentPath,
+             reference.value(QStringLiteral("Explorer/currentPath")).toString());
 }
 
 void SettingsServiceTest::convertsQtBooleanStringsWithoutFallback()

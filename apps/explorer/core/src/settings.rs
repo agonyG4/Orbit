@@ -581,12 +581,13 @@ fn decode_qt_string(raw: &str) -> Option<String> {
             // QSettings discards unrecognized ASCII escapes (both the slash
             // and escaped byte), except `\\?`, which retains the question
             // mark.
-            // Its byte-oriented handling of non-ASCII escaped characters is
-            // different, so leave those to QSettings.
+            // QSettings scans the UTF-8 buffer byte-by-byte. For an escaped
+            // non-ASCII scalar it consumes the leading byte, then UTF-8
+            // decoding replaces each remaining continuation byte with U+FFFD.
             '?' => out.push('?' as u16),
-            '\'' => return None,
+            '\'' => out.push('\'' as u16),
             other if other.is_ascii() => {}
-            _ => return None,
+            other => out.extend(std::iter::repeat_n(0xfffd, other.len_utf8() - 1)),
         }
     }
     String::from_utf16(&out).ok()
