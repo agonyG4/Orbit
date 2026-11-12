@@ -26,8 +26,7 @@ public:
     QString filePath() const;
 
 private:
-    const DesktopApplicationCatalog::Snapshot &catalog() const;
-    const ExplorerDesktopCatalog *coreCatalog() const;
+    std::shared_ptr<ExplorerDesktopCatalog> coreCatalog() const;
     QStringList searchPaths() const;
     QStringList query(const QString &mime, bool defaults) const;
 
@@ -36,10 +35,9 @@ private:
     XdgPaths m_paths;
     std::shared_ptr<ExplorerMimePathSelection> m_pathSelection;
     const DesktopApplicationCatalog *m_catalogService = nullptr;
-    mutable DesktopApplicationCatalog::Snapshot m_fallbackCatalog;
-    mutable bool m_fallbackCatalogReady = false;
     mutable const DesktopApplicationCatalog::Snapshot *m_coreSource = nullptr;
     mutable std::shared_ptr<ExplorerDesktopCatalog> m_coreCatalog;
+    mutable std::shared_ptr<ExplorerDesktopCatalog> m_fallbackCoreCatalog;
 };
 
 } // namespace Astrea::Explorer::Native::Services

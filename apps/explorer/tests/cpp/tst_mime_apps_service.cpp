@@ -61,7 +61,58 @@ private slots:
     void preservesNativeQtXdgPathJoining();
     void matchesQtTrimmedExplicitPathSelection();
     void preservesCopyableServiceApi();
+    void refreshesImportedCatalogAcrossFallbackTransitions();
 };
+
+void MimeAppsServiceTest::refreshesImportedCatalogAcrossFallbackTransitions()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    XdgPaths paths = testPaths(fixture);
+    const QString duplicateRoot = fixture.filePath(QStringLiteral("duplicate/applications"));
+    paths.dataDirs = {fixture.filePath(QStringLiteral("duplicate"))};
+
+    const QString originalPath = QDir(paths.dataHome).filePath(
+        QStringLiteral("applications/org.example.Editor.desktop"));
+    QFile original(originalPath);
+    QVERIFY(original.open(QIODevice::WriteOnly));
+    QVERIFY(original.write(QByteArrayLiteral(
+        "[Desktop Entry]\nType=Application\nName=Primary\nExec=editor\n"
+        "MimeType=text/plain;\n")) > 0);
+    original.close();
+    const QString duplicatePath = QDir(duplicateRoot).filePath(
+        QStringLiteral("org.example.Editor.desktop"));
+    QVERIFY(QDir().mkpath(duplicateRoot));
+    QFile duplicate(duplicatePath);
+    QVERIFY(duplicate.open(QIODevice::WriteOnly));
+    QVERIFY(duplicate.write(QByteArrayLiteral(
+        "[Desktop Entry]\nType=Application\nName=Duplicate\nExec=other\n"
+        "MimeType=text/plain;\n")) > 0);
+    duplicate.close();
+    QFile reader(QDir(duplicateRoot).filePath(QStringLiteral("org.example.Reader.desktop")));
+    QVERIFY(reader.open(QIODevice::WriteOnly));
+    QVERIFY(reader.write(QByteArrayLiteral(
+        "[Desktop Entry]\nType=Application\nName=Reader\nExec=reader\n"
+        "MimeType=text/plain;\n")) > 0);
+    reader.close();
+
+    MimeAppsService service({}, 0, paths);
+    const QStringList fallback = service.associationsForMime(QStringLiteral("text/plain"));
+    QCOMPARE(fallback, QStringList({QStringLiteral("org.example.Editor.desktop"),
+                                    QStringLiteral("org.example.Reader.desktop")}));
+
+    Astrea::Explorer::Native::Services::DesktopApplicationCatalog catalog(paths);
+    QSignalSpy ready(&catalog, &Astrea::Explorer::Native::Services::DesktopApplicationCatalog::catalogReady);
+    catalog.discover();
+    QVERIFY(ready.wait(5000));
+    service.setCatalog(&catalog);
+    QCOMPARE(service.associationsForMime(QStringLiteral("text/plain")), fallback);
+
+    service.setCatalog(nullptr);
+    QCOMPARE(service.associationsForMime(QStringLiteral("text/plain")), fallback);
+    service.setCatalog(&catalog);
+    QCOMPARE(service.associationsForMime(QStringLiteral("text/plain")), fallback);
+}
 
 void MimeAppsServiceTest::matchesQtTrimmedExplicitPathSelection()
 {

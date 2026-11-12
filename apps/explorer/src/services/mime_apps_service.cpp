@@ -20,24 +20,26 @@ MimeAppsService::MimeAppsService(QString filePath, int lockTimeoutMs, XdgPaths p
 void MimeAppsService::setCatalog(const DesktopApplicationCatalog *catalog) {
     m_catalogService = catalog;
 }
-const DesktopApplicationCatalog::Snapshot &MimeAppsService::catalog() const {
-    if (m_catalogService && m_catalogService->ready())
-        return m_catalogService->snapshot();
-    if (!m_fallbackCatalogReady) {
-        m_fallbackCatalog = DesktopApplicationCatalog::build(m_paths);
-        m_fallbackCatalogReady = true;
+std::shared_ptr<ExplorerDesktopCatalog> MimeAppsService::coreCatalog() const {
+    if (m_catalogService && m_catalogService->ready()) {
+        const auto &snapshot = m_catalogService->snapshot();
+        if (m_coreSource != &snapshot || !m_coreCatalog) {
+            auto core = CoreBridge::importCatalog(snapshot);
+            m_coreCatalog = std::shared_ptr<ExplorerDesktopCatalog>(
+                core.release(), &explorer_desktop_catalog_free);
+            m_coreSource = &snapshot;
+        }
+        return m_coreCatalog;
     }
-    return m_fallbackCatalog;
-}
-const ExplorerDesktopCatalog *MimeAppsService::coreCatalog() const {
-    const auto &snapshot = catalog();
-    if (m_coreSource != &snapshot || !m_coreCatalog) {
-        auto core = CoreBridge::importCatalog(snapshot);
-        m_coreCatalog =
-            std::shared_ptr<ExplorerDesktopCatalog>(core.release(), &explorer_desktop_catalog_free);
-        m_coreSource = &snapshot;
+    m_coreSource = nullptr;
+    if (!m_fallbackCoreCatalog) {
+        const CoreBridge::Strings roots(m_paths.applicationRoots());
+        ExplorerDesktopCatalog *core = nullptr;
+        CoreBridge::require(explorer_desktop_build(roots.view(), &core));
+        m_fallbackCoreCatalog = std::shared_ptr<ExplorerDesktopCatalog>(
+            core, &explorer_desktop_catalog_free);
     }
-    return m_coreCatalog.get();
+    return m_fallbackCoreCatalog;
 }
 QStringList MimeAppsService::searchPaths() const {
     return explorer_mime_path_selection_is_explicit(m_pathSelection.get())
@@ -47,8 +49,9 @@ QStringList MimeAppsService::searchPaths() const {
 QStringList MimeAppsService::query(const QString &mime, bool defaults) const {
     const QByteArray value = mime.toUtf8();
     const CoreBridge::Strings paths(searchPaths());
+    const auto catalog = coreCatalog();
     ExplorerDesktopStrings *result = nullptr;
-    CoreBridge::require(explorer_mime_query(CoreBridge::string(value), paths.view(), coreCatalog(),
+    CoreBridge::require(explorer_mime_query(CoreBridge::string(value), paths.view(), catalog.get(),
                                             defaults, &result));
     return CoreBridge::ownedStrings(result);
 }
@@ -60,10 +63,10 @@ QStringList MimeAppsService::associationsForMime(const QString &mime) const {
 }
 bool MimeAppsService::setDefault(const QString &mime, const QString &desktopId) const {
     const QByteArray encodedMime = mime.toUtf8(), encodedId = desktopId.toUtf8();
-    const auto *catalog = coreCatalog();
+    const auto catalog = coreCatalog();
     bool valid = false;
     CoreBridge::require(explorer_mime_valid_default(
-        CoreBridge::string(encodedMime), CoreBridge::string(encodedId), catalog, &valid));
+        CoreBridge::string(encodedMime), CoreBridge::string(encodedId), catalog.get(), &valid));
     if (!valid)
         return false;
     const QByteArray path = m_filePath.toUtf8();
@@ -75,7 +78,7 @@ bool MimeAppsService::setDefault(const QString &mime, const QString &desktopId) 
         return false;
     return CoreBridge::accepted(explorer_mime_update_file(
         CoreBridge::string(path), CoreBridge::string(encodedMime), CoreBridge::string(encodedId),
-        catalog));
+        catalog.get()));
 }
 QString MimeAppsService::filePath() const { return m_filePath; }
 } // namespace Astrea::Explorer::Native::Services
