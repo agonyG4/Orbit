@@ -46,6 +46,7 @@ thread_local bool qtUnicodeExtensionMatcherResult = false;
 thread_local int qtCatalogSortCalls = 0;
 thread_local int qtCatalogDecodeCalls = 0;
 thread_local int qtCatalogMatchCalls = 0;
+thread_local QStringList qtCatalogDecodedNames;
 
 void qtSortCatalogNames(ExplorerI18nRawName *names, size_t count)
 {
@@ -73,7 +74,9 @@ bool qtCatalogNameMatches(ExplorerI18nRawName name)
 size_t qtCatalogNameDecode(ExplorerI18nRawName name, uint8_t *output, size_t capacity)
 {
     ++qtCatalogDecodeCalls;
-    const auto decoded = qtDecodeCatalogName(name).toUtf8();
+    const auto qtDecoded = qtDecodeCatalogName(name);
+    qtCatalogDecodedNames.append(qtDecoded);
+    const auto decoded = qtDecoded.toUtf8();
     const auto required = size_t(decoded.size());
     if (output != nullptr && capacity >= required)
         std::memcpy(output, decoded.constData(), required);
@@ -424,6 +427,7 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     const auto asciiSettingsBytes = asciiSettings.toUtf8();
     qtCatalogSortCalls = 0;
     qtCatalogDecodeCalls = 0;
+    qtCatalogDecodedNames.clear();
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> asciiResult(
         explorer_i18n_load(Bridge::bytes(asciiSettingsBytes), Bridge::bytes(asciiPath), qtSortCatalogNames,
                            qtCatalogNameMatches, qtCatalogNameDecode),
@@ -447,13 +451,23 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     QVERIFY(tieResult != nullptr);
     QCOMPARE(qtCatalogSortCalls, 1);
 
+    const QByteArray previousLocale = std::setlocale(LC_CTYPE, nullptr);
+    const char *utf8Locale = std::setlocale(LC_CTYPE, "C.UTF-8");
+    if (utf8Locale == nullptr)
+        utf8Locale = std::setlocale(LC_CTYPE, "C.utf8");
+    QVERIFY(utf8Locale != nullptr);
     QVERIFY(root.mkdir(QStringLiteral("unicode catalogs")));
     const QDir unicode(root.filePath(QStringLiteral("unicode catalogs")));
     QVERIFY(write(unicode.filePath(QStringLiteral("Åland.json")), QByteArrayLiteral("{}")));
     QVERIFY(write(unicode.filePath(QStringLiteral("\uFEFFpt_BR.json")), QByteArrayLiteral("{}")));
+    const QString supplementaryName = QString::fromUcs4(U"🐈") + QStringLiteral(".json");
+    const QString internalBomName = QStringLiteral("pt\uFEFF_BR.json");
+    QVERIFY(write(unicode.filePath(supplementaryName), QByteArrayLiteral("{}")));
+    QVERIFY(write(unicode.filePath(internalBomName), QByteArrayLiteral("{}")));
     const auto unicodePath = unicode.path().toUtf8();
     qtCatalogSortCalls = 0;
     qtCatalogDecodeCalls = 0;
+    qtCatalogDecodedNames.clear();
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> unicodeResult(
         explorer_i18n_load(Bridge::bytes(tieSettings), Bridge::bytes(unicodePath), qtSortCatalogNames,
                            qtCatalogNameMatches, qtCatalogNameDecode),
@@ -461,6 +475,15 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     QVERIFY(unicodeResult != nullptr);
     QCOMPARE(qtCatalogSortCalls, 1);
     QVERIFY(qtCatalogDecodeCalls > 0);
+    QVERIFY(!qtCatalogDecodedNames.contains(QStringLiteral("Åland.json")));
+    QVERIFY(qtCatalogDecodedNames.contains(QStringLiteral("pt_BR.json")));
+    QVERIFY(!qtCatalogDecodedNames.contains(supplementaryName));
+    QVERIFY(!qtCatalogDecodedNames.contains(internalBomName));
+    QCOMPARE(QFile::decodeName(QStringLiteral("Åland.json").toUtf8()), QStringLiteral("Åland.json"));
+    QCOMPARE(QFile::decodeName(QStringLiteral("\uFEFFpt_BR.json").toUtf8()),
+             QStringLiteral("pt_BR.json"));
+    QCOMPARE(QFile::decodeName(supplementaryName.toUtf8()), supplementaryName);
+    QCOMPARE(QFile::decodeName(internalBomName.toUtf8()), internalBomName);
     QCOMPARE(Bridge::projectJson(unicodeResult.get(), 0,
         explorer_backend_utility_node(unicodeResult.get(), 0)).toObject()
             .value(QStringLiteral("language")).toString(), QStringLiteral("en_US"));
@@ -478,11 +501,6 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     std::sort(cjkQtExpected.begin(), cjkQtExpected.end(), [](const QString &left, const QString &right) {
         return QString::compare(left, right, Qt::CaseInsensitive) < 0;
     });
-    const QByteArray previousLocale = std::setlocale(LC_CTYPE, nullptr);
-    const char *utf8Locale = std::setlocale(LC_CTYPE, "C.UTF-8");
-    if (utf8Locale == nullptr)
-        utf8Locale = std::setlocale(LC_CTYPE, "C.utf8");
-    QVERIFY(utf8Locale != nullptr);
     QCOMPARE(QFile::decodeName(QStringLiteral("猫.json").toUtf8()), QStringLiteral("猫.json"));
     const auto cjkSettings = root.filePath(QStringLiteral("cjk-settings.json")).toUtf8();
     QVERIFY(write(QString::fromUtf8(cjkSettings), QByteArrayLiteral("{\"locale\":\"b中\"}")));

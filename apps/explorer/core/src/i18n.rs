@@ -141,12 +141,15 @@ fn discover_catalog_names(
     views
         .into_iter()
         .filter_map(|view| {
-            // ASCII bytes decode identically through QFile::decodeName for every
-            // supported local codec. The BMP CJK fast path is used only under an
-            // active UTF-8 locale; Qt remains the oracle for every other name,
-            // including malformed sequences and locale-dependent replacement.
+            // Sorting and decoding have different compatibility boundaries:
+            // valid UTF-8 bytes decode exactly as QFile::decodeName under a UTF-8
+            // local codec, even when their script/case-fold behavior still needs
+            // Qt's comparator. Keep Qt as the oracle for legacy locales and
+            // malformed UTF-8, where replacement behavior is codec-dependent.
             let raw = unsafe { std::slice::from_raw_parts(view.data, view.len) };
-            let decoded = if raw.is_ascii() || names_are_safe_unicode {
+            let decoded = if raw.is_ascii()
+                || (utf8_locale && !raw.starts_with(&[0xef, 0xbb, 0xbf]) && std::str::from_utf8(raw).is_ok())
+            {
                 String::from_utf8(raw.to_vec()).ok()?
             } else {
                 let mut decoded = Vec::new();
