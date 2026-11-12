@@ -225,10 +225,17 @@ fn safe_unicode_catalog_name(bytes: &[u8]) -> bool {
     };
     text.chars().all(|character| {
         if character.is_ascii() {
-            true
-        } else {
-            matches!(character as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff)
+            return true;
         }
+        // Whitelist BMP blocks whose characters have no case mappings in
+        // Unicode. Do not infer this from Rust's Unicode tables: Qt may ship a
+        // different Unicode version. UTF-8 byte order agrees with UTF-16 code
+        // unit order for these BMP scalars. Other scripts stay on the Qt path.
+        matches!(character as u32,
+            0x3040..=0x309f // Hiragana
+            | 0x3400..=0x4dbf | 0x4e00..=0x9fff // CJK Unified Ideographs
+            | 0xac00..=0xd7af // Hangul syllables
+        )
     })
 }
 
@@ -358,6 +365,27 @@ mod tests {
             })
             .collect();
         assert_eq!(reversed_sorted, sorted);
+    }
+
+    #[test]
+    fn safe_unicode_catalog_names_sort_mixed_uncased_bmp_and_ascii() {
+        let values = ["zeta.json", "あ.json", "가.json", "猫.json", "Alpha.json"];
+        let mut views: Vec<_> = values
+            .iter()
+            .map(|value| ExplorerI18nRawName {
+                data: value.as_ptr(),
+                len: value.len(),
+            })
+            .collect();
+
+        assert!(sort_safe_unicode_catalog_names(&mut views));
+        let sorted: Vec<_> = views
+            .iter()
+            .map(|view| unsafe {
+                std::str::from_utf8(std::slice::from_raw_parts(view.data, view.len)).unwrap()
+            })
+            .collect();
+        assert_eq!(sorted, ["Alpha.json", "zeta.json", "あ.json", "猫.json", "가.json"]);
     }
 
     #[test]

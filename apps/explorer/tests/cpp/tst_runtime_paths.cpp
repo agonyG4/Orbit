@@ -505,6 +505,39 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
                                          QStringLiteral("en_US.json"), QStringLiteral("中.json"),
                                          QStringLiteral("猫.json")}));
 
+    // The fast path also covers uncased BMP characters from other scripts.
+    // Keep ASCII mixed into the set so the comparison exercises both domains.
+    QVERIFY(root.mkdir(QStringLiteral("uncased unicode catalogs")));
+    const QDir uncased(root.filePath(QStringLiteral("uncased unicode catalogs")));
+    for (const auto &name : {QStringLiteral("zeta.json"), QStringLiteral("あ.json"),
+                             QStringLiteral("가.json"), QStringLiteral("猫.json"),
+                             QStringLiteral("Alpha.json")})
+        QVERIFY(write(uncased.filePath(name), QByteArrayLiteral("{\"translated\":true}")));
+    QVERIFY(write(uncased.filePath(QStringLiteral("excluded.あ")), QByteArrayLiteral("{}")));
+    QStringList uncasedQtExpected = uncased.entryList({QStringLiteral("*.json")}, QDir::Files);
+    std::sort(uncasedQtExpected.begin(), uncasedQtExpected.end(), [](const QString &left, const QString &right) {
+        return QString::compare(left, right, Qt::CaseInsensitive) < 0;
+    });
+    QVERIFY(write(QString::fromUtf8(cjkSettings), QByteArrayLiteral("{\"locale\":\"あ\"}")));
+    const auto uncasedDirectory = uncased.path().toUtf8();
+    qtCatalogSortCalls = 0;
+    qtCatalogDecodeCalls = 0;
+    qtCatalogMatchCalls = 0;
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> uncasedResult(
+        explorer_i18n_load(Bridge::bytes(cjkSettings), Bridge::bytes(uncasedDirectory), qtSortCatalogNames,
+                           qtCatalogNameMatches, qtCatalogNameDecode),
+        &explorer_backend_utility_free);
+    QVERIFY(uncasedResult != nullptr);
+    QCOMPARE(Bridge::projectJson(uncasedResult.get(), 0,
+        explorer_backend_utility_node(uncasedResult.get(), 0)).toObject()
+            .value(QStringLiteral("language")).toString(), QStringLiteral("あ"));
+    QCOMPARE(qtCatalogSortCalls, 0);
+    QCOMPARE(qtCatalogDecodeCalls, 0);
+    QCOMPARE(qtCatalogMatchCalls, 0);
+    QCOMPARE(uncasedQtExpected, QStringList({QStringLiteral("Alpha.json"), QStringLiteral("zeta.json"),
+                                            QStringLiteral("あ.json"), QStringLiteral("猫.json"),
+                                            QStringLiteral("가.json")}));
+
     QVERIFY(std::setlocale(LC_CTYPE, "C") != nullptr);
     qtCatalogSortCalls = 0;
     qtCatalogDecodeCalls = 0;
@@ -514,6 +547,19 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
                            qtCatalogNameMatches, qtCatalogNameDecode),
         &explorer_backend_utility_free);
     QVERIFY(cLocaleResult != nullptr);
+    QCOMPARE(qtCatalogSortCalls, 1);
+    QVERIFY(qtCatalogDecodeCalls > 0);
+    QVERIFY(qtCatalogMatchCalls > 0);
+
+    // Even the same valid UTF-8 names must use QFile's local codec under C.
+    qtCatalogSortCalls = 0;
+    qtCatalogDecodeCalls = 0;
+    qtCatalogMatchCalls = 0;
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> uncasedCLocaleResult(
+        explorer_i18n_load(Bridge::bytes(cjkSettings), Bridge::bytes(uncasedDirectory), qtSortCatalogNames,
+                           qtCatalogNameMatches, qtCatalogNameDecode),
+        &explorer_backend_utility_free);
+    QVERIFY(uncasedCLocaleResult != nullptr);
     QCOMPARE(qtCatalogSortCalls, 1);
     QVERIFY(qtCatalogDecodeCalls > 0);
     QVERIFY(qtCatalogMatchCalls > 0);
