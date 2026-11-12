@@ -188,11 +188,10 @@ BackendRequestId NavigationController::applyNavigation(int operation, const QStr
     m_historyIndex = state.history_index;
     m_tabs = std::move(tabs);
     m_activeTabIndex = state.active_index;
-    m_navigationEpoch = state.epoch;
     const QPointer<NavigationController> self(this);
     BackendRequestId request = 0;
     for (size_t index = 0; index < state.effect_count; ++index) {
-        if (!self || m_navigationEpoch != state.epoch)
+        if (!self || explorer_navigation_epoch(m_navigation.get()) != state.epoch)
             return 0;
         switch (state.effects[index]) {
         case EXPLORER_NAV_CANCEL_REQUEST:
@@ -220,7 +219,7 @@ BackendRequestId NavigationController::applyNavigation(int operation, const QStr
             qFatal("Invalid Explorer navigation effect");
         }
     }
-    return self && m_navigationEpoch == state.epoch ? request : 0;
+    return self && explorer_navigation_epoch(m_navigation.get()) == state.epoch ? request : 0;
 }
 
 QString NavigationController::currentPath() const { return m_currentPath; }
@@ -402,13 +401,13 @@ BackendRequestId NavigationController::submitSearch(const QString &root, const Q
     const auto plan = explorer_nav_search_plan(nativeString(m_currentPath), nativeString(root), nativeString(query));
     if (plan.action == EXPLORER_SEARCH_RELIST) {
         applyNavigation(EXPLORER_NAV_INVALIDATE_DISPATCH);
-        const auto epoch = m_navigationEpoch;
+        const auto epoch = explorer_navigation_epoch(m_navigation.get());
         const QPointer<NavigationController> self(this);
         clearSearchState();
-        if (!self || epoch != m_navigationEpoch)
+        if (!self || epoch != explorer_navigation_epoch(m_navigation.get()))
             return 0;
         emit searchStateChanged();
-        if (!self || epoch != m_navigationEpoch)
+        if (!self || epoch != explorer_navigation_epoch(m_navigation.get()))
             return 0;
         return startList(m_currentPath);
     }
@@ -419,13 +418,13 @@ BackendRequestId NavigationController::submitSearch(const QString &root, const Q
     const QString trimmedQuery = qtString(plan.query);
 
     applyNavigation(EXPLORER_NAV_INVALIDATE_DISPATCH);
-    const auto epoch = m_navigationEpoch;
+    const auto epoch = explorer_navigation_epoch(m_navigation.get());
     const QPointer<NavigationController> self(this);
     cancelActiveRequest();
-    if (!self || epoch != m_navigationEpoch)
+    if (!self || epoch != explorer_navigation_epoch(m_navigation.get()))
         return 0;
     applySearchState(EXPLORER_SEARCH_BEGIN, effectiveRoot, trimmedQuery);
-    if (!self || epoch != m_navigationEpoch)
+    if (!self || epoch != explorer_navigation_epoch(m_navigation.get()))
         return 0;
     return startSearch(effectiveRoot, trimmedQuery);
 }
@@ -488,10 +487,10 @@ BackendRequestId NavigationController::refresh(const QString &changed, bool from
         return 0;
     }
     applyNavigation(EXPLORER_NAV_INVALIDATE_DISPATCH);
-    const auto epoch = m_navigationEpoch;
+    const auto epoch = explorer_navigation_epoch(m_navigation.get());
     const QPointer<NavigationController> self(this);
     cancelActiveRequest();
-    if (!self || epoch != m_navigationEpoch)
+    if (!self || epoch != explorer_navigation_epoch(m_navigation.get()))
         return 0;
     // Cancelling a request can notify Qt clients. Resolve the dispatch again
     // before using any views of the presentation state.
@@ -581,9 +580,11 @@ void NavigationController::rememberDisplayedDirectory()
 
 BackendRequestId NavigationController::startList(QString path, bool refreshing)
 {
-    const auto epoch = m_navigationEpoch;
+    const auto epoch = explorer_navigation_epoch(m_navigation.get());
     const QPointer<NavigationController> self(this);
-    const auto superseded = [&] { return !self || epoch != m_navigationEpoch; };
+    const auto superseded = [&] {
+        return !self || epoch != explorer_navigation_epoch(m_navigation.get());
+    };
     // Refreshing the folder on screen keeps its rows until the new listing arrives; it never blanks
     // the view.
     const bool hadRows = m_model->count() > 0;
@@ -720,9 +721,11 @@ BackendRequestId NavigationController::startList(QString path, bool refreshing)
 
 BackendRequestId NavigationController::startSearch(QString root, QString query)
 {
-    const auto epoch = m_navigationEpoch;
+    const auto epoch = explorer_navigation_epoch(m_navigation.get());
     const QPointer<NavigationController> self(this);
-    const auto superseded = [&] { return !self || epoch != m_navigationEpoch; };
+    const auto superseded = [&] {
+        return !self || epoch != explorer_navigation_epoch(m_navigation.get());
+    };
     rememberDisplayedDirectory();
     explorer_listing_set_displayed(m_listingCache.get(), nullptr);
     cancelVisualMetadata();

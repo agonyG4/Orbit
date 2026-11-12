@@ -52,6 +52,9 @@ enum ExplorerNavigationEffect {
 };
 ExplorerNavigation *explorer_navigation_new(void);
 void explorer_navigation_free(ExplorerNavigation *state);
+/* Reads the authoritative live epoch without creating a snapshot. State must
+ * be live and accessed on its owning Qt thread, serialized with mutation/free. */
+uint64_t explorer_navigation_epoch(const ExplorerNavigation *state);
 /* All changes commit before producing effects. The immutable output snapshot
  * owns every returned view until snapshot_free, independently of later state
  * mutations/destruction. Execute effects only while epoch is still current;

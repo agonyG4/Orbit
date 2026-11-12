@@ -110,6 +110,16 @@ pub unsafe extern "C" fn explorer_navigation_free(state: *mut ExplorerNavigation
     }
 }
 /// # Safety
+/// State is null or live with no concurrent mutation/free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_navigation_epoch(state: *const ExplorerNavigation) -> u64 {
+    if state.is_null() {
+        return 0;
+    }
+    // SAFETY: caller guarantees shared access to the live navigation state.
+    unsafe { (*state).0.snapshot().epoch }
+}
+/// # Safety
 /// State live and exclusive, path readable UTF-8, output separate/writable. See navigation_core.h.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_navigation_apply(
@@ -292,6 +302,29 @@ mod tests {
                 "/safe"
             );
             explorer_navigation_snapshot_free(snapshot);
+            explorer_navigation_free(state);
+        }
+    }
+
+    #[test]
+    fn live_epoch_read_tracks_dispatch_invalidation_without_a_snapshot() {
+        // SAFETY: the state remains live and serialized for all calls.
+        unsafe {
+            let state = explorer_navigation_new();
+            let first = apply(state, 0, "/first");
+            assert_eq!(
+                explorer_navigation_epoch(state),
+                explorer_navigation_view(first).epoch
+            );
+            explorer_navigation_snapshot_free(first);
+
+            let invalidated = apply(state, 9, "");
+            assert_eq!(
+                explorer_navigation_epoch(state),
+                explorer_navigation_view(invalidated).epoch
+            );
+            assert_eq!(explorer_navigation_epoch(state), 2);
+            explorer_navigation_snapshot_free(invalidated);
             explorer_navigation_free(state);
         }
     }
