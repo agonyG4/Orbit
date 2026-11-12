@@ -10,9 +10,10 @@ não foram classificados como código de produção a portar.
 
 ## Candidatos a investigação
 
-1. **Inicialização de traduções:** Rust filtra extensões ASCII e extrai nomes-base;
-   `src/explorer_application.cpp` ainda fornece callbacks para decodificação,
-   ordenação Qt e filtragem de sufixos não ASCII. Avaliar a migração desses
+1. **Inicialização de traduções:** Rust filtra extensões ASCII, extrai nomes-base
+   e ordena nomes ASCII sem empates; `src/explorer_application.cpp` ainda fornece
+   callbacks para decodificação, ordenação Qt nos demais casos e filtragem de
+   sufixos não ASCII. Avaliar a migração desses
    callbacks com paridade de codificação, ordenação e casos Unicode. O arquivo
    possui alterações locais preexistentes que devem ser preservadas.
 2. **Transporte dos processos:** `backend/one_shot_cli_transport.cpp` e

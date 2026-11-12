@@ -127,8 +127,11 @@ fn discover_catalog_names(
             }
         })
         .collect();
-    // SAFETY: every view points into `files`, which remains alive and unchanged.
-    unsafe { sort_callback(views.as_mut_ptr(), views.len()) };
+    if !sort_ascii_catalog_names(&mut views) {
+        // SAFETY: every view points into `files`, which remains alive and unchanged.
+        // Keep the Qt comparator for Unicode, lossy-decoded, and case-fold ties.
+        unsafe { sort_callback(views.as_mut_ptr(), views.len()) };
+    }
     views
         .into_iter()
         .filter_map(|view| {
@@ -151,6 +154,32 @@ fn discover_catalog_names(
             })
         })
         .collect()
+}
+
+fn sort_ascii_catalog_names(names: &mut [ExplorerI18nRawName]) -> bool {
+    let mut folded_names = std::collections::HashSet::with_capacity(names.len());
+    for name in names.iter() {
+        // SAFETY: each descriptor points into a filename held by `files`; names
+        // come from read_dir and are non-empty.
+        let bytes = unsafe { std::slice::from_raw_parts(name.data, name.len) };
+        if !bytes.is_ascii() {
+            return false;
+        }
+        let folded: Vec<u8> = bytes.iter().map(u8::to_ascii_lowercase).collect();
+        if !folded_names.insert(folded) {
+            return false;
+        }
+    }
+    names.sort_by(|left, right| {
+        // SAFETY: descriptors still point into the unchanged filename storage.
+        let left = unsafe { std::slice::from_raw_parts(left.data, left.len) };
+        // SAFETY: descriptors still point into the unchanged filename storage.
+        let right = unsafe { std::slice::from_raw_parts(right.data, right.len) };
+        left.iter()
+            .map(u8::to_ascii_lowercase)
+            .cmp(right.iter().map(u8::to_ascii_lowercase))
+    });
+    true
 }
 
 /// # Safety
