@@ -166,9 +166,13 @@ fn discover_catalog_names(
             // malformed UTF-8, where replacement behavior is codec-dependent.
             let raw = unsafe { std::slice::from_raw_parts(view.data, view.len) };
             let decoded = if raw.is_ascii()
-                || (utf8_locale && !raw.starts_with(&[0xef, 0xbb, 0xbf]) && std::str::from_utf8(raw).is_ok())
+                || (utf8_locale && std::str::from_utf8(raw).is_ok())
             {
-                String::from_utf8(raw.to_vec()).ok()?
+                // QString::fromUtf8 (used by QFile::decodeName with a UTF-8
+                // local codec) consumes one leading UTF-8 signature. Keep
+                // subsequent and embedded U+FEFF characters in the name.
+                let decoded = raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(raw);
+                String::from_utf8(decoded.to_vec()).ok()?
             } else {
                 let mut decoded = Vec::new();
                 let required = unsafe { decode_callback(view, std::ptr::null_mut(), 0) };

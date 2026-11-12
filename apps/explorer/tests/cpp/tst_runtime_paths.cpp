@@ -519,7 +519,10 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     QVERIFY(root.mkdir(QStringLiteral("unicode catalogs")));
     const QDir unicode(root.filePath(QStringLiteral("unicode catalogs")));
     QVERIFY(write(unicode.filePath(QStringLiteral("Åland.json")), QByteArrayLiteral("{}")));
+    QVERIFY(write(unicode.filePath(QStringLiteral("pt_BR.json")), QByteArrayLiteral("{\"bom\":true}")));
     QVERIFY(write(unicode.filePath(QStringLiteral("\uFEFFpt_BR.json")), QByteArrayLiteral("{}")));
+    QVERIFY(write(unicode.filePath(QStringLiteral("\uFEFF\uFEFFpt_BR.json")), QByteArrayLiteral("{}")));
+    QVERIFY(write(unicode.filePath(QStringLiteral("\uFEFF.json")), QByteArrayLiteral("{}")));
     const QString supplementaryName = QString::fromUcs4(U"🐈") + QStringLiteral(".json");
     const QString internalBomName = QStringLiteral("pt\uFEFF_BR.json");
     QVERIFY(write(unicode.filePath(supplementaryName), QByteArrayLiteral("{}")));
@@ -534,21 +537,28 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
                            qtCatalogNameMatches, qtCatalogNameDecode),
         &explorer_backend_utility_free);
     QVERIFY(unicodeResult != nullptr);
-    QCOMPARE(qtCatalogSortCalls, 0);
+    QCOMPARE(qtCatalogSortCalls, 1);
     QVERIFY(qtCatalogCompareCalls > 0);
-    QVERIFY(qtCatalogDecodeCalls > 0);
+    QCOMPARE(qtCatalogDecodeCalls, 0);
     QVERIFY(!qtCatalogDecodedNames.contains(QStringLiteral("Åland.json")));
-    QVERIFY(qtCatalogDecodedNames.contains(QStringLiteral("pt_BR.json")));
+    QVERIFY(!qtCatalogDecodedNames.contains(QStringLiteral("\uFEFFpt_BR.json")));
     QVERIFY(!qtCatalogDecodedNames.contains(supplementaryName));
     QVERIFY(!qtCatalogDecodedNames.contains(internalBomName));
     QCOMPARE(QFile::decodeName(QStringLiteral("Åland.json").toUtf8()), QStringLiteral("Åland.json"));
     QCOMPARE(QFile::decodeName(QStringLiteral("\uFEFFpt_BR.json").toUtf8()),
              QStringLiteral("pt_BR.json"));
+    QCOMPARE(QFile::decodeName(QStringLiteral("\uFEFF\uFEFFpt_BR.json").toUtf8()),
+             QStringLiteral("\uFEFFpt_BR.json"));
+    QCOMPARE(QFile::decodeName(QStringLiteral("\uFEFF.json").toUtf8()), QStringLiteral(".json"));
     QCOMPARE(QFile::decodeName(supplementaryName.toUtf8()), supplementaryName);
     QCOMPARE(QFile::decodeName(internalBomName.toUtf8()), internalBomName);
     QCOMPARE(Bridge::projectJson(unicodeResult.get(), 0,
         explorer_backend_utility_node(unicodeResult.get(), 0)).toObject()
             .value(QStringLiteral("language")).toString(), QStringLiteral("en_US"));
+
+    QVERIFY(write(QString::fromUtf8(tieSettings), QByteArrayLiteral("{\"locale\":\"pt_BR\"}")));
+    const auto bomCatalog = loadCatalog(unicode, QStringLiteral("pt_BR"));
+    QCOMPARE(bomCatalog.value(QStringLiteral("language")).toString(), QStringLiteral("pt_BR"));
 
     // Differentially check the BMP CJK domain against Qt's actual decode and
     // case-insensitive order under both UTF-8 and legacy C locales.
