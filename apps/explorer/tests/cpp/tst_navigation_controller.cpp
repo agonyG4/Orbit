@@ -74,6 +74,7 @@ class NavigationControllerTest final : public QObject
     void signalsObserveCoherentNavigationStateInCompatibleOrder();
     void reentrantHistoryNavigationSupersedesOuterDispatch();
     void reentrantLoadingNavigationSupersedesOuterDispatch();
+    void loadingAndErrorProjectionsPreserveSignalOrderAndUtf16();
     void reorderDuringLoadingKeepsContentDispatch();
 };
 
@@ -307,6 +308,33 @@ void NavigationControllerTest::reentrantLoadingNavigationSupersedesOuterDispatch
     QTRY_COMPARE(model.count(), 1);
     QCOMPARE(navigation.currentPath(), QStringLiteral("/second"));
     QVERIFY(!navigation.loading());
+}
+
+void NavigationControllerTest::loadingAndErrorProjectionsPreserveSignalOrderAndUtf16()
+{
+    FakeRustBackendClient client;
+    DirectoryModel model;
+    DirectoryWatchService watcher;
+    NavigationController navigation(&client, &model, &watcher);
+    QStringList order;
+    connect(&navigation, &NavigationController::loadingChanged, &navigation,
+            [&] { order.append(QStringLiteral("loading")); });
+    connect(&navigation, &NavigationController::loadErrorChanged, &navigation,
+            [&] { order.append(QStringLiteral("error")); });
+
+    const auto request = navigation.navigateTo(QStringLiteral("/broken"));
+    QVERIFY(navigation.loading());
+    QCOMPARE(order, QStringList{QStringLiteral("loading")});
+    order.clear();
+    QString invalidUtf16;
+    invalidUtf16.append(QChar(0xd800));
+    BackendError error;
+    error.requestId = request;
+    error.message = invalidUtf16;
+    client.failRequest(request, QStringLiteral("invalid_path"), error.message);
+    QTRY_VERIFY(!navigation.loading());
+    QCOMPARE(navigation.loadError(), invalidUtf16);
+    QCOMPARE(order, QStringList({QStringLiteral("loading"), QStringLiteral("error")}));
 }
 
 void NavigationControllerTest::reorderDuringLoadingKeepsContentDispatch()

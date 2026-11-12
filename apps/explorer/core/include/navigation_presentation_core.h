@@ -30,6 +30,10 @@ void explorer_nav_presentation_free(ExplorerNavigationPresentation *state);
 ExplorerNavigationPresentationView explorer_nav_presentation_view(const ExplorerNavigationPresentation *state);
 uint8_t explorer_nav_search_apply(ExplorerNavigationPresentation *state, uint8_t operation,
                                   ExplorerDirectoryKey root, ExplorerDirectoryKey query);
+bool explorer_nav_loading(const ExplorerNavigationPresentation *state);
+bool explorer_nav_set_loading(ExplorerNavigationPresentation *state, bool loading);
+ExplorerDirectoryKey explorer_nav_load_error(const ExplorerNavigationPresentation *state);
+bool explorer_nav_set_load_error(ExplorerNavigationPresentation *state, ExplorerDirectoryKey error);
 bool explorer_nav_set_ready(ExplorerNavigationPresentation *state, bool ready);
 bool explorer_nav_remote_state(const ExplorerNavigationPresentation *state);
 bool explorer_nav_remote_set(ExplorerNavigationPresentation *state, bool remote);

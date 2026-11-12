@@ -191,8 +191,6 @@ private:
     QVariantList m_tabs;
     int m_activeTabIndex = 0;
     std::unique_ptr<ExplorerNavigation, decltype(&explorer_navigation_free)> m_navigation;
-    bool m_loading = false;
-    QString m_loadError;
     RecentController *m_recentController = nullptr;
     RecentSourcePaths m_recentSourcePaths;
 };

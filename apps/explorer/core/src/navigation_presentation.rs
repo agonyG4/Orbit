@@ -10,6 +10,8 @@ pub struct NavigationPresentation {
     query: Vec<u16>,
     root: Vec<u16>,
     listing: ListingOptions,
+    loading: bool,
+    load_error: Vec<u16>,
 }
 
 struct ListingOptions {
@@ -30,6 +32,51 @@ impl Default for ListingOptions {
             previews: true,
         }
     }
+}
+
+/// # Safety
+/// State must be a live NavigationPresentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_loading(state: *const NavigationPresentation) -> bool {
+    unsafe { &*state }.loading
+}
+
+/// # Safety
+/// State must be live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_set_loading(
+    state: *mut NavigationPresentation,
+    loading: bool,
+) -> bool {
+    std::mem::replace(&mut unsafe { &mut *state }.loading, loading) != loading
+}
+
+/// # Safety
+/// State must be a live NavigationPresentation. Returned UTF-16 borrows until mutation or free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_load_error(
+    state: *const NavigationPresentation,
+) -> ExplorerDirectoryKey {
+    view(&unsafe { &*state }.load_error)
+}
+
+/// # Safety
+/// State must be live and exclusive. Input must be readable and separate from state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_nav_set_load_error(
+    state: *mut NavigationPresentation,
+    error: ExplorerDirectoryKey,
+) -> bool {
+    let Ok(error) = (unsafe { error.units() }) else {
+        return false;
+    };
+    let state = unsafe { &mut *state };
+    if state.load_error == error {
+        return false;
+    }
+    state.load_error.clear();
+    state.load_error.extend_from_slice(error);
+    true
 }
 
 #[repr(C)]
@@ -464,6 +511,26 @@ pub unsafe extern "C" fn explorer_nav_breadcrumbs_part(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loading_and_load_error_state_report_only_real_transitions_and_preserve_utf16() {
+        let mut state = NavigationPresentation::default();
+        // SAFETY: state is live; all borrowed input/output is used within this scope.
+        unsafe {
+            assert!(!explorer_nav_loading(&state));
+            assert!(!explorer_nav_set_loading(&mut state, false));
+            assert!(explorer_nav_set_loading(&mut state, true));
+            assert!(explorer_nav_loading(&state));
+            assert!(!explorer_nav_set_loading(&mut state, true));
+
+            let error = [0x0065, 0xd800, 0x0072];
+            assert!(explorer_nav_set_load_error(&mut state, view(&error)));
+            assert_eq!(explorer_nav_load_error(&state).units().unwrap(), error);
+            assert!(!explorer_nav_set_load_error(&mut state, view(&error)));
+            assert!(explorer_nav_set_load_error(&mut state, view(&[])));
+            assert!(explorer_nav_load_error(&state).units().unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn listing_options_report_changes_only_after_the_new_state_is_visible() {

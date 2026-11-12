@@ -262,12 +262,12 @@ int NavigationController::activeTabIndex() const
 
 bool NavigationController::loading() const
 {
-    return m_loading;
+    return explorer_nav_loading(m_presentation.get());
 }
 
 QString NavigationController::loadError() const
 {
-    return m_loadError;
+    return qtString(explorer_nav_load_error(m_presentation.get()));
 }
 
 bool NavigationController::searchActive() const
@@ -892,19 +892,15 @@ bool NavigationController::isRemotePath(const QString &path)
 
 void NavigationController::setLoading(bool loading)
 {
-    if (m_loading == loading) {
+    if (!explorer_nav_set_loading(m_presentation.get(), loading))
         return;
-    }
-    m_loading = loading;
     emit loadingChanged();
 }
 
 void NavigationController::setLoadError(const QString &error)
 {
-    if (m_loadError == error) {
+    if (!explorer_nav_set_load_error(m_presentation.get(), nativeString(error)))
         return;
-    }
-    m_loadError = error;
     emit loadErrorChanged();
 }
 
