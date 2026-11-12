@@ -736,6 +736,7 @@ enum QtVariantValue {
     Signed(i64),
     Unsigned(u64),
     String(String),
+    StringList(Option<String>),
     Double(f64),
 }
 
@@ -746,6 +747,7 @@ impl QtVariantValue {
             Self::Signed(value) => value.to_string(),
             Self::Unsigned(value) => value.to_string(),
             Self::String(value) => value.clone(),
+            Self::StringList(single) => single.clone().unwrap_or_default(),
             Self::Double(value) => qt_compatible_double_string(*value)?,
         })
     }
@@ -758,6 +760,7 @@ impl QtVariantValue {
             Self::String(value) => {
                 Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
             }
+            Self::StringList(_) => Some(false),
             Self::Double(value) => Some(*value != 0.0),
         }
     }
@@ -768,6 +771,7 @@ impl QtVariantValue {
             Self::Signed(value) => Some(*value as f64),
             Self::Unsigned(value) => Some(*value as f64),
             Self::String(value) => parse_qt_double(value),
+            Self::StringList(_) => Some(0.0),
             Self::Double(value) => Some(*value),
         }
     }
@@ -832,6 +836,55 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
                 return None;
             }
             Some(QtVariantValue::String(String::from_utf16(&units).ok()?))
+        }
+        11 if payload.len() >= 4 => {
+            // QDataStream writes QStringList as a count followed by that many
+            // QString values. Bound the count by the minimum bytes required
+            // per item before iterating untrusted stream data.
+            let count = u32::from_be_bytes(payload[..4].try_into().ok()?) as usize;
+            if count > payload.len().saturating_sub(4) / 4 {
+                return None;
+            }
+            let mut offset = 4usize;
+            let mut single = None;
+            for _ in 0..count {
+                let length = u32::from_be_bytes(
+                    payload
+                        .get(offset..offset.checked_add(4)?)?
+                        .try_into()
+                        .ok()?,
+                );
+                offset = offset.checked_add(4)?;
+                if length == u32::MAX {
+                    single = Some(String::new());
+                    continue;
+                }
+                let length = usize::try_from(length).ok()?;
+                if length % 2 != 0 {
+                    return None;
+                }
+                let end = offset.checked_add(length)?;
+                let bytes = payload.get(offset..end)?;
+                let units = bytes
+                    .chunks_exact(2)
+                    .map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
+                if units.clone().any(|unit| unit == 0) {
+                    return None;
+                }
+                if count == 1 {
+                    let mut decoded = String::new();
+                    for code_point in char::decode_utf16(units) {
+                        decoded.push(code_point.ok()?);
+                    }
+                    single = Some(decoded);
+                } else if !char::decode_utf16(units).all(|code_point| code_point.is_ok()) {
+                    return None;
+                }
+                offset = end;
+            }
+            (offset == payload.len()).then_some(QtVariantValue::StringList(
+                (count == 1).then(|| single.unwrap_or_default()),
+            ))
         }
         _ => None,
     }

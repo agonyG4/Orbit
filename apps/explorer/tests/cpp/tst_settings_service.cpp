@@ -92,6 +92,7 @@ private slots:
     void fallsBackForQtVariantValues();
     void comparesQtByteArrayAndStringListConversions();
     void decodesSupportedQtVariantStreamsAndMergesOnSave();
+    void decodesQtStringListVariantStreamsAndMergesOnSave();
     void decodesSignedAndUnsignedQtVariantStreamsAndMergesOnSave();
     void fallsBackForMalformedQtIntegerVariantPayloads();
     void fallsBackForUnverifiedQtVariantPayloads();
@@ -761,6 +762,76 @@ void SettingsServiceTest::decodesSupportedQtVariantStreamsAndMergesOnSave()
     QSettings unsupportedReference(unsupportedPath, QSettings::IniFormat);
     QCOMPARE(SettingsService(unsupportedPath).load().currentPath,
              unsupportedReference.value(QStringLiteral("Explorer/currentPath")).toString());
+}
+
+void SettingsServiceTest::decodesQtStringListVariantStreamsAndMergesOnSave()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QStringList> fixtures{
+        {},
+        {QStringLiteral("single")},
+        {QString()},
+        {QString(), QStringLiteral("café"), QString::fromUtf8("文件 🚀"), QStringLiteral("0")},
+    };
+
+    for (qsizetype index = 0; index < fixtures.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("string-list-variant-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QVariant variant = QVariant::fromValue(fixtures[index]);
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=")
+            + qtVariantIniValue(variant)
+            + QByteArrayLiteral("\nshowPreview=")
+            + qtVariantIniValue(variant)
+            + QByteArrayLiteral("\nzoomLevel=")
+            + qtVariantIniValue(variant)
+            + QByteArrayLiteral("\n[Other]\nkeep=preserved\n");
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QSettings reference(path, QSettings::IniFormat);
+        const QString expectedPath = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        const bool expectedPreview = reference.value(QStringLiteral("Explorer/showPreview")).toBool();
+        const double expectedZoom = reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), contents.constData());
+        const ExplorerSettings actual = SettingsService(path).load();
+        QCOMPARE(actual.currentPath, expectedPath);
+        QCOMPARE(actual.showPreview, expectedPreview);
+        QCOMPARE(actual.zoomLevel, expectedZoom);
+
+        QVERIFY(SettingsService(path).save(actual));
+        QSettings merged(path, QSettings::IniFormat);
+        merged.sync();
+        QCOMPARE(merged.value(QStringLiteral("Explorer/currentPath")).toString(), expectedPath);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/showPreview")).toBool(), expectedPreview);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/zoomLevel")).toDouble(), expectedZoom);
+        QCOMPARE(merged.value(QStringLiteral("Other/keep")).toString(), QStringLiteral("preserved"));
+    }
+
+    // Unknown/malformed metatypes remain outside the verified Rust subset.
+    const QList<QByteArray> malformedStreams{
+        QByteArrayLiteral("\\0\\0\\0\\v\\xff\\xff\\xff\\xff"), // hostile count
+        QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\1\\0\\0\\0\\1x"), // odd length
+        QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\1\\0\\0\\0\\2\\0"), // truncated
+        QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\1\\0\\0\\0\\2\\xd8\\0"), // unpaired surrogate
+        QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\1\\0\\0\\0\\2\\0\\0"), // embedded NUL
+        QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\0x"), // trailing bytes
+    };
+    for (qsizetype index = 0; index < malformedStreams.size(); ++index) {
+        const QString malformedPath = directory.filePath(QStringLiteral("string-list-malformed-%1.conf").arg(index));
+        QFile malformed(malformedPath);
+        QVERIFY(malformed.open(QIODevice::WriteOnly));
+        const QByteArray malformedContents = QByteArrayLiteral("[Explorer]\ncurrentPath=@Variant(")
+            + malformedStreams[index] + QByteArrayLiteral(")\n");
+        QCOMPARE(malformed.write(malformedContents), malformedContents.size());
+        malformed.close();
+        QVERIFY2(!explorer_settings_ini_compatible(malformedPath.toUtf8().constData()),
+                 malformedStreams[index].constData());
+        QSettings malformedReference(malformedPath, QSettings::IniFormat);
+        QCOMPARE(SettingsService(malformedPath).load().currentPath,
+                 malformedReference.value(QStringLiteral("Explorer/currentPath")).toString());
+    }
 }
 
 void SettingsServiceTest::decodesSignedAndUnsignedQtVariantStreamsAndMergesOnSave()
