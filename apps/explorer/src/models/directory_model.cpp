@@ -348,7 +348,7 @@ int DirectoryModel::indexedRow(const QString &path, quint64 generation, bool che
 
 int DirectoryModel::count() const
 {
-    return m_entries.size();
+    return static_cast<int>(explorer_directory_count(m_index));
 }
 
 int DirectoryModel::rowCount(const QModelIndex &parent) const
@@ -356,7 +356,7 @@ int DirectoryModel::rowCount(const QModelIndex &parent) const
     if (parent.isValid()) {
         return 0;
     }
-    return m_entries.size();
+    return count();
 }
 
 QVariant DirectoryModel::data(const QModelIndex &index, int role) const

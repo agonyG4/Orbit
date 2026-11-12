@@ -697,6 +697,8 @@ void DirectoryModelTest::resetNotificationsExposeConsistentRowsAndRejectNestedWr
     int before = 0, after = 0;
     connect(&model, &QAbstractItemModel::modelAboutToBeReset, &model, [&] {
         ++before;
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.count(), 1);
         DirectoryEntry found;
         QVERIFY(model.entryForPath(QStringLiteral("/old"), &found));
         QCOMPARE(model.generation(), quint64(1));
@@ -708,6 +710,8 @@ void DirectoryModelTest::resetNotificationsExposeConsistentRowsAndRejectNestedWr
     });
     connect(&model, &QAbstractItemModel::modelReset, &model, [&] {
         ++after;
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.count(), 1);
         DirectoryEntry found;
         QVERIFY(model.entryForPath(QStringLiteral("/new"), &found));
         QCOMPARE(found.fileName, QStringLiteral("new")); QCOMPARE(model.generation(), quint64(2));
@@ -727,6 +731,8 @@ void DirectoryModelTest::removalNotificationsExposeCurrentIndexedRows()
     int removedSignals = 0;
     connect(&model, &QAbstractItemModel::rowsAboutToBeRemoved, &model, [&](const QModelIndex &, int first, int last) {
         QCOMPARE(first, last);
+        QCOMPARE(model.rowCount(), 5 - removedSignals);
+        QCOMPARE(model.count(), 5 - removedSignals);
         DirectoryEntry found;
         QVERIFY(model.entryForPath(QStringLiteral("a"), &found)); QCOMPARE(found.fileName, QStringLiteral("first-a"));
         QVERIFY(model.entryForPath(QStringLiteral("c"), &found)); QCOMPARE(found.fileName, QStringLiteral("c"));
@@ -738,6 +744,7 @@ void DirectoryModelTest::removalNotificationsExposeCurrentIndexedRows()
     });
     connect(&model, &QAbstractItemModel::rowsRemoved, &model, [&](const QModelIndex &, int first, int last) {
         ++removedSignals; QCOMPARE(first, last);
+        QCOMPARE(model.rowCount(), 5 - removedSignals);
         DirectoryEntry found;
         QVERIFY(model.entryForPath(QStringLiteral("c"), &found)); QCOMPARE(found.fileName, QStringLiteral("c"));
         QVERIFY(model.entryForPath(QStringLiteral("d"), &found)); QCOMPARE(found.fileName, QStringLiteral("d"));
