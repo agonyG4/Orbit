@@ -17,6 +17,7 @@ class OpenWithControllerTest final : public QObject
 
 private slots:
     void exposesTypedApplicationCatalogAndSelection();
+    void catalogReadinessSurvivesApplicationsBeforeAndAfterDiscovery();
     void desktopCatalogDiscoveryIsGatedAndPublishesOnce();
     void reentrantDiscoveryKeepsNewestListAndDefault();
     void resolvesDesktopEntryForRecentHistory();
@@ -194,6 +195,41 @@ void OpenWithControllerTest::exposesTypedApplicationCatalogAndSelection()
     controller.selectApplication(QStringLiteral("org.example.Viewer"));
     QCOMPARE(controller.selectedApplicationId(), QStringLiteral("org.example.Viewer"));
     QCOMPARE(controller.selectedApplication().name, QStringLiteral("Viewer"));
+}
+
+void OpenWithControllerTest::catalogReadinessSurvivesApplicationsBeforeAndAfterDiscovery()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    Services::XdgPaths paths;
+    paths.dataHome = fixture.path();
+    const QString root = QDir(fixture.path()).filePath(QStringLiteral("applications"));
+    QVERIFY(QDir().mkpath(root));
+    QFile file(QDir(root).filePath(QStringLiteral("foo-bar.desktop")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write("[Desktop Entry]\nType=Application\nName=Catalog Foo\nExec=foo\n") > 0);
+    file.close();
+
+    Services::DesktopApplicationCatalog catalog(paths);
+    Services::MimeAppsService mimeApps(fixture.filePath(QStringLiteral("mimeapps.list")), 5000, paths);
+    OpenWithController controller;
+    controller.setCatalog(&catalog);
+    controller.setMimeAppsService(&mimeApps);
+    controller.setApplications({{
+        QStringLiteral("manual.desktop"), QStringLiteral("Manual"), {}, QStringLiteral("/manual.desktop")
+    }});
+    QCOMPARE(controller.applicationForId(QStringLiteral("manual")).name, QStringLiteral("Manual"));
+
+    controller.discover(fixture.filePath(QStringLiteral("image.png")));
+    QTRY_VERIFY(!controller.busy());
+    QCOMPARE(controller.applicationForId(QStringLiteral("foo/bar")).name, QStringLiteral("Catalog Foo"));
+
+    controller.setApplications({{
+        QStringLiteral("later.desktop"), QStringLiteral("Later"), {}, QStringLiteral("/later.desktop")
+    }});
+    QCOMPARE(controller.applications().size(), 1);
+    QCOMPARE(controller.applicationForId(QStringLiteral("foo/bar")).name, QStringLiteral("Catalog Foo"));
+    QVERIFY(controller.applicationForId(QStringLiteral("later")).name.isEmpty());
 }
 
 void OpenWithControllerTest::reentrantDiscoveryKeepsNewestListAndDefault()

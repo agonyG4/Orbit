@@ -183,7 +183,7 @@ void OpenWithController::setApplications(
     const QVector<OpenWithApplication> &applicationsValue)
 {
     m_applications = applicationsValue;
-    if (!m_catalogReady) {
+    if (!explorer_open_with_catalog_ready(m_openWith.get())) {
         m_catalog.clear();
         for (const OpenWithApplication &application : applicationsValue) {
             m_catalog.insert(application.id, application);
@@ -226,7 +226,7 @@ void OpenWithController::discover(const QString &path)
         for (const auto &entry : m_catalogService->snapshot()) {
             m_catalog.insert(entry.id, fromCatalogEntry(entry));
         }
-        m_catalogReady = true;
+        explorer_open_with_set_catalog_ready(m_openWith.get(), true);
 
         const QStringList associated = m_mimeAppsService == nullptr
             ? QStringList {}

@@ -31,6 +31,8 @@ ExplorerOpenWithView explorer_open_with_view(const ExplorerOpenWith *state);
 uint64_t explorer_open_with_begin(ExplorerOpenWith *state);
 bool explorer_open_with_current(const ExplorerOpenWith *state, uint64_t epoch);
 bool explorer_open_with_finish(ExplorerOpenWith *state, uint64_t epoch);
+bool explorer_open_with_catalog_ready(const ExplorerOpenWith *state);
+void explorer_open_with_set_catalog_ready(ExplorerOpenWith *state, bool ready);
 bool explorer_open_with_replace(ExplorerOpenWith *state, const ExplorerOpenWithChoice *choices, size_t len);
 bool explorer_open_with_select(ExplorerOpenWith *state, ExplorerDirectoryKey id);
 /* Lookup plans preserve the controller's exact, ready-catalog, and path precedence. */

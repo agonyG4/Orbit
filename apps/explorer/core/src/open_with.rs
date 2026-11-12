@@ -7,12 +7,21 @@ use std::slice;
 pub struct OpenWith {
     epoch: u64,
     busy: bool,
+    catalog_ready: bool,
     ids: Vec<Vec<u16>>,
     selected: Vec<u16>,
     error: Vec<u16>,
 }
 
 impl OpenWith {
+    fn catalog_ready(&self) -> bool {
+        self.catalog_ready
+    }
+
+    fn set_catalog_ready(&mut self, ready: bool) {
+        self.catalog_ready = ready;
+    }
+
     fn begin(&mut self) -> u64 {
         self.epoch = self.epoch.wrapping_add(1);
         self.busy = true;
@@ -238,6 +247,20 @@ pub unsafe extern "C" fn explorer_open_with_current(state: *const OpenWith, epoc
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_open_with_finish(state: *mut OpenWith, epoch: u64) -> bool {
     unsafe { &mut *state }.finish(epoch)
+}
+
+/// # Safety
+/// State must be live and readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_open_with_catalog_ready(state: *const OpenWith) -> bool {
+    unsafe { &*state }.catalog_ready()
+}
+
+/// # Safety
+/// State must be live and exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_open_with_set_catalog_ready(state: *mut OpenWith, ready: bool) {
+    unsafe { &mut *state }.set_catalog_ready(ready);
 }
 
 /// # Safety

@@ -81,7 +81,6 @@ private:
     std::unique_ptr<ExplorerOpenWith, decltype(&explorer_open_with_free)> m_openWith;
     DesktopCatalog m_catalog;
     QMetaObject::Connection m_catalogReadyConnection;
-    bool m_catalogReady = false;
 };
 
 } // namespace Astrea::Explorer::Native::Backend
