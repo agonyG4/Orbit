@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QPointer>
 #include <QtTest>
 
 #include "controllers/explorer_settings_controller.h"
@@ -35,6 +36,12 @@ private slots:
     void preservesMetadataWhenReorderingAndRemoving();
     void filtersWithoutConvertingProvidedVariantValues();
     void noOpDragDoesNotPersistAndSettingsUpdatesCancelDrag();
+    void reentrantSettingsChangeDuringCommitIsNotOverwritten();
+    void reentrantDragDuringCommitDoesNotReplaceOuterOperation();
+    void directModelDragDuringCommitRemainsActive();
+    void reentrantCommitDoesNotClearOuterCommitGuard();
+    void controllerDestructionDuringCommitSignalIsSafe();
+    void modelDestructionDuringCommitSignalIsSafe();
 };
 
 class HomeEnvironmentGuard final
@@ -449,6 +456,181 @@ void SidebarFavoritesControllerTest::noOpDragDoesNotPersistAndSettingsUpdatesCan
     QVERIFY(model);
     QVERIFY(!model->dragActive());
     QCOMPARE(pathAt(model->items(), 0), QStringLiteral("/custom/replaced"));
+}
+
+void SidebarFavoritesControllerTest::reentrantSettingsChangeDuringCommitIsNotOverwritten()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    const QString original = QStringLiteral("[\"/custom/one\",\"/custom/two\"]");
+    const QString replacement = QStringLiteral("[\"/custom/replaced\"]");
+    settingsController.setSidebarFavoritesJson(original);
+    SidebarFavoritesController favorites(&settingsController);
+    auto *model = qobject_cast<SidebarFavoritesModel *>(favorites.model());
+    QVERIFY(model);
+
+    QVERIFY(favorites.beginDrag(QStringLiteral("/custom/one")));
+    QVERIFY(favorites.previewMove(QStringLiteral("/custom/one"), 1));
+    connect(model, &SidebarFavoritesModel::dragActiveChanged, &favorites,
+            [&settingsController, replacement] {
+                settingsController.setSidebarFavoritesJson(replacement);
+            }, Qt::SingleShotConnection);
+
+    QVERIFY(!favorites.commitDrag());
+    QCOMPARE(settingsController.sidebarFavoritesJson(), replacement);
+    QCOMPARE(pathAt(favorites.favorites(), 0), QStringLiteral("/custom/replaced"));
+}
+
+void SidebarFavoritesControllerTest::reentrantDragDuringCommitDoesNotReplaceOuterOperation()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    settingsController.setSidebarFavoritesJson(
+        QStringLiteral("[\"/custom/one\",\"/custom/two\",\"/custom/three\"]"));
+    SidebarFavoritesController favorites(&settingsController);
+    auto *model = qobject_cast<SidebarFavoritesModel *>(favorites.model());
+    QVERIFY(model);
+
+    QVERIFY(favorites.beginDrag(QStringLiteral("/custom/one")));
+    QVERIFY(favorites.previewMove(QStringLiteral("/custom/one"), 2));
+    bool nestedDragStarted = true;
+    connect(model, &SidebarFavoritesModel::dragActiveChanged, &favorites,
+            [&favorites, &nestedDragStarted] {
+                nestedDragStarted = favorites.beginDrag(QStringLiteral("/custom/two"));
+                if (nestedDragStarted)
+                    favorites.previewMove(QStringLiteral("/custom/two"), 0);
+            }, Qt::SingleShotConnection);
+
+    QVERIFY(favorites.commitDrag());
+    QVERIFY(!nestedDragStarted);
+    QVERIFY(settingsController.sidebarFavoritesJson().contains(QStringLiteral("/custom/one")));
+    QVERIFY(settingsController.sidebarFavoritesJson().contains(QStringLiteral("/custom/two")));
+    QCOMPARE(pathAt(favorites.favorites(), 0), QStringLiteral("/custom/two"));
+    QCOMPARE(pathAt(favorites.favorites(), 1), QStringLiteral("/custom/three"));
+    QCOMPARE(pathAt(favorites.favorites(), 2), QStringLiteral("/custom/one"));
+    QVERIFY(!model->dragActive());
+}
+
+void SidebarFavoritesControllerTest::directModelDragDuringCommitRemainsActive()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    const QString original = QStringLiteral("[\"/custom/one\",\"/custom/two\",\"/custom/three\"]");
+    settingsController.setSidebarFavoritesJson(original);
+    SidebarFavoritesController favorites(&settingsController);
+    auto *model = qobject_cast<SidebarFavoritesModel *>(favorites.model());
+    QVERIFY(model);
+    QSignalSpy writes(&settingsController, &ExplorerSettingsController::sidebarFavoritesJsonChanged);
+
+    QVERIFY(favorites.beginDrag(QStringLiteral("/custom/one")));
+    QVERIFY(favorites.previewMove(QStringLiteral("/custom/one"), 2));
+    bool nestedDragStarted = false;
+    connect(model, &SidebarFavoritesModel::dragActiveChanged, &favorites,
+            [model, &nestedDragStarted] {
+                nestedDragStarted = model->beginDrag(QStringLiteral("/custom/two"));
+                if (nestedDragStarted)
+                    model->moveFavorite(QStringLiteral("/custom/two"), 2);
+            }, Qt::SingleShotConnection);
+
+    QVERIFY(!favorites.commitDrag());
+    QVERIFY(nestedDragStarted);
+    QVERIFY(model->dragActive());
+    QCOMPARE(writes.count(), 0);
+    QCOMPARE(settingsController.sidebarFavoritesJson(), original);
+    QCOMPARE(pathAt(model->items(), 0), QStringLiteral("/custom/three"));
+    QCOMPARE(pathAt(model->items(), 2), QStringLiteral("/custom/two"));
+
+    QVERIFY(favorites.commitDrag());
+    QCOMPARE(pathAt(favorites.favorites(), 0), QStringLiteral("/custom/three"));
+    QCOMPARE(pathAt(favorites.favorites(), 2), QStringLiteral("/custom/two"));
+}
+
+void SidebarFavoritesControllerTest::reentrantCommitDoesNotClearOuterCommitGuard()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    const QString original = QStringLiteral("[\"/custom/one\",\"/custom/two\",\"/custom/three\"]");
+    settingsController.setSidebarFavoritesJson(original);
+    SidebarFavoritesController favorites(&settingsController);
+    auto *model = qobject_cast<SidebarFavoritesModel *>(favorites.model());
+    QVERIFY(model);
+    QSignalSpy writes(&settingsController, &ExplorerSettingsController::sidebarFavoritesJsonChanged);
+
+    QVERIFY(favorites.beginDrag(QStringLiteral("/custom/one")));
+    QVERIFY(favorites.previewMove(QStringLiteral("/custom/one"), 2));
+    bool nestedDragStarted = false;
+    bool nestedCommitAccepted = true;
+    connect(model, &SidebarFavoritesModel::dragActiveChanged, &favorites,
+            [&favorites, model, &nestedDragStarted, &nestedCommitAccepted] {
+                nestedDragStarted = model->beginDrag(QStringLiteral("/custom/two"));
+                if (nestedDragStarted) {
+                    model->moveFavorite(QStringLiteral("/custom/two"), 2);
+                    nestedCommitAccepted = favorites.commitDrag();
+                }
+            }, Qt::SingleShotConnection);
+
+    QVERIFY(!favorites.commitDrag());
+    QVERIFY(nestedDragStarted);
+    QVERIFY(!nestedCommitAccepted);
+    QVERIFY(model->dragActive());
+    QCOMPARE(writes.count(), 0);
+    QCOMPARE(settingsController.sidebarFavoritesJson(), original);
+    QVERIFY(favorites.commitDrag());
+    QVERIFY(!model->dragActive());
+    QCOMPARE(pathAt(favorites.favorites(), 0), QStringLiteral("/custom/three"));
+    QCOMPARE(pathAt(favorites.favorites(), 2), QStringLiteral("/custom/two"));
+}
+
+void SidebarFavoritesControllerTest::controllerDestructionDuringCommitSignalIsSafe()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    settingsController.setSidebarFavoritesJson(QStringLiteral("[\"/custom/one\",\"/custom/two\"]"));
+    auto *favorites = new SidebarFavoritesController(&settingsController);
+    QPointer<SidebarFavoritesController> guard(favorites);
+    auto *model = qobject_cast<SidebarFavoritesModel *>(favorites->model());
+    QVERIFY(model);
+    QVERIFY(favorites->beginDrag(QStringLiteral("/custom/one")));
+    QVERIFY(favorites->previewMove(QStringLiteral("/custom/one"), 1));
+    connect(model, &SidebarFavoritesModel::dragActiveChanged, model,
+            [favorites] { delete favorites; }, Qt::SingleShotConnection);
+
+    QVERIFY(!favorites->commitDrag());
+    QVERIFY(guard.isNull());
+    QCOMPARE(settingsController.sidebarFavoritesJson(),
+             QStringLiteral("[\"/custom/one\",\"/custom/two\"]"));
+}
+
+void SidebarFavoritesControllerTest::modelDestructionDuringCommitSignalIsSafe()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    const QString original = QStringLiteral("[\"/custom/one\",\"/custom/two\"]");
+    settingsController.setSidebarFavoritesJson(original);
+    SidebarFavoritesController favorites(&settingsController);
+    auto *model = qobject_cast<SidebarFavoritesModel *>(favorites.model());
+    QVERIFY(model);
+    QPointer<SidebarFavoritesModel> guard(model);
+    QVERIFY(favorites.beginDrag(QStringLiteral("/custom/one")));
+    QVERIFY(favorites.previewMove(QStringLiteral("/custom/one"), 1));
+    connect(model, &SidebarFavoritesModel::dragActiveChanged, model,
+            [model] { delete model; }, Qt::SingleShotConnection);
+
+    QVERIFY(!favorites.commitDrag());
+    QVERIFY(guard.isNull());
+    QCOMPARE(settingsController.sidebarFavoritesJson(), original);
 }
 
 QTEST_GUILESS_MAIN(SidebarFavoritesControllerTest)

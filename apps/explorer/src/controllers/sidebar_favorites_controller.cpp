@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
+#include <QPointer>
 #include <QStringDecoder>
 #include <vector>
 
@@ -12,6 +13,27 @@
 
 namespace Astrea::Explorer::Native::Backend {
 namespace {
+class DragCommitScope final
+{
+  public:
+    DragCommitScope(SidebarFavoritesController *controller, bool *inProgress)
+        : m_controller(controller), m_inProgress(inProgress)
+    {
+        *m_inProgress = true;
+    }
+    ~DragCommitScope()
+    {
+        if (m_controller)
+            *m_inProgress = false;
+    }
+    DragCommitScope(const DragCommitScope &) = delete;
+    DragCommitScope &operator=(const DragCommitScope &) = delete;
+
+  private:
+    QPointer<SidebarFavoritesController> m_controller;
+    bool *m_inProgress;
+};
+
 ExplorerCoreString string(const QByteArray &value)
 {
     return {reinterpret_cast<const uint8_t *>(value.constData()), size_t(value.size())};
@@ -186,6 +208,8 @@ void SidebarFavoritesController::move(const QString &path, int targetIndex)
 }
 bool SidebarFavoritesController::beginDrag(const QString &path)
 {
+    if (m_dragCommitInProgress)
+        return false;
     return m_model->beginDrag(path);
 }
 bool SidebarFavoritesController::previewMove(const QString &path, int finalIndex)
@@ -194,10 +218,28 @@ bool SidebarFavoritesController::previewMove(const QString &path, int finalIndex
 }
 bool SidebarFavoritesController::commitDrag()
 {
-    if (!m_model->dragActive())
+    if (m_dragCommitInProgress || !m_model->dragActive())
         return false;
-    const auto core = current();
+    DragCommitScope commitScope(this, &m_dragCommitInProgress);
+    QPointer<SidebarFavoritesController> controllerGuard(this);
+    QPointer<SidebarFavoritesModel> modelGuard(m_model);
+    QPointer<ExplorerSettingsController> settingsGuard(m_settings);
+    const auto snapshot = current();
     const auto committed = m_model->commitDrag();
+    if (!controllerGuard || !modelGuard || !settingsGuard)
+        return false;
+    // Direct model callers can start another drag from the synchronous signal.
+    // Leave that newer operation active and let its own commit persist it.
+    if (modelGuard->dragActive())
+        return false;
+    // commitDrag emits dragActiveChanged synchronously. Reentrant observers may
+    // update settings there, so only persist if the Rust snapshot is still current.
+    const auto core = current();
+    bool snapshotMatches = false;
+    require(explorer_favorites_drag_snapshot_matches(snapshot.get(), core.get(),
+                                                      &snapshotMatches));
+    if (!snapshotMatches)
+        return false;
     return persistEdit(
         core, 2, {}, {}, {},
         QString::fromUtf8(

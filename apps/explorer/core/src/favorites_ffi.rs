@@ -282,6 +282,24 @@ pub unsafe extern "C" fn explorer_favorites_visible(
     })
 }
 /// # Safety
+/// Both states are live and immutable; `out` is a separate writable bool.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorites_drag_snapshot_matches(
+    snapshot: *const ExplorerFavorites,
+    current: *const ExplorerFavorites,
+    out: *mut bool,
+) -> i32 {
+    status(|| {
+        if snapshot.is_null() || current.is_null() || out.is_null() {
+            return Err(1);
+        }
+        // SAFETY: caller supplies live immutable states and a separate output pointer.
+        let matches = unsafe { (&*snapshot).policy.drag_snapshot_matches(&(&*current).policy) };
+        unsafe { *out = matches };
+        Ok(())
+    })
+}
+/// # Safety
 /// Live immutable state, readable inputs, separate writable output. See favorites_core.h.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_favorites_edit(

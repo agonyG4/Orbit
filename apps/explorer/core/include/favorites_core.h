@@ -46,6 +46,9 @@ int32_t explorer_favorites_query(const ExplorerFavorites *state, int32_t query,
 /* Writes one 0/1 byte per input path, retaining original indices and Qt values. */
 int32_t explorer_favorites_visible(const ExplorerFavorites *state, ExplorerCoreStringList paths,
                                    uint8_t *out);
+/* True when a drag's original visible items still match current settings. */
+int32_t explorer_favorites_drag_snapshot_matches(const ExplorerFavorites *snapshot,
+                                                  const ExplorerFavorites *current, bool *out);
 /* operation: 0 pin, 1 remove, 2 commit drag (only when normalized order differs).
  * Commit items_json must be a JSON array. Other operations ignore its contents.
  * Every success returns an independently owned edit, including no-op edits. */

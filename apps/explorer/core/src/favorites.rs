@@ -256,6 +256,11 @@ impl Favorites {
             Edit::favorites(items)
         }
     }
+
+    /// A drag result is safe to persist only while its source sidebar state is current.
+    pub fn drag_snapshot_matches(&self, current: &Self) -> bool {
+        self.items == current.items
+    }
 }
 
 #[cfg(test)]
@@ -364,6 +369,15 @@ mod tests {
         let edit = f.commit(items.clone());
         assert_eq!(edit.destination, Destination::Favorites);
         assert_eq!(edit.value, Value::Array(items));
+    }
+
+    #[test]
+    fn drag_snapshot_rejects_settings_updates_that_change_sidebar_items() {
+        let original = favorites(r#"["/custom/one","/custom/two"]"#, "[]", "");
+        let unchanged = favorites(r#"["/custom/one","/custom/two"]"#, "[]", "");
+        let replaced = favorites(r#"["/custom/replaced"]"#, "[]", "");
+        assert!(original.drag_snapshot_matches(&unchanged));
+        assert!(!original.drag_snapshot_matches(&replaced));
     }
     #[test]
     fn user_dirs_follow_legacy_exact_matching_home_substitution_and_fallback() {

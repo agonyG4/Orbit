@@ -57,6 +57,7 @@ class SidebarFavoritesController final : public QObject
     ExplorerSettingsController *m_settings = nullptr;
     SidebarFavoritesModel *m_model = nullptr;
     int m_revision = 0;
+    bool m_dragCommitInProgress = false;
 };
 
 } // namespace Astrea::Explorer::Native::Backend
