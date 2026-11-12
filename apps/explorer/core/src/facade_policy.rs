@@ -1,6 +1,147 @@
 //! Directory metrics projection and trash routing policy for the Explorer facade.
 use crate::directory_index_ffi::ExplorerDirectoryKey;
 
+#[derive(Default)]
+pub struct DialogState {
+    active: bool,
+    mode: Vec<u16>,
+    patterns: Vec<Vec<u16>>,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_facade_dialog_new() -> *mut DialogState {
+    Box::into_raw(Box::new(DialogState {
+        mode: "browse".encode_utf16().collect(),
+        ..Default::default()
+    }))
+}
+
+/// # Safety
+/// State must be null or a live allocation consumed exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_free(state: *mut DialogState) {
+    if !state.is_null() {
+        drop(unsafe { Box::from_raw(state) });
+    }
+}
+
+/// # Safety
+/// State is live and shared without concurrent mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_active(state: &DialogState) -> bool {
+    state.active
+}
+
+/// # Safety
+/// State is live; mode is borrowed until its next mutation or free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_mode(state: &DialogState) -> ExplorerDirectoryKey {
+    ExplorerDirectoryKey {
+        data: state.mode.as_ptr(),
+        len: state.mode.len(),
+    }
+}
+
+/// # Safety
+/// State is live and shared without concurrent mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_pattern_count(state: &DialogState) -> usize {
+    state.patterns.len()
+}
+
+/// # Safety
+/// State is live; the selected pattern is borrowed until its next mutation or free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_pattern(
+    state: &DialogState,
+    index: usize,
+) -> ExplorerDirectoryKey {
+    state.patterns.get(index).map_or(
+        ExplorerDirectoryKey {
+            data: std::ptr::null(),
+            len: 0,
+        },
+        |v| ExplorerDirectoryKey {
+            data: v.as_ptr(),
+            len: v.len(),
+        },
+    )
+}
+
+/// # Safety
+/// State is live and exclusively accessed; input is readable for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_set_active(
+    state: &mut DialogState,
+    active: bool,
+) -> bool {
+    if state.active == active {
+        return false;
+    }
+    state.active = active;
+    true
+}
+
+/// # Safety
+/// State is live and exclusively accessed; input is readable for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_set_mode(
+    state: &mut DialogState,
+    mode: ExplorerDirectoryKey,
+) -> bool {
+    let Ok(mode) = (unsafe { mode.units() }) else {
+        return false;
+    };
+    if state.mode == mode {
+        return false;
+    }
+    state.mode.clear();
+    state.mode.extend_from_slice(mode);
+    true
+}
+
+/// # Safety
+/// State is live and exclusively accessed; descriptors and their ranges are readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_set_patterns(
+    state: &mut DialogState,
+    patterns: *const ExplorerDirectoryKey,
+    count: usize,
+) -> bool {
+    let Some(patterns) = (unsafe { crate::backend_protocol::array(patterns, count) }) else {
+        return false;
+    };
+    let Some(patterns) = patterns
+        .iter()
+        .map(|p| unsafe { p.units().ok().map(<[u16]>::to_vec) })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    if state.patterns == patterns {
+        return false;
+    }
+    state.patterns = patterns;
+    true
+}
+
+/// # Safety
+/// State and input ranges are live/readable for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_dialog_state_matches(
+    state: &DialogState,
+    is_directory: bool,
+    name: ExplorerDirectoryKey,
+) -> bool {
+    if is_directory || state.patterns.is_empty() {
+        return true;
+    }
+    let Ok(name) = (unsafe { name.units() }) else {
+        return false;
+    };
+    crate::dialog_filter::matches_patterns(is_directory, name, &state.patterns)
+}
+
 fn qt_file_path(base: &[u16], name: &[u16]) -> Vec<u16> {
     let slash = u16::from(b'/');
     if name.first() == Some(&slash) || name.starts_with(&[u16::from(b':'), slash]) {
@@ -281,18 +422,14 @@ pub unsafe extern "C" fn explorer_facade_model_revision_free(state: *mut ModelRe
 /// # Safety
 /// State is live and exclusively accessed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_facade_model_revision_advance(
-    state: &mut ModelRevision,
-) -> i32 {
+pub unsafe extern "C" fn explorer_facade_model_revision_advance(state: &mut ModelRevision) -> i32 {
     state.advance()
 }
 
 /// # Safety
 /// State is live and shared without concurrent mutation.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn explorer_facade_model_revision_value(
-    state: &ModelRevision,
-) -> i32 {
+pub unsafe extern "C" fn explorer_facade_model_revision_value(state: &ModelRevision) -> i32 {
     state.0
 }
 

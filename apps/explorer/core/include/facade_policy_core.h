@@ -10,6 +10,17 @@ extern "C" {
 typedef struct ExplorerFacadeMetrics ExplorerFacadeMetrics;
 typedef struct ExplorerFacadeActions ExplorerFacadeActions;
 typedef struct ExplorerFacadeModelRevision ExplorerFacadeModelRevision;
+typedef struct ExplorerFacadeDialog ExplorerFacadeDialog;
+ExplorerFacadeDialog *explorer_facade_dialog_new(void);
+void explorer_facade_dialog_free(ExplorerFacadeDialog *state);
+bool explorer_facade_dialog_active(const ExplorerFacadeDialog *state);
+ExplorerDirectoryKey explorer_facade_dialog_mode(const ExplorerFacadeDialog *state);
+size_t explorer_facade_dialog_pattern_count(const ExplorerFacadeDialog *state);
+ExplorerDirectoryKey explorer_facade_dialog_pattern(const ExplorerFacadeDialog *state, size_t index);
+bool explorer_facade_dialog_set_active(ExplorerFacadeDialog *state, bool active);
+bool explorer_facade_dialog_set_mode(ExplorerFacadeDialog *state, ExplorerDirectoryKey mode);
+bool explorer_facade_dialog_set_patterns(ExplorerFacadeDialog *state, const ExplorerDirectoryKey *patterns, size_t count);
+bool explorer_facade_dialog_state_matches(const ExplorerFacadeDialog *state, bool is_directory, ExplorerDirectoryKey name);
 ExplorerFacadeModelRevision *explorer_facade_model_revision_new(void);
 void explorer_facade_model_revision_free(ExplorerFacadeModelRevision *state);
 int32_t explorer_facade_model_revision_advance(ExplorerFacadeModelRevision *state);

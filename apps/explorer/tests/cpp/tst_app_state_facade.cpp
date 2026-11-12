@@ -59,6 +59,7 @@ private slots:
     void projectsSynchronousWallpaperFailure();
     void wallpaperUsesAvailableExecutable();
     void matchesDialogWildcardsLikeQt();
+    void dialogStateTransitionsPreserveQStringSemantics();
     void propagatesNavigationAndBackendFailure();
     void preservesSelectionAcrossModelRefresh();
     void delegatesQmlModelMutationsToNativeBoundary();
@@ -1352,6 +1353,48 @@ void AppStateFacadeTest::matchesDialogWildcardsLikeQt()
                      qPrintable(QStringLiteral("pattern=%1 name=%2").arg(pattern, name)));
         }
     }
+}
+
+void AppStateFacadeTest::dialogStateTransitionsPreserveQStringSemantics()
+{
+    FacadeFixture fixture;
+    AppStateFacade facade(facadeDependencies(fixture));
+    QSignalSpy changed(&facade, &AppStateFacade::dialogStateChanged);
+
+    facade.setDialogActive(false);
+    facade.setDialogMode(QStringLiteral("browse"));
+    facade.setDialogFilePatterns({});
+    QCOMPARE(changed.count(), 0);
+
+    QString malformed;
+    malformed.append(QChar(0xd800));
+    malformed.append(QChar(0xdc00));
+    facade.setDialogMode(malformed);
+    QCOMPARE(facade.dialogMode(), malformed);
+    QCOMPARE(changed.count(), 1);
+    facade.setDialogMode(malformed);
+    QCOMPARE(changed.count(), 1);
+    facade.setDialogFilePatterns({malformed, QStringLiteral("*.txt")});
+    QCOMPARE(facade.dialogFilePatterns(), QStringList({malformed, QStringLiteral("*.txt")}));
+    QCOMPARE(changed.count(), 2);
+    facade.setDialogFilePatterns({malformed, QStringLiteral("*.txt")});
+    QCOMPARE(changed.count(), 2);
+
+    bool reentered = false;
+    QStringList modesAtSignal;
+    connect(&facade, &AppStateFacade::dialogStateChanged, &facade, [&] {
+        modesAtSignal.append(facade.dialogMode());
+        if (!reentered) {
+            reentered = true;
+            facade.setDialogMode(QStringLiteral("reentrant"));
+        }
+    });
+    facade.setDialogActive(true);
+    QVERIFY(reentered);
+    QVERIFY(facade.dialogActive());
+    QCOMPARE(facade.dialogMode(), QStringLiteral("reentrant"));
+    QCOMPARE(changed.count(), 4);
+    QCOMPARE(modesAtSignal, QStringList({malformed, QStringLiteral("reentrant")}));
 }
 
 void AppStateFacadeTest::normalizesNetworkAddressBeforeDispatch()

@@ -101,6 +101,10 @@ fn matches(name: &[u16], pattern: &[u16]) -> bool {
     }
 }
 
+pub(crate) fn matches_patterns(is_directory: bool, name: &[u16], patterns: &[Vec<u16>]) -> bool {
+    is_directory || patterns.is_empty() || patterns.iter().any(|pattern| matches(name, pattern))
+}
+
 /// # Safety
 /// All descriptors and their UTF-16 ranges must be readable during the call.
 #[unsafe(no_mangle)]

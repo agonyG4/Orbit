@@ -639,9 +639,8 @@ private:
     Runtime::ExplorerRuntimePaths m_runtimePaths;
     std::unique_ptr<ExplorerFacadeModelRevision, decltype(&explorer_facade_model_revision_free)> m_fileModelRevision{
         explorer_facade_model_revision_new(), &explorer_facade_model_revision_free};
-    bool m_dialogActive = false;
-    QString m_dialogMode {QStringLiteral("browse")};
-    QStringList m_dialogFilePatterns;
+    std::unique_ptr<ExplorerFacadeDialog, decltype(&explorer_facade_dialog_free)> m_dialog{
+        explorer_facade_dialog_new(), &explorer_facade_dialog_free};
     std::unique_ptr<ExplorerFacadeMetrics, decltype(&explorer_facade_metrics_free)> m_metrics;
 };
 

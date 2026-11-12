@@ -841,17 +841,22 @@ bool AppStateFacade::inTrashView() const
 
 bool AppStateFacade::dialogActive() const
 {
-    return m_dialogActive;
+    return explorer_facade_dialog_active(m_dialog.get());
 }
 
 QString AppStateFacade::dialogMode() const
 {
-    return m_dialogMode;
+    return qtString(explorer_facade_dialog_mode(m_dialog.get()));
 }
 
 QStringList AppStateFacade::dialogFilePatterns() const
 {
-    return m_dialogFilePatterns;
+    QStringList patterns;
+    const auto count = explorer_facade_dialog_pattern_count(m_dialog.get());
+    patterns.reserve(qsizetype(count));
+    for (size_t i = 0; i < count; ++i)
+        patterns.append(qtString(explorer_facade_dialog_pattern(m_dialog.get(), i)));
+    return patterns;
 }
 
 QStringList AppStateFacade::clipboardFiles() const
@@ -1234,28 +1239,28 @@ void AppStateFacade::setSidebarHiddenDefaultFavoritesJson(const QString &json)
 
 void AppStateFacade::setDialogActive(bool active)
 {
-    if (m_dialogActive == active) {
+    if (!explorer_facade_dialog_set_active(m_dialog.get(), active)) {
         return;
     }
-    m_dialogActive = active;
     emit dialogStateChanged();
 }
 
 void AppStateFacade::setDialogMode(const QString &mode)
 {
-    if (m_dialogMode == mode) {
+    if (!explorer_facade_dialog_set_mode(m_dialog.get(), nativeString(mode))) {
         return;
     }
-    m_dialogMode = mode;
     emit dialogStateChanged();
 }
 
 void AppStateFacade::setDialogFilePatterns(const QStringList &patterns)
 {
-    if (m_dialogFilePatterns == patterns) {
+    QList<ExplorerDirectoryKey> nativePatterns;
+    nativePatterns.reserve(patterns.size());
+    for (const auto &pattern : patterns)
+        nativePatterns.append(nativeString(pattern));
+    if (!explorer_facade_dialog_set_patterns(m_dialog.get(), nativePatterns.constData(), size_t(nativePatterns.size())))
         return;
-    }
-    m_dialogFilePatterns = patterns;
     emit dialogStateChanged();
 }
 
@@ -2003,12 +2008,7 @@ bool AppStateFacade::fileMatchesDialogFilter(
     const QString &fileName,
     bool isDirectory) const
 {
-    QList<ExplorerDirectoryKey> patterns;
-    patterns.reserve(m_dialogFilePatterns.size());
-    for (const auto &pattern : m_dialogFilePatterns)
-        patterns.append(nativeString(pattern));
-    return explorer_facade_dialog_matches(isDirectory, nativeString(fileName),
-                                          patterns.constData(), size_t(patterns.size()));
+    return explorer_facade_dialog_state_matches(m_dialog.get(), isDirectory, nativeString(fileName));
 }
 
 void AppStateFacade::dropFilePaths(
