@@ -529,9 +529,6 @@ fn decode_qt_string(raw: &str) -> Option<String> {
     } else {
         raw
     };
-    if !quoted && raw.contains(';') {
-        return None;
-    }
     if raw.starts_with('@') && !raw.starts_with("@@") {
         return None;
     }
@@ -581,9 +578,14 @@ fn decode_qt_string(raw: &str) -> Option<String> {
                 }
                 out.push(value);
             }
-            // QSettings has additional escape/list rules. Fall back instead
-            // of guessing for sequences this codec has not differentially
-            // verified against Qt's IniFormat implementation.
+            // QSettings discards unrecognized ASCII escapes (both the slash
+            // and escaped byte), except `\\?`, which retains the question
+            // mark.
+            // Its byte-oriented handling of non-ASCII escaped characters is
+            // different, so leave those to QSettings.
+            '?' => out.push('?' as u16),
+            '\'' => return None,
+            other if other.is_ascii() => {}
             _ => return None,
         }
     }

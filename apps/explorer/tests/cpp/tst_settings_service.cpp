@@ -35,6 +35,8 @@ private slots:
     void readsEscapedQuotedListsWithoutFallback();
     void readsEscapedListCommasWithoutFallback();
     void readsEscapedCommasInScalarAndQuotedListWithoutFallback();
+    void readsUnknownAsciiEscapesAsQSettingsDoesAndMergesOnSave();
+    void fallsBackForUnknownNonAsciiEscapes();
     void fallsBackForUnsupportedListElements();
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
@@ -175,6 +177,78 @@ void SettingsServiceTest::readsEscapedCommasInScalarAndQuotedListWithoutFallback
     }
 }
 
+void SettingsServiceTest::readsUnknownAsciiEscapesAsQSettingsDoesAndMergesOnSave()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    // Include plain and quoted scalars, unknown escapes at both edges, a
+    // QStringList, and literal Unicode adjacent to the escaped ASCII bytes.
+    QList<QByteArray> rawValues{
+        QByteArrayLiteral("a\\qz"), QByteArrayLiteral("\\u0041"),
+        QByteArrayLiteral("\\_x\\-\\ ?"), QByteArrayLiteral("\\8x"),
+        QByteArrayLiteral("\"café\\q文件\""), QByteArrayLiteral("left\\q"),
+        QByteArrayLiteral("\\qright"), QByteArrayLiteral("a\\q,b\\u"),
+        QByteArrayLiteral("pre\\?post"), QByteArrayLiteral("\"pre\\?post\""),
+        QByteArrayLiteral("pre\\?post,z"),
+    };
+    // Differentially exercise every printable ASCII escape that is not one
+    // of Qt's named, numeric, quote, slash, or list-separator escapes. Test
+    // each in scalar, quoted scalar, and list positions, including INI syntax
+    // characters such as @, ;, =, #, and brackets.
+    const QByteArray recognized = QByteArrayLiteral("abfvsnrt\\\",x01234567?'");
+    for (unsigned char escaped = 0x20; escaped <= 0x7e; ++escaped) {
+        if (recognized.contains(char(escaped)))
+            continue;
+        const QByteArray sequence = QByteArrayLiteral("\\") + char(escaped);
+        rawValues.append(QByteArrayLiteral("pre") + sequence + QByteArrayLiteral("post"));
+        rawValues.append(QByteArrayLiteral("\"pre") + sequence + QByteArrayLiteral("post\""));
+        rawValues.append(QByteArrayLiteral("pre") + sequence + QByteArrayLiteral("post,z"));
+    }
+    for (qsizetype index = 0; index < rawValues.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("unknown-escape-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + rawValues[index]
+            + QByteArrayLiteral("\n[Other]\nkeep=untouched\n");
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QSettings reference(path, QSettings::IniFormat);
+        const QString expected = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        const bool compatible = explorer_settings_ini_compatible(path.toUtf8().constData());
+        QVERIFY2(compatible, rawValues[index].constData());
+        const auto actual = SettingsService(path).load();
+        QCOMPARE(actual.currentPath, expected);
+        QVERIFY(SettingsService(path).save(actual));
+        reference.sync();
+        QCOMPARE(reference.value(QStringLiteral("Explorer/currentPath")).toString(), expected);
+        QCOMPARE(reference.value(QStringLiteral("Other/keep")).toString(), QStringLiteral("untouched"));
+    }
+}
+
+void SettingsServiceTest::fallsBackForUnknownNonAsciiEscapes()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QByteArray> values{QByteArrayLiteral("\\☃x"),
+                                   QByteArrayLiteral("\"pre\\'post\""),
+                                   QByteArrayLiteral("pre\\'post"),
+                                   QByteArrayLiteral("pre\\'post,z")};
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("unsupported-escape-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + values[index] + '\n';
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QSettings reference(path, QSettings::IniFormat);
+        const QString expected = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        QVERIFY2(!explorer_settings_ini_compatible(path.toUtf8().constData()), values[index].constData());
+        QCOMPARE(SettingsService(path).load().currentPath, expected);
+    }
+}
+
 void SettingsServiceTest::convertsQtBooleanStringsWithoutFallback()
 {
     QTemporaryDir directory;
@@ -298,7 +372,7 @@ void SettingsServiceTest::readsQtEscapedSpacesWithoutFallback()
     const auto unknownEscapeContents = QByteArrayLiteral("[Explorer]\ncurrentPath=left\\qright\n");
     QCOMPARE(unknownEscapeFile.write(unknownEscapeContents), unknownEscapeContents.size());
     unknownEscapeFile.close();
-    QVERIFY(!explorer_settings_ini_compatible(unknownEscapePath.toUtf8().constData()));
+    QVERIFY(explorer_settings_ini_compatible(unknownEscapePath.toUtf8().constData()));
     QSettings unknownEscapeReference(unknownEscapePath, QSettings::IniFormat);
     QCOMPARE(SettingsService(unknownEscapePath).load().currentPath,
              unknownEscapeReference.value(QStringLiteral("Explorer/currentPath")).toString());
