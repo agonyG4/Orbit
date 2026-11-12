@@ -2,7 +2,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 use crate::desktop::{self, DesktopApplication};
 use crate::mime_apps::{self, XdgPaths};
-use crate::{ExplorerCoreBytes, ExplorerCoreString, ExplorerCoreStringList};
+use crate::{
+    ExplorerCoreBytes, ExplorerCoreString, ExplorerCoreStringList, ExplorerCoreUtf16String,
+};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{ptr, slice, str};
 const OK: i32 = 0;
@@ -36,6 +38,7 @@ pub struct ExplorerDesktopApplicationList {
     pub items: *const ExplorerDesktopApplication,
     pub len: usize,
 }
+pub struct ExplorerMimePathSelection(mime_apps::MimePathSelection);
 #[repr(C)]
 pub struct ExplorerDesktopStringList {
     pub values: ExplorerCoreStringList,
@@ -584,6 +587,60 @@ pub unsafe extern "C" fn explorer_desktop_strings_free(input: *mut ExplorerDeskt
     }
 }
 /// # Safety
+/// `value` is a readable UTF-16 range; `out` is writable and separate.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_mime_path_selection_new(
+    value: ExplorerCoreUtf16String,
+    out: *mut *mut ExplorerMimePathSelection,
+) -> i32 {
+    status(|| {
+        if out.is_null()
+            || value.len > isize::MAX as usize / std::mem::size_of::<u16>()
+            || (value.data.is_null() && value.len != 0)
+        {
+            return Err(INVALID);
+        }
+        // SAFETY: caller provides a readable UTF-16 range. Empty ranges need no pointer.
+        let units = if value.len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(value.data, value.len) }
+        };
+        unsafe {
+            *out = Box::into_raw(Box::new(ExplorerMimePathSelection(
+                mime_apps::MimePathSelection::from_qt_utf16(units),
+            )))
+        };
+        Ok(())
+    })
+}
+/// # Safety
+/// `selection` is null or a live handle returned by `explorer_mime_path_selection_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_mime_path_selection_is_explicit(
+    selection: *const ExplorerMimePathSelection,
+) -> bool {
+    if selection.is_null() {
+        return false;
+    }
+    // SAFETY: caller provides a live immutable handle.
+    unsafe { (*selection).0.is_explicit() }
+}
+/// # Safety
+/// `selection` is null or a live handle returned by `explorer_mime_path_selection_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_mime_path_selection_free(
+    selection: *mut ExplorerMimePathSelection,
+) {
+    if !selection.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: ownership is returned exactly once.
+            drop(unsafe { Box::from_raw(selection) });
+        }));
+    }
+}
+
+/// # Safety
 /// Inputs/read-only catalog live; output writable and separate.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_mime_query(
@@ -709,6 +766,32 @@ mod tests {
     unsafe fn read(value: &ExplorerCoreString) -> String {
         // SAFETY: test callers pass live view ranges.
         unsafe { text(value) }.unwrap()
+    }
+
+    #[test]
+    fn mime_path_selection_rejects_invalid_utf16_ranges_without_touching_output() {
+        let unit = 0u16;
+        let sentinel = 1usize as *mut ExplorerMimePathSelection;
+        // SAFETY: Both invalid descriptors must be rejected before dereferencing; output is valid.
+        unsafe {
+            for value in [
+                ExplorerCoreUtf16String {
+                    data: ptr::null(),
+                    len: 1,
+                },
+                ExplorerCoreUtf16String {
+                    data: &unit,
+                    len: isize::MAX as usize / std::mem::size_of::<u16>() + 1,
+                },
+            ] {
+                let mut output = sentinel;
+                assert_eq!(
+                    explorer_mime_path_selection_new(value, &mut output),
+                    INVALID
+                );
+                assert_eq!(output, sentinel);
+            }
+        }
     }
 
     #[test]

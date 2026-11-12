@@ -59,7 +59,46 @@ private slots:
     void respectsExistingWriterLockAndPreservesLockedContents();
     void rejectsInvalidSelectionWithoutCreatingPreferences();
     void preservesNativeQtXdgPathJoining();
+    void matchesQtTrimmedExplicitPathSelection();
+    void preservesCopyableServiceApi();
 };
+
+void MimeAppsServiceTest::matchesQtTrimmedExplicitPathSelection()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const auto paths = testPaths(fixture);
+    writeDesktop(paths, QStringLiteral("editor.desktop"));
+    const QString expectedFallback = QDir(paths.configHome).filePath(QStringLiteral("mimeapps.list"));
+
+    // QString::trimmed() treats Unicode whitespace as empty, so Rust's UTF-8
+    // path handling must not accidentally make this an explicit override.
+    const MimeAppsService unicodeBlank(QString(QChar(0x2003)), 0, paths);
+    QCOMPARE(unicodeBlank.filePath(), expectedFallback);
+
+    // A nonblank explicit value is also the sole query path.
+    const QString explicitPath = fixture.filePath(QStringLiteral("explicit-mimeapps.list"));
+    QFile file(explicitPath);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write(QByteArrayLiteral("[Added Associations]\ntext/plain=editor.desktop;\n")) > 0);
+    file.close();
+    const MimeAppsService explicitService(explicitPath, 0, paths);
+    QCOMPARE(explicitService.filePath(), explicitPath);
+    QCOMPARE(explicitService.associationsForMime(QStringLiteral("text/plain")),
+             QStringList({QStringLiteral("editor.desktop")}));
+}
+
+void MimeAppsServiceTest::preservesCopyableServiceApi()
+{
+    XdgPaths paths;
+    paths.configHome = QStringLiteral("/tmp/mime-copy-test");
+    MimeAppsService original({}, 0, paths);
+    MimeAppsService copied(original);
+    MimeAppsService assigned;
+    assigned = copied;
+    QCOMPARE(copied.filePath(), original.filePath());
+    QCOMPARE(assigned.filePath(), original.filePath());
+}
 
 void MimeAppsServiceTest::preservesQtDecodedContentsWhenUpdating()
 {

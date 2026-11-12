@@ -34,7 +34,7 @@ private:
     QString m_filePath;
     int m_lockTimeoutMs = 5000;
     XdgPaths m_paths;
-    bool m_filePathWasExplicit = false;
+    std::shared_ptr<ExplorerMimePathSelection> m_pathSelection;
     const DesktopApplicationCatalog *m_catalogService = nullptr;
     mutable DesktopApplicationCatalog::Snapshot m_fallbackCatalog;
     mutable bool m_fallbackCatalogReady = false;

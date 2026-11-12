@@ -20,6 +20,7 @@ typedef struct ExplorerXdgPaths {
     ExplorerCoreStringList config_dirs, data_dirs;
 } ExplorerXdgPaths;
 typedef struct ExplorerDesktopCatalog ExplorerDesktopCatalog;
+typedef struct ExplorerMimePathSelection ExplorerMimePathSelection;
 typedef struct ExplorerDesktopDiscovery ExplorerDesktopDiscovery;
 typedef struct ExplorerDesktopStrings ExplorerDesktopStrings;
 typedef struct ExplorerXdgSnapshot ExplorerXdgSnapshot;
@@ -69,6 +70,10 @@ void explorer_desktop_strings_free(ExplorerDesktopStrings *strings);
 int32_t explorer_mime_query(ExplorerCoreString mime, ExplorerCoreStringList paths,
                             const ExplorerDesktopCatalog *catalog, bool defaults,
                             ExplorerDesktopStrings **out);
+int32_t explorer_mime_path_selection_new(ExplorerCoreUtf16String value,
+                                         ExplorerMimePathSelection **out);
+bool explorer_mime_path_selection_is_explicit(const ExplorerMimePathSelection *selection);
+void explorer_mime_path_selection_free(ExplorerMimePathSelection *selection);
 int32_t explorer_mime_valid_default(ExplorerCoreString mime, ExplorerCoreString id,
                                     const ExplorerDesktopCatalog *catalog, bool *out);
 /* Caller must read current contents under its existing QLockFile, then atomically

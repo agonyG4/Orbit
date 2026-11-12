@@ -15,6 +15,23 @@ pub struct XdgPaths {
     pub current_desktop: String,
 }
 
+#[derive(Debug)]
+pub struct MimePathSelection {
+    explicit: bool,
+}
+
+impl MimePathSelection {
+    pub fn from_qt_utf16(value: &[u16]) -> Self {
+        Self {
+            explicit: !crate::archive::qt_trimmed(value).is_empty(),
+        }
+    }
+
+    pub fn is_explicit(&self) -> bool {
+        self.explicit
+    }
+}
+
 pub(crate) fn clean_path(value: &str) -> String {
     if value.is_empty() {
         return ".".into();
@@ -388,6 +405,16 @@ pub fn update_file(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn path_selection_uses_qt_utf16_trim_rules_without_rewriting_input() {
+        let blank = MimePathSelection::from_qt_utf16(&[0x2003, 0x3000]);
+        assert!(!blank.is_explicit());
+        let explicit = MimePathSelection::from_qt_utf16(&[0x0020, 0xd800, 0x0020]);
+        assert!(explicit.is_explicit());
+        // An unpaired surrogate remains non-whitespace and needs no UTF-8 conversion.
+        assert!(MimePathSelection::from_qt_utf16(&[0xd800]).is_explicit());
+    }
 
     fn app(id: &str, mime_types: &[&str]) -> DesktopApplication {
         DesktopApplication {

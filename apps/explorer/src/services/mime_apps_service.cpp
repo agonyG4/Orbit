@@ -5,9 +5,15 @@
 
 namespace Astrea::Explorer::Native::Services {
 MimeAppsService::MimeAppsService(QString filePath, int lockTimeoutMs, XdgPaths paths)
-    : m_filePathWasExplicit(!filePath.trimmed().isEmpty()), m_lockTimeoutMs(lockTimeoutMs),
+    : m_lockTimeoutMs(lockTimeoutMs),
       m_paths(std::move(paths)) {
-    m_filePath = m_filePathWasExplicit
+    ExplorerMimePathSelection *selection = nullptr;
+    CoreBridge::require(explorer_mime_path_selection_new(
+        {reinterpret_cast<const uint16_t *>(filePath.utf16()), size_t(filePath.size())},
+        &selection));
+    m_pathSelection = std::shared_ptr<ExplorerMimePathSelection>(
+        selection, &explorer_mime_path_selection_free);
+    m_filePath = explorer_mime_path_selection_is_explicit(m_pathSelection.get())
                      ? std::move(filePath)
                      : QDir(m_paths.configHome).filePath(QStringLiteral("mimeapps.list"));
 }
@@ -34,7 +40,9 @@ const ExplorerDesktopCatalog *MimeAppsService::coreCatalog() const {
     return m_coreCatalog.get();
 }
 QStringList MimeAppsService::searchPaths() const {
-    return m_filePathWasExplicit ? QStringList{m_filePath} : m_paths.mimeAppsSearchPaths();
+    return explorer_mime_path_selection_is_explicit(m_pathSelection.get())
+               ? QStringList{m_filePath}
+               : m_paths.mimeAppsSearchPaths();
 }
 QStringList MimeAppsService::query(const QString &mime, bool defaults) const {
     const QByteArray value = mime.toUtf8();
