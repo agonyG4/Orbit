@@ -207,12 +207,10 @@ pub unsafe extern "C" fn explorer_settings_load_ini(path: *const c_char) -> *mut
             return std::ptr::null_mut();
         }
         let values = parse_explorer_values(&contents);
-        if values.iter().any(|(key, raw)| {
-            decode_qt_string(raw).is_none()
-                || (BOOL_KEYS.iter().any(|(name, _)| *name == key.as_str())
-                    && qt_to_bool(raw).is_none())
-                || (key == "zoomLevel" && qt_to_double(raw).is_none())
-        }) {
+        if values
+            .iter()
+            .any(|(key, raw)| !explorer_value_supported(key, raw))
+        {
             return std::ptr::null_mut();
         }
         let state = read_settings(|key, kind| {
@@ -254,12 +252,9 @@ pub unsafe extern "C" fn explorer_settings_ini_compatible(path: *const c_char) -
         if !validate_ini_subset(&contents) {
             return false;
         }
-        parse_explorer_values(&contents).iter().all(|(key, value)| {
-            decode_qt_string(value).is_some()
-                && (!BOOL_KEYS.iter().any(|(name, _)| *name == key.as_str())
-                    || qt_to_bool(value).is_some())
-                && (key != "zoomLevel" || qt_to_double(value).is_some())
-        })
+        parse_explorer_values(&contents)
+            .iter()
+            .all(|(key, value)| explorer_value_supported(key, value))
     })
     .unwrap_or(false)
 }
@@ -418,6 +413,18 @@ fn parse_explorer_values(text: &str) -> std::collections::HashMap<String, String
     result
 }
 
+fn explorer_value_supported(key: &str, raw: &str) -> bool {
+    if TEXT_KEYS.contains(&key) {
+        decode_qt_string(raw).is_some()
+    } else if BOOL_KEYS.iter().any(|(name, _)| *name == key) {
+        qt_to_bool(raw).is_some()
+    } else if key == "zoomLevel" {
+        qt_to_double(raw).is_some()
+    } else {
+        false
+    }
+}
+
 /// QSettings' IniFormat percent-escapes UTF-8 bytes and UTF-16 code units in
 /// section and key names. Reject malformed UTF-8, escapes, and unpaired
 /// surrogates so unsupported names continue through QSettings.
@@ -475,6 +482,13 @@ fn parse_qt_unicode_unit(bytes: &[u8]) -> Option<u16> {
 
 fn decode_qt_string(raw: &str) -> Option<String> {
     let mut raw = raw.trim();
+    let variant_raw = raw
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .unwrap_or(raw);
+    if variant_raw.starts_with("@Variant(") {
+        return decode_qt_variant_value(raw)?.and_then(|value| value.to_qt_string());
+    }
     let mut list = false;
     if let Some(value) = raw
         .strip_prefix("@StringList(")
@@ -702,16 +716,189 @@ fn qt_list_has_separator(value: &str) -> bool {
 }
 
 fn qt_to_bool(raw: &str) -> Option<bool> {
+    if let Some(value) = decode_qt_variant_value(raw)? {
+        return Some(value.to_qt_bool()?);
+    }
     let value = decode_qt_string(raw)?;
     Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
 }
 
 fn qt_to_double(raw: &str) -> Option<f64> {
-    let value = decode_qt_string(raw)?;
+    if let Some(value) = decode_qt_variant_value(raw)? {
+        return Some(value.to_qt_double()?);
+    }
+    parse_qt_double(&decode_qt_string(raw)?)
+}
+
+#[derive(Debug)]
+enum QtVariantValue {
+    Bool(bool),
+    String(String),
+    Double(f64),
+}
+
+impl QtVariantValue {
+    fn to_qt_string(&self) -> Option<String> {
+        Some(match self {
+            Self::Bool(value) => value.to_string(),
+            Self::String(value) => value.clone(),
+            Self::Double(value) => qt_compatible_double_string(*value)?,
+        })
+    }
+
+    fn to_qt_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(value) => Some(*value),
+            Self::String(value) => {
+                Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
+            }
+            Self::Double(value) => Some(*value != 0.0),
+        }
+    }
+
+    fn to_qt_double(&self) -> Option<f64> {
+        match self {
+            Self::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
+            Self::String(value) => parse_qt_double(value),
+            Self::Double(value) => Some(*value),
+        }
+    }
+}
+
+fn decode_qt_variant_value(raw: &str) -> Option<Option<QtVariantValue>> {
+    let raw = raw.trim();
+    let (raw, quoted) = if raw.starts_with('"') && raw.ends_with('"') {
+        (raw.get(1..raw.len().checked_sub(1)?)?, true)
+    } else {
+        (raw, false)
+    };
+    if !raw.starts_with("@Variant(") {
+        return Some(None);
+    }
+    let value = raw.strip_prefix("@Variant(")?.strip_suffix(')')?;
+    if !quoted && value.contains([';', ',', '=']) {
+        return None;
+    }
+    Some(Some(decode_qt_variant(value)?))
+}
+
+/// Decode the deliberately small Qt_4_0 QVariant stream subset used by
+/// QSettings' @Variant syntax. Null strings, unknown metatypes and malformed
+/// payloads stay on the QSettings path.
+fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
+    let bytes = decode_qt_variant_bytes(raw)?;
+    let type_id = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?);
+    let payload = bytes.get(4..)?;
+    match type_id {
+        1 if payload.len() == 1 && payload[0] <= 1 => Some(QtVariantValue::Bool(payload[0] != 0)),
+        6 if payload.len() == 8 => {
+            let value = f64::from_be_bytes(payload.try_into().ok()?);
+            value.is_finite().then_some(QtVariantValue::Double(value))
+        }
+        10 if payload.len() >= 4 => {
+            let length = u32::from_be_bytes(payload[..4].try_into().ok()?) as usize;
+            let expected_payload_len = 4usize.checked_add(length)?;
+            if length == u32::MAX as usize
+                || length % 2 != 0
+                || payload.len() != expected_payload_len
+            {
+                return None;
+            }
+            let units = payload[4..]
+                .chunks_exact(2)
+                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>();
+            if units.contains(&0) {
+                return None;
+            }
+            Some(QtVariantValue::String(String::from_utf16(&units).ok()?))
+        }
+        _ => None,
+    }
+}
+
+/// Accept only integral QVariant doubles in a range where Qt's decimal form
+/// and Rust's shortest decimal have an unambiguous shared representation.
+fn qt_compatible_double_string(value: f64) -> Option<String> {
+    let text = value.to_string();
+    if !value.is_finite() || value.fract() != 0.0 || text.contains(['e', 'E']) {
+        return None;
+    }
+    if (value == 0.0 && value.is_sign_negative()) || value.abs() >= 1e6 {
+        return None;
+    }
+    Some(text)
+}
+
+fn decode_qt_variant_bytes(raw: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            if !ch.is_ascii() || ch.is_control() || ch == '"' {
+                return None;
+            }
+            bytes.push(ch as u8);
+            continue;
+        }
+        match chars.next()? {
+            first @ '0'..='7' => {
+                // QSettings consumes up to three octal digits.
+                let mut value = u16::from(first as u8 - b'0');
+                let mut count = 1;
+                while count < 3 {
+                    let Some(next @ '0'..='7') = chars.peek().copied() else {
+                        break;
+                    };
+                    chars.next();
+                    value = value
+                        .checked_mul(8)?
+                        .checked_add(u16::from(next as u8 - b'0'))?;
+                    count += 1;
+                    if value > u8::MAX as u16 {
+                        return None;
+                    }
+                }
+                bytes.push(value as u8);
+            }
+            'x' => {
+                let mut value = 0u16;
+                let mut digits = 0;
+                while let Some(digit) = chars.peek().and_then(|ch| ch.to_digit(16)) {
+                    chars.next();
+                    value = value.checked_mul(16)?.checked_add(digit as u16)?;
+                    digits += 1;
+                    if value > u8::MAX as u16 {
+                        return None;
+                    }
+                }
+                if digits == 0 {
+                    return None;
+                }
+                bytes.push(value as u8);
+            }
+            'a' => bytes.push(7),
+            'b' => bytes.push(8),
+            'f' => bytes.push(12),
+            'n' => bytes.push(b'\n'),
+            'r' => bytes.push(b'\r'),
+            't' => bytes.push(b'\t'),
+            'v' => bytes.push(11),
+            '"' => bytes.push(b'"'),
+            '\\' => bytes.push(b'\\'),
+            '?' => bytes.push(b'?'),
+            '\'' => bytes.push(b'\''),
+            _ => return None,
+        }
+    }
+    Some(bytes)
+}
+
+fn parse_qt_double(value: &str) -> Option<f64> {
     if value.is_empty() {
         return Some(0.0);
     }
-    if value != value.trim() || !is_plain_decimal(&value) {
+    if value != value.trim() || !is_plain_decimal(value) {
         return None;
     }
     let number = value.parse::<f64>().ok()?;
