@@ -491,15 +491,7 @@ fn decode_qt_string(raw: &str) -> Option<String> {
         .strip_prefix("@ByteArray(")
         .and_then(|value| value.strip_suffix(')'))
     {
-        // Restrict this to unescaped ASCII tokens. Those bytes have identical
-        // UTF-8, QString, bool and decimal conversions in Qt and this codec.
-        if value
-            .bytes()
-            .any(|byte| !byte.is_ascii_alphanumeric() && !matches!(byte, b'_' | b'-' | b'.' | b'+'))
-        {
-            return None;
-        }
-        return Some(value.to_owned());
+        return decode_qt_byte_array(value);
     }
     let mut quoted = false;
     let mut escaped = false;
@@ -616,6 +608,80 @@ fn decode_qt_string(raw: &str) -> Option<String> {
         }
     }
     String::from_utf16(&out).ok()
+}
+
+/// Decode the QSettings escaped byte representation, then apply QByteArray's
+/// UTF-8-to-QString conversion. Invalid UTF-8 and embedded NULs stay on the
+/// QSettings path because their downstream conversions are not proven here.
+fn decode_qt_byte_array(raw: &str) -> Option<String> {
+    if raw.contains([';', ',']) {
+        return None;
+    }
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            if bytes[i] == b'"' {
+                return None;
+            }
+            // QSettings' @ByteArray reader does not reliably preserve literal
+            // UTF-8 in this format; only escaped byte sequences are proven.
+            if !bytes[i].is_ascii() {
+                return None;
+            }
+            decoded.push(bytes[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let escaped = *bytes.get(i)?;
+        i += 1;
+        match escaped {
+            b'a' => decoded.push(7),
+            b'b' => decoded.push(8),
+            b'f' => decoded.push(12),
+            b'v' => decoded.push(11),
+            b's' => {}
+            b'n' => decoded.push(b'\n'),
+            b'r' => decoded.push(b'\r'),
+            b't' => decoded.push(b'\t'),
+            b'\\' => decoded.push(b'\\'),
+            b'"' => decoded.push(b'"'),
+            b',' => {}
+            b'?' | b'\'' => decoded.push(escaped),
+            b'x' => {
+                let start = i;
+                let mut value = 0u16;
+                while i < bytes.len() {
+                    let Some(digit) = hex_digit(bytes[i]) else {
+                        break;
+                    };
+                    value = value.wrapping_mul(16).wrapping_add(u16::from(digit));
+                    i += 1;
+                }
+                if i > start {
+                    decoded.push(value as u8);
+                }
+            }
+            b'0'..=b'7' => {
+                let mut value = u16::from(escaped - b'0');
+                while i < bytes.len() && matches!(bytes[i], b'0'..=b'7') {
+                    value = value
+                        .wrapping_mul(8)
+                        .wrapping_add(u16::from(bytes[i] - b'0'));
+                    i += 1;
+                }
+                decoded.push(value as u8);
+            }
+            other if other.is_ascii() => {}
+            _ => return None,
+        }
+    }
+    if decoded.contains(&0) {
+        return None;
+    }
+    String::from_utf8(decoded).ok()
 }
 
 fn qt_list_has_separator(value: &str) -> bool {
