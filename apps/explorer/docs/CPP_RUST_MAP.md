@@ -116,6 +116,21 @@ que todo branch nele seja inevitavelmente Qt.
 
 ## Limites da avaliação
 
+### Revisão complementar de 12 de novembro de 2026
+
+- **Transportes:** a captura aplica em `QByteArray` a decisão de limite do
+  core; filas, protocolo e decisões de ciclo de vida também passam pelo Rust.
+  Os buffers e objetos restantes servem à leitura de `QProcess` e aos sinais
+  Qt. Uma mudança de propriedade dos bytes requer avaliar cópias e duração dos
+  dados, além de preservar a ordem dos eventos.
+- **Traduções:** a decodificação e ordenação fora do subconjunto ASCII ainda
+  recorrem a Qt para preservar nomes inválidos, Unicode e empates. Os testes
+  de `runtime_paths` cobrem esses casos; não há equivalência demonstrada para
+  eliminar os callbacks restantes.
+- **Navegação:** a elegibilidade da cobertura e a verificação de diretório já
+  usam funções Rust. A construção da chave e a consulta ao cache devem
+  continuar adiadas quando o caminho está vazio ou já é o atual.
+
 Os 44 arquivos `.cpp` foram distribuídos entre revisões independentes e
 conferidos contra o estado do checkout. O grafo de código tinha trechos parciais
 ou metadados alterados; as revisões recorreram à leitura direta. Dependências Qt,
