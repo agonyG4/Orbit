@@ -8,11 +8,14 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTime>
+#include <QTimeZone>
 #include <QtTest>
 
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <ctime>
 #include <limits>
 #include <thread>
 
@@ -21,12 +24,8 @@
 
 using namespace Astrea::Explorer::Native::Services;
 
-static QByteArray qtVariantIniValue(const QVariant &value)
+static QByteArray qtVariantIniValueFromStream(const QByteArray &streamBytes)
 {
-    QByteArray streamBytes;
-    QDataStream stream(&streamBytes, QIODevice::WriteOnly);
-    stream.setVersion(QDataStream::Qt_4_0);
-    stream << value;
     QByteArray encoded = QByteArrayLiteral("@Variant(");
     bool needsQuotes = false;
     bool escapeNextIfDigit = false;
@@ -68,6 +67,70 @@ static QByteArray qtVariantIniValue(const QVariant &value)
     return encoded;
 }
 
+static QByteArray qtVariantIniValue(const QVariant &value)
+{
+    QByteArray streamBytes;
+    QDataStream stream(&streamBytes, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_4_0);
+    stream << value;
+    return qtVariantIniValueFromStream(streamBytes);
+}
+
+static QByteArray qtDateTimeVariantIniValue(const QDate &date, const QTime &time, quint8 spec)
+{
+    QByteArray streamBytes;
+    QDataStream stream(&streamBytes, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_4_0);
+    stream << QVariant::fromValue(
+        QDateTime(QDate(2000, 1, 1), QTime(0, 0), QTimeZone::utc()).toUTC());
+    Q_ASSERT(streamBytes.size() == 13);
+    const auto writeBigEndian = [&streamBytes](qsizetype offset, quint32 value) {
+        for (qsizetype index = 0; index < 4; ++index)
+            streamBytes[offset + index] = char(value >> (24 - index * 8));
+    };
+    writeBigEndian(4, quint32(date.toJulianDay()));
+    writeBigEndian(8, quint32(time.msecsSinceStartOfDay()));
+    streamBytes[12] = char(spec);
+    return qtVariantIniValueFromStream(streamBytes);
+}
+
+class ScopedTimezone final
+{
+public:
+    ScopedTimezone()
+        : previous(qgetenv("TZ")), wasSet(qEnvironmentVariableIsSet("TZ"))
+    {}
+
+    ~ScopedTimezone()
+    {
+        restore();
+    }
+
+    void restore()
+    {
+        if (!active)
+            return;
+        if (wasSet)
+            qputenv("TZ", previous);
+        else
+            qunsetenv("TZ");
+        ::tzset();
+        active = false;
+    }
+
+    bool set(const QByteArray &timezone)
+    {
+        const bool changed = qputenv("TZ", timezone);
+        ::tzset();
+        return changed;
+    }
+
+private:
+    QByteArray previous;
+    bool wasSet;
+    bool active = true;
+};
+
 class SettingsServiceTest final : public QObject
 {
     Q_OBJECT
@@ -95,6 +158,7 @@ private slots:
     void comparesQtByteArrayAndStringListConversions();
     void decodesSupportedQtVariantStreamsAndMergesOnSave();
     void decodesQtDateAndTimeVariantStreamsAndMergesOnSave();
+    void fallsBackForQtDateTimeLocalWallTimesThatMayNormalize();
     void decodesQtStringListVariantStreamsAndMergesOnSave();
     void decodesSignedAndUnsignedQtVariantStreamsAndMergesOnSave();
     void decodesQtByteArrayVariantStreamsAndMergesOnSave();
@@ -789,6 +853,8 @@ void SettingsServiceTest::decodesQtDateAndTimeVariantStreamsAndMergesOnSave()
         QVariant::fromValue(QTime(0, 0, 0)),
         QVariant::fromValue(QTime(12, 34, 56)),
         QVariant::fromValue(QTime(23, 59, 59, 999)),
+        QVariant::fromValue(QDateTime(QDate(2024, 2, 29), QTime(12, 34, 56, 789), QTimeZone::utc()).toUTC()),
+        QVariant::fromValue(QDateTime(QDate(2024, 2, 29), QTime(12, 34, 56), QTimeZone::utc()).toUTC()),
     };
 
     for (qsizetype index = 0; index < supportedValues.size(); ++index) {
@@ -829,6 +895,11 @@ void SettingsServiceTest::decodesQtDateAndTimeVariantStreamsAndMergesOnSave()
         QVariant::fromValue(QTime()),
         QVariant::fromValue(QDate(10000, 1, 1)),
         QVariant::fromValue(QDate(-1, 1, 1)),
+        QVariant::fromValue(QDateTime()),
+        QVariant::fromValue(QDateTime(QDate(2024, 2, 29), QTime(12, 34),
+                                      QTimeZone::fromSecondsAheadOfUtc(3600))),
+        QVariant::fromValue(QDateTime(QDate(2024, 2, 29), QTime(12, 34),
+                                      QTimeZone(QByteArrayLiteral("Europe/Paris")))),
     };
     for (qsizetype index = 0; index < unsupportedValues.size(); ++index) {
         const QString path = directory.filePath(QStringLiteral("date-time-fallback-%1.conf").arg(index));
@@ -843,6 +914,72 @@ void SettingsServiceTest::decodesQtDateAndTimeVariantStreamsAndMergesOnSave()
         QCOMPARE(SettingsService(path).load().currentPath,
                  reference.value(QStringLiteral("Explorer/currentPath")).toString());
     }
+}
+
+void SettingsServiceTest::fallsBackForQtDateTimeLocalWallTimesThatMayNormalize()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const bool originalTimezoneWasSet = qEnvironmentVariableIsSet("TZ");
+    const QByteArray originalTimezone = qgetenv("TZ");
+    ScopedTimezone timezone;
+    struct Fixture {
+        QByteArray zone;
+        QDate date;
+        QTime time;
+        quint8 spec;
+    };
+    const QList<Fixture> fixtures{
+        {QByteArrayLiteral("America/New_York"), QDate(2024, 3, 10), QTime(2, 30), 0},
+        {QByteArrayLiteral("America/New_York"), QDate(2024, 3, 10), QTime(2, 30), 1},
+        {QByteArrayLiteral("America/New_York"), QDate(2024, 3, 10), QTime(2, 30), 255},
+        {QByteArrayLiteral("America/New_York"), QDate(2024, 11, 3), QTime(1, 30), 0},
+        {QByteArrayLiteral("America/New_York"), QDate(2024, 11, 3), QTime(1, 30), 1},
+        {QByteArrayLiteral("America/New_York"), QDate(2024, 11, 3), QTime(1, 30), 255},
+        {QByteArrayLiteral("America/Sao_Paulo"), QDate(2018, 11, 4), QTime(0, 30), 0},
+        {QByteArrayLiteral("America/Sao_Paulo"), QDate(2018, 11, 4), QTime(0, 30), 1},
+        {QByteArrayLiteral("America/Sao_Paulo"), QDate(2018, 11, 4), QTime(0, 30), 255},
+        {QByteArrayLiteral("UTC"), QDate(2024, 3, 10), QTime(2, 30), 0},
+        {QByteArrayLiteral("UTC"), QDate(2024, 3, 10), QTime(2, 30), 1},
+        {QByteArrayLiteral("UTC"), QDate(2024, 3, 10), QTime(2, 30), 255},
+    };
+
+    for (qsizetype index = 0; index < fixtures.size(); ++index) {
+        const auto &fixture = fixtures[index];
+        QVERIFY(timezone.set(fixture.zone));
+        const QString path = directory.filePath(QStringLiteral("local-datetime-%1.conf").arg(index));
+        const QByteArray value = qtDateTimeVariantIniValue(fixture.date, fixture.time, fixture.spec);
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + value
+            + QByteArrayLiteral("\nshowPreview=") + value
+            + QByteArrayLiteral("\nzoomLevel=") + value
+            + QByteArrayLiteral("\n[Other]\nkeep=preserved\n");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QSettings reference(path, QSettings::IniFormat);
+        const QString expectedPath = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        const bool expectedPreview = reference.value(QStringLiteral("Explorer/showPreview")).toBool();
+        const double expectedZoom = reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
+        if (index == 0)
+            QCOMPARE(expectedPath, QStringLiteral("2024-03-10T03:30:00.000"));
+        QVERIFY2(!explorer_settings_ini_compatible(path.toUtf8().constData()), contents.constData());
+        const ExplorerSettings loaded = SettingsService(path).load();
+        QCOMPARE(loaded.currentPath, expectedPath);
+        QCOMPARE(loaded.showPreview, expectedPreview);
+        QCOMPARE(loaded.zoomLevel, expectedZoom);
+        QVERIFY(SettingsService(path).save(loaded));
+        QSettings merged(path, QSettings::IniFormat);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/currentPath")).toString(), expectedPath);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/showPreview")).toBool(), expectedPreview);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/zoomLevel")).toDouble(), expectedZoom);
+        QCOMPARE(merged.value(QStringLiteral("Other/keep")).toString(), QStringLiteral("preserved"));
+    }
+    timezone.restore();
+    QCOMPARE(qEnvironmentVariableIsSet("TZ"), originalTimezoneWasSet);
+    if (originalTimezoneWasSet)
+        QCOMPARE(qgetenv("TZ"), originalTimezone);
 }
 
 void SettingsServiceTest::decodesQtStringListVariantStreamsAndMergesOnSave()

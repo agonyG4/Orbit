@@ -742,6 +742,7 @@ enum QtVariantValue {
     Double(f64),
     Date(String),
     Time(String),
+    DateTime(String),
 }
 
 impl QtVariantValue {
@@ -755,7 +756,7 @@ impl QtVariantValue {
             Self::StringList(single) => single.clone().unwrap_or_default(),
             Self::ByteArray(value) => value.clone(),
             Self::Double(value) => qt_compatible_double_string(*value)?,
-            Self::Date(value) | Self::Time(value) => value.clone(),
+            Self::Date(value) | Self::Time(value) | Self::DateTime(value) => value.clone(),
         })
     }
 
@@ -773,7 +774,7 @@ impl QtVariantValue {
                 Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
             }
             Self::Double(value) => Some(*value != 0.0),
-            Self::Date(_) | Self::Time(_) => Some(false),
+            Self::Date(_) | Self::Time(_) | Self::DateTime(_) => Some(false),
         }
     }
 
@@ -787,7 +788,7 @@ impl QtVariantValue {
             Self::StringList(_) => Some(0.0),
             Self::ByteArray(value) => parse_qt_double(value),
             Self::Double(value) => Some(*value),
-            Self::Date(_) | Self::Time(_) => Some(0.0),
+            Self::Date(_) | Self::Time(_) | Self::DateTime(_) => Some(0.0),
         }
     }
 }
@@ -949,6 +950,29 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
                 (milliseconds / 1_000) % 60,
                 milliseconds % 1_000
             )))
+        }
+        16 if payload.len() == 9 => {
+            let julian_day = u32::from_be_bytes(payload[..4].try_into().ok()?);
+            let milliseconds = u32::from_be_bytes(payload[4..8].try_into().ok()?);
+            let spec = payload[8];
+            // Qt normalizes local wall times against the active timezone when
+            // it reconstructs QDateTime (for example, a DST gap can advance
+            // 02:30 to 03:30). Only the timezone-independent UTC spec is safe
+            // to reproduce here; local, invalid and zone/offset specs stay on
+            // the QSettings path.
+            if spec != 2 || milliseconds > 86_399_999 {
+                return None;
+            }
+            let date = qt_date_from_julian_day(julian_day)?;
+            let mut value = format!(
+                "{date}T{:02}:{:02}:{:02}.{:03}",
+                milliseconds / 3_600_000,
+                (milliseconds / 60_000) % 60,
+                (milliseconds / 1_000) % 60,
+                milliseconds % 1_000
+            );
+            value.push('Z');
+            Some(QtVariantValue::DateTime(value))
         }
         _ => None,
     }
