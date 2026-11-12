@@ -737,6 +737,7 @@ enum QtVariantValue {
     Unsigned(u64),
     String(String),
     StringList(Option<String>),
+    ByteArray(String),
     Double(f64),
 }
 
@@ -748,6 +749,7 @@ impl QtVariantValue {
             Self::Unsigned(value) => value.to_string(),
             Self::String(value) => value.clone(),
             Self::StringList(single) => single.clone().unwrap_or_default(),
+            Self::ByteArray(value) => value.clone(),
             Self::Double(value) => qt_compatible_double_string(*value)?,
         })
     }
@@ -761,6 +763,9 @@ impl QtVariantValue {
                 Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
             }
             Self::StringList(_) => Some(false),
+            Self::ByteArray(value) => {
+                Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
+            }
             Self::Double(value) => Some(*value != 0.0),
         }
     }
@@ -772,6 +777,7 @@ impl QtVariantValue {
             Self::Unsigned(value) => Some(*value as f64),
             Self::String(value) => parse_qt_double(value),
             Self::StringList(_) => Some(0.0),
+            Self::ByteArray(value) => parse_qt_double(value),
             Self::Double(value) => Some(*value),
         }
     }
@@ -884,6 +890,26 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
             }
             (offset == payload.len()).then_some(QtVariantValue::StringList(
                 (count == 1).then(|| single.unwrap_or_default()),
+            ))
+        }
+        12 if payload.len() >= 4 => {
+            // QByteArray uses a byte count followed by raw bytes. Null arrays
+            // and malformed UTF-8 stay on QSettings' conversion path; this
+            // fast path only claims non-null, NUL-free valid UTF-8 values.
+            let length = u32::from_be_bytes(payload[..4].try_into().ok()?);
+            if length == u32::MAX {
+                return None;
+            }
+            let length = usize::try_from(length).ok()?;
+            if length > 1_048_576 || payload.len() != 4usize.checked_add(length)? {
+                return None;
+            }
+            let bytes = &payload[4..];
+            if bytes.contains(&0) || bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
+                return None;
+            }
+            Some(QtVariantValue::ByteArray(
+                std::str::from_utf8(bytes).ok()?.to_owned(),
             ))
         }
         _ => None,
