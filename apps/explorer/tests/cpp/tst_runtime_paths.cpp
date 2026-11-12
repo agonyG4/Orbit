@@ -18,6 +18,9 @@
 using Astrea::Explorer::Native::Runtime::ExplorerRuntimePaths;
 using Astrea::Explorer::Native::Runtime::ExplorerRuntimeResolver;
 
+extern "C" size_t explorer_i18n_decode_utf8_catalog_name(
+    ExplorerI18nRawName name, uint8_t *output, size_t capacity);
+
 namespace {
 
 ExplorerCoreStringList qtCatalogNames(ExplorerCoreString directory)
@@ -778,6 +781,67 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     QVERIFY(qtCatalogMatchCalls > 0);
     QVERIFY(std::setlocale(LC_CTYPE, previousLocale.constData()) != nullptr);
 
+    const QByteArray beforeInvalidLocale = std::setlocale(LC_CTYPE, nullptr);
+    const char *invalidUtf8Locale = std::setlocale(LC_CTYPE, "C.UTF-8");
+    if (invalidUtf8Locale == nullptr)
+        invalidUtf8Locale = std::setlocale(LC_CTYPE, "C.utf8");
+    QVERIFY(invalidUtf8Locale != nullptr);
+
+    // Qt's UTF-8 local decoder is the differential oracle for malformed names.
+    // Cover every isolated high byte and representative invalid/truncated forms.
+    for (int byte = 0x80; byte <= 0xff; ++byte)
+        QCOMPARE(QFile::decodeName(QByteArray(1, char(byte))), QString(QChar(0xfffd)));
+    const auto rustDecode = [](const QByteArray &input) {
+        const ExplorerI18nRawName view {
+            reinterpret_cast<const uint8_t *>(input.constData()), size_t(input.size())};
+        const auto required = explorer_i18n_decode_utf8_catalog_name(view, nullptr, 0);
+        QByteArray output;
+        output.resize(qsizetype(required));
+        const auto written = explorer_i18n_decode_utf8_catalog_name(
+            view, reinterpret_cast<uint8_t *>(output.data()), size_t(output.size()));
+        if (written != required)
+            return QByteArray{};
+        return output;
+    };
+    for (int first = 0; first <= 0xff; ++first) {
+        for (int second = 0; second <= 0xff; ++second) {
+            const char pair[] {char(first), char(second)};
+            const QByteArray input(pair, 2);
+            QCOMPARE(rustDecode(input), QFile::decodeName(input).toUtf8());
+        }
+    }
+    const QList<QPair<QByteArray, QString>> malformedDecodeCases {
+        {QByteArray::fromHex("c0af"), QStringLiteral("\ufffd\ufffd")},
+        {QByteArray::fromHex("e228a1"), QStringLiteral("\ufffd(\ufffd")},
+        {QByteArray::fromHex("c2"), QStringLiteral("\ufffd")},
+        {QByteArray::fromHex("e282"), QStringLiteral("\ufffd\ufffd")},
+        {QByteArray::fromHex("f09f92"), QStringLiteral("\ufffd\ufffd\ufffd")},
+        {QByteArray::fromHex("f09080"), QStringLiteral("\ufffd\ufffd\ufffd")},
+        {QByteArray::fromHex("eda080"), QStringLiteral("\ufffd\ufffd\ufffd")},
+        {QByteArray::fromHex("f4908080"), QStringLiteral("\ufffd\ufffd\ufffd\ufffd")},
+        {QByteArray::fromHex("e09fbf"), QStringLiteral("\ufffd\ufffd\ufffd")},
+        {QByteArray::fromHex("e0a080"), QString::fromUcs4(U"\u0800")},
+        {QByteArray::fromHex("ed9fbf"), QString::fromUcs4(U"\ud7ff")},
+        {QByteArray::fromHex("ee8080"), QString::fromUcs4(U"\ue000")},
+        {QByteArray::fromHex("efbfbf"), QString::fromUcs4(U"\uffff")},
+        {QByteArray::fromHex("efbf"), QStringLiteral("\ufffd\ufffd")},
+        {QByteArray::fromHex("f08fbfbf"), QStringLiteral("\ufffd\ufffd\ufffd\ufffd")},
+        {QByteArray::fromHex("f0908080"), QString::fromUcs4(U"\U00010000")},
+        {QByteArray::fromHex("f48fbfbf"), QString::fromUcs4(U"\U0010ffff")},
+        {QByteArray::fromHex("f4908080"), QStringLiteral("\ufffd\ufffd\ufffd\ufffd")},
+        {QByteArray::fromHex("f18080"), QStringLiteral("\ufffd\ufffd\ufffd")},
+        {QByteArray::fromHex("f1"), QStringLiteral("\ufffd")},
+        {QByteArray::fromHex("41ff42c3a9"), QStringLiteral("A\ufffdBé")},
+        {QByteArray::fromHex("efbbbf78"), QStringLiteral("x")},
+        {QByteArray::fromHex("78efbbbf79"), QStringLiteral("x\ufeffy")},
+        {QByteArray::fromHex("efbbbfefbbbf"), QStringLiteral("\ufeff")},
+        {QByteArray("plain\0text", 10), QStringLiteral("plain\0text")},
+    };
+    for (const auto &[input, expected] : malformedDecodeCases) {
+        QVERIFY2(QFile::decodeName(input) == expected, input.toHex().constData());
+        QCOMPARE(rustDecode(input), QFile::decodeName(input).toUtf8());
+    }
+
     QVERIFY(root.mkdir(QStringLiteral("invalid catalogs")));
     const auto invalidCatalogPath = QFile::encodeName(root.filePath(QStringLiteral("invalid catalogs")))
         + QByteArrayLiteral("/bad") + QByteArray(1, char(0xff)) + QByteArrayLiteral(".json");
@@ -800,7 +864,7 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     QVERIFY(invalidNameResult != nullptr);
     QCOMPARE(qtCatalogSortCalls, 0);
     QVERIFY(qtCatalogCompareCalls > 0);
-    QVERIFY(qtCatalogDecodeCalls > 0);
+    QCOMPARE(qtCatalogDecodeCalls, 0);
 
     const QByteArray invalidPath = ordinaryPath + QByteArrayLiteral("/invalid")
         + QByteArray(1, char(0xff)) + QByteArrayLiteral(".json");
@@ -822,6 +886,7 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     QCOMPARE(::unlink(invalidPath.constData()), 0);
     QCOMPARE(loadCatalog(ordinary, QStringLiteral("pt-br")).value(QStringLiteral("language")).toString(),
              QStringLiteral("pt_BR"));
+    QVERIFY(std::setlocale(LC_CTYPE, beforeInvalidLocale.constData()) != nullptr);
 
     QVERIFY(root.mkdir(QStringLiteral("ties")));
     const QDir ties(root.filePath(QStringLiteral("ties")));

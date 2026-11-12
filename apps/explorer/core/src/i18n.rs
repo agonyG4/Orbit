@@ -132,9 +132,8 @@ fn discover_catalog_names(
         })
         .collect();
     let names_are_ascii = sort_ascii_catalog_names(&mut views);
-    let names_are_safe_unicode = !names_are_ascii
-        && utf8_locale
-        && sort_safe_unicode_catalog_names(&mut views);
+    let names_are_safe_unicode =
+        !names_are_ascii && utf8_locale && sort_safe_unicode_catalog_names(&mut views);
     if !names_are_ascii && !names_are_safe_unicode {
         // QString::compare(..., CaseInsensitive) is a weak ordering: equivalent
         // values form contiguous runs after sorting. Rust uses Qt's runtime
@@ -159,20 +158,12 @@ fn discover_catalog_names(
     views
         .into_iter()
         .filter_map(|view| {
-            // Sorting and decoding have different compatibility boundaries:
-            // valid UTF-8 bytes decode exactly as QFile::decodeName under a UTF-8
-            // local codec, even when their script/case-fold behavior still needs
-            // Qt's comparator. Keep Qt as the oracle for legacy locales and
-            // malformed UTF-8, where replacement behavior is codec-dependent.
             let raw = unsafe { std::slice::from_raw_parts(view.data, view.len) };
-            let decoded = if raw.is_ascii()
-                || (utf8_locale && std::str::from_utf8(raw).is_ok())
-            {
-                // QString::fromUtf8 (used by QFile::decodeName with a UTF-8
-                // local codec) consumes one leading UTF-8 signature. Keep
-                // subsequent and embedded U+FEFF characters in the name.
-                let decoded = raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(raw);
-                String::from_utf8(decoded.to_vec()).ok()?
+            // QFile::decodeName uses QString's UTF-8 decoder in UTF-8 locales.
+            // Both replace each malformed byte with U+FFFD; QString also
+            // consumes one leading UTF-8 signature. Keep Qt for other codecs.
+            let decoded = if utf8_locale || raw.is_ascii() {
+                decode_utf8_catalog_name(raw)
             } else {
                 let mut decoded = Vec::new();
                 let required = unsafe { decode_callback(view, std::ptr::null_mut(), 0) };
@@ -194,6 +185,139 @@ fn discover_catalog_names(
             })
         })
         .collect()
+}
+
+fn decode_utf8_catalog_name(raw: &[u8]) -> String {
+    let raw = raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(raw);
+    let mut decoded = String::with_capacity(raw.len());
+    let mut offset = 0;
+    while offset < raw.len() {
+        let byte = raw[offset];
+        if byte < 0x80 {
+            decoded.push(char::from(byte));
+            offset += 1;
+            continue;
+        }
+        let length = match byte {
+            0xc2..=0xdf
+                if raw
+                    .get(offset + 1)
+                    .is_some_and(|next| (0x80..=0xbf).contains(next)) =>
+            {
+                2
+            }
+            0xe0 if raw
+                .get(offset + 1)
+                .is_some_and(|next| (0xa0..=0xbf).contains(next))
+                && raw
+                    .get(offset + 2)
+                    .is_some_and(|next| (0x80..=0xbf).contains(next)) =>
+            {
+                3
+            }
+            0xe1..=0xec | 0xee..=0xef
+                if raw
+                    .get(offset + 1)
+                    .is_some_and(|next| (0x80..=0xbf).contains(next))
+                    && raw
+                        .get(offset + 2)
+                        .is_some_and(|next| (0x80..=0xbf).contains(next)) =>
+            {
+                3
+            }
+            0xed if raw
+                .get(offset + 1)
+                .is_some_and(|next| (0x80..=0x9f).contains(next))
+                && raw
+                    .get(offset + 2)
+                    .is_some_and(|next| (0x80..=0xbf).contains(next)) =>
+            {
+                3
+            }
+            0xf0 if raw
+                .get(offset + 1)
+                .is_some_and(|next| (0x90..=0xbf).contains(next))
+                && raw
+                    .get(offset + 2)
+                    .is_some_and(|next| (0x80..=0xbf).contains(next))
+                && raw
+                    .get(offset + 3)
+                    .is_some_and(|next| (0x80..=0xbf).contains(next)) =>
+            {
+                4
+            }
+            0xf1..=0xf3
+                if raw
+                    .get(offset + 1)
+                    .is_some_and(|next| (0x80..=0xbf).contains(next))
+                    && raw
+                        .get(offset + 2)
+                        .is_some_and(|next| (0x80..=0xbf).contains(next))
+                    && raw
+                        .get(offset + 3)
+                        .is_some_and(|next| (0x80..=0xbf).contains(next)) =>
+            {
+                4
+            }
+            0xf4 if raw
+                .get(offset + 1)
+                .is_some_and(|next| (0x80..=0x8f).contains(next))
+                && raw
+                    .get(offset + 2)
+                    .is_some_and(|next| (0x80..=0xbf).contains(next))
+                && raw
+                    .get(offset + 3)
+                    .is_some_and(|next| (0x80..=0xbf).contains(next)) =>
+            {
+                4
+            }
+            _ => {
+                // Qt emits one replacement character per malformed byte.
+                decoded.push('\u{fffd}');
+                offset += 1;
+                continue;
+            }
+        };
+        let scalar = std::str::from_utf8(&raw[offset..offset + length])
+            .expect("validated UTF-8 sequence")
+            .chars()
+            .next()
+            .expect("nonempty UTF-8 sequence");
+        decoded.push(scalar);
+        offset += length;
+    }
+    decoded
+}
+
+/// Decode a raw catalog filename using Qt's UTF-8 local-codec replacement rules.
+///
+/// This narrow ABI lets the C++ differential test exercise the exact Rust
+/// decoder without exposing the helper through the public C++ header.
+///
+/// # Safety
+///
+/// If name.len is nonzero, name.data must point to at least name.len readable
+/// bytes. If output is non-null and capacity is at least the returned length,
+/// it must point to that many writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_i18n_decode_utf8_catalog_name(
+    name: ExplorerI18nRawName,
+    output: *mut u8,
+    capacity: usize,
+) -> usize {
+    let raw = if name.len == 0 {
+        &[]
+    } else {
+        // SAFETY: callers provide a readable pointer to len bytes.
+        unsafe { std::slice::from_raw_parts(name.data, name.len) }
+    };
+    let decoded = decode_utf8_catalog_name(raw);
+    let bytes = decoded.as_bytes();
+    if !output.is_null() && capacity >= bytes.len() {
+        // SAFETY: the caller promises capacity writable bytes and lengths match.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len()) };
+    }
+    bytes.len()
 }
 
 fn qt_local_codec_is_utf8() -> bool {
@@ -244,7 +368,8 @@ fn safe_unicode_catalog_name(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
-    text.chars().all(|character| unicode_catalog_fold(character).is_some())
+    text.chars()
+        .all(|character| unicode_catalog_fold(character).is_some())
 }
 
 // A deliberately bounded, version-independent subset of QString's simple
@@ -374,6 +499,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn utf8_catalog_decode_replaces_malformed_sequences_and_consumes_only_leading_bom() {
+        let cases: &[(&[u8], &str)] = &[
+            (b"", ""),
+            (b"plain\0text", "plain\0text"),
+            (&[0x80], "�"),
+            (&[0xbf], "�"),
+            (&[0xc0, 0xaf], "��"),
+            (&[0xe2, 0x28, 0xa1], "�(�"),
+            (&[0xc2], "�"),
+            (&[0xe2, 0x82], "��"),
+            (&[0xf0, 0x9f, 0x92], "���"),
+            (&[0xf0, 0x90, 0x80], "���"),
+            (&[0xed, 0xa0, 0x80], "���"),
+            (&[0xf4, 0x90, 0x80, 0x80], "����"),
+            (&[b'A', 0xff, b'B', 0xc3, 0xa9], "A�Bé"),
+            (&[0xef, 0xbb, 0xbf, b'x'], "x"),
+            (&[b'x', 0xef, 0xbb, 0xbf, b'y'], "x\u{feff}y"),
+            (&[0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf], "\u{feff}"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                decode_utf8_catalog_name(input),
+                *expected,
+                "input {input:02x?}"
+            );
+        }
+        for byte in 0x80..=0xff {
+            assert_eq!(decode_utf8_catalog_name(&[byte]), "�", "byte {byte:02x}");
+        }
+        for first in 0..=u8::MAX {
+            for second in 0..=u8::MAX {
+                let decoded = decode_utf8_catalog_name(&[first, second]);
+                let expected = if (0xc2..=0xdf).contains(&first) && (0x80..=0xbf).contains(&second)
+                {
+                    char::from_u32((((first & 0x1f) as u32) << 6) | u32::from(second & 0x3f))
+                        .unwrap()
+                        .to_string()
+                } else {
+                    let mut expected = String::new();
+                    expected.push(if first < 0x80 {
+                        char::from(first)
+                    } else {
+                        '�'
+                    });
+                    expected.push(if second < 0x80 {
+                        char::from(second)
+                    } else {
+                        '�'
+                    });
+                    expected
+                };
+                assert_eq!(decoded, expected, "pair {first:02x} {second:02x}");
+            }
+        }
+    }
+
+    #[test]
     fn safe_unicode_catalog_names_sort_like_case_insensitive_qt_without_ties() {
         let values = ["猫.json", "b中.json", "en_US.json", "A猫.json", "中.json"];
         let mut views: Vec<_> = values
@@ -391,7 +573,10 @@ mod tests {
                 std::str::from_utf8(std::slice::from_raw_parts(view.data, view.len)).unwrap()
             })
             .collect();
-        assert_eq!(sorted, ["A猫.json", "b中.json", "en_US.json", "中.json", "猫.json"]);
+        assert_eq!(
+            sorted,
+            ["A猫.json", "b中.json", "en_US.json", "中.json", "猫.json"]
+        );
 
         let mut reversed: Vec<_> = values
             .iter()
@@ -429,7 +614,10 @@ mod tests {
                 std::str::from_utf8(std::slice::from_raw_parts(view.data, view.len)).unwrap()
             })
             .collect();
-        assert_eq!(sorted, ["Alpha.json", "zeta.json", "あ.json", "猫.json", "가.json"]);
+        assert_eq!(
+            sorted,
+            ["Alpha.json", "zeta.json", "あ.json", "猫.json", "가.json"]
+        );
     }
 
     #[test]
@@ -464,24 +652,40 @@ mod tests {
         let values = ["Österreich.json", "Éclair.json", "Åland.json", "ßeta.json"];
         let mut views: Vec<_> = values
             .iter()
-            .map(|value| ExplorerI18nRawName { data: value.as_ptr(), len: value.len() })
+            .map(|value| ExplorerI18nRawName {
+                data: value.as_ptr(),
+                len: value.len(),
+            })
             .collect();
         assert!(sort_safe_unicode_catalog_names(&mut views));
-        let sorted: Vec<_> = views.iter().map(|view| unsafe {
-            std::str::from_utf8(std::slice::from_raw_parts(view.data, view.len)).unwrap()
-        }).collect();
-        assert_eq!(sorted, ["ßeta.json", "Åland.json", "Éclair.json", "Österreich.json"]);
+        let sorted: Vec<_> = views
+            .iter()
+            .map(|view| unsafe {
+                std::str::from_utf8(std::slice::from_raw_parts(view.data, view.len)).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            sorted,
+            ["ßeta.json", "Åland.json", "Éclair.json", "Österreich.json"]
+        );
 
         let values = ["Éclair.json", "éclair.json"];
-        let mut views: Vec<_> = values.iter()
-            .map(|value| ExplorerI18nRawName { data: value.as_ptr(), len: value.len() })
+        let mut views: Vec<_> = values
+            .iter()
+            .map(|value| ExplorerI18nRawName {
+                data: value.as_ptr(),
+                len: value.len(),
+            })
             .collect();
         assert!(!sort_safe_unicode_catalog_names(&mut views));
 
         // The micro sign has a Greek case-fold mapping, outside this bounded
         // Latin-1 fold table, so it must retain Qt as the oracle.
         let value = "µ.json";
-        let mut views = [ExplorerI18nRawName { data: value.as_ptr(), len: value.len() }];
+        let mut views = [ExplorerI18nRawName {
+            data: value.as_ptr(),
+            len: value.len(),
+        }];
         assert!(!sort_safe_unicode_catalog_names(&mut views));
     }
 
