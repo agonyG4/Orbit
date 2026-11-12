@@ -135,15 +135,24 @@ fn discover_catalog_names(
     views
         .into_iter()
         .filter_map(|view| {
-            let mut decoded = Vec::new();
-            let required = unsafe { decode_callback(view, std::ptr::null_mut(), 0) };
-            decoded.resize(required, 0);
-            let written = unsafe { decode_callback(view, decoded.as_mut_ptr(), decoded.len()) };
-            if written > decoded.len() {
-                return None;
-            }
-            decoded.truncate(written);
-            let decoded = String::from_utf8(decoded).ok()?;
+            // ASCII bytes decode identically through QFile::decodeName for every
+            // supported local codec. Keep Qt as the oracle for all other bytes,
+            // including UTF-8, BOMs, and malformed sequences whose meaning depends
+            // on Qt's locale codec and replacement behavior.
+            let raw = unsafe { std::slice::from_raw_parts(view.data, view.len) };
+            let decoded = if raw.is_ascii() {
+                String::from_utf8(raw.to_vec()).ok()?
+            } else {
+                let mut decoded = Vec::new();
+                let required = unsafe { decode_callback(view, std::ptr::null_mut(), 0) };
+                decoded.resize(required, 0);
+                let written = unsafe { decode_callback(view, decoded.as_mut_ptr(), decoded.len()) };
+                if written > decoded.len() {
+                    return None;
+                }
+                decoded.truncate(written);
+                String::from_utf8(decoded).ok()?
+            };
             // QFileInfo::completeBaseName removes the final suffix, preserving earlier
             // dots (and leading dots) in the file name.
             let stem = decoded

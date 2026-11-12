@@ -43,6 +43,7 @@ QString qtDecodeCatalogName(ExplorerI18nRawName name)
 thread_local bool qtUnicodeExtensionMatcherCalled = false;
 thread_local bool qtUnicodeExtensionMatcherResult = false;
 thread_local int qtCatalogSortCalls = 0;
+thread_local int qtCatalogDecodeCalls = 0;
 
 void qtSortCatalogNames(ExplorerI18nRawName *names, size_t count)
 {
@@ -68,6 +69,7 @@ bool qtCatalogNameMatches(ExplorerI18nRawName name)
 
 size_t qtCatalogNameDecode(ExplorerI18nRawName name, uint8_t *output, size_t capacity)
 {
+    ++qtCatalogDecodeCalls;
     const auto decoded = qtDecodeCatalogName(name).toUtf8();
     const auto required = size_t(decoded.size());
     if (output != nullptr && capacity >= required)
@@ -418,12 +420,17 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     const auto asciiPath = ascii.path().toUtf8();
     const auto asciiSettingsBytes = asciiSettings.toUtf8();
     qtCatalogSortCalls = 0;
+    qtCatalogDecodeCalls = 0;
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> asciiResult(
         explorer_i18n_load(Bridge::bytes(asciiSettingsBytes), Bridge::bytes(asciiPath), qtSortCatalogNames,
                            qtCatalogNameMatches, qtCatalogNameDecode),
         &explorer_backend_utility_free);
     QVERIFY(asciiResult != nullptr);
     QCOMPARE(qtCatalogSortCalls, 0);
+    QCOMPARE(qtCatalogDecodeCalls, 0);
+    // QFile::decodeName is the oracle for the ASCII names under the active locale.
+    QCOMPARE(qtDecodeCatalogName({reinterpret_cast<const uint8_t *>("Alpha.json"), 10}),
+             QStringLiteral("Alpha.json"));
 
     // Case-insensitive ties keep Qt's std::sort behavior, including its tie order.
     qtCatalogSortCalls = 0;
@@ -440,14 +447,20 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     QVERIFY(root.mkdir(QStringLiteral("unicode catalogs")));
     const QDir unicode(root.filePath(QStringLiteral("unicode catalogs")));
     QVERIFY(write(unicode.filePath(QStringLiteral("Åland.json")), QByteArrayLiteral("{}")));
+    QVERIFY(write(unicode.filePath(QStringLiteral("\uFEFFpt_BR.json")), QByteArrayLiteral("{}")));
     const auto unicodePath = unicode.path().toUtf8();
     qtCatalogSortCalls = 0;
+    qtCatalogDecodeCalls = 0;
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> unicodeResult(
         explorer_i18n_load(Bridge::bytes(tieSettings), Bridge::bytes(unicodePath), qtSortCatalogNames,
                            qtCatalogNameMatches, qtCatalogNameDecode),
         &explorer_backend_utility_free);
     QVERIFY(unicodeResult != nullptr);
     QCOMPARE(qtCatalogSortCalls, 1);
+    QVERIFY(qtCatalogDecodeCalls > 0);
+    QCOMPARE(Bridge::projectJson(unicodeResult.get(), 0,
+        explorer_backend_utility_node(unicodeResult.get(), 0)).toObject()
+            .value(QStringLiteral("language")).toString(), QStringLiteral("en_US"));
 
     QVERIFY(root.mkdir(QStringLiteral("invalid catalogs")));
     const auto invalidCatalogPath = QFile::encodeName(root.filePath(QStringLiteral("invalid catalogs")))
@@ -457,12 +470,14 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     QCOMPARE(::close(invalidCatalogFd), 0);
     const auto invalidCatalogDirectory = root.filePath(QStringLiteral("invalid catalogs")).toUtf8();
     qtCatalogSortCalls = 0;
+    qtCatalogDecodeCalls = 0;
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> invalidNameResult(
         explorer_i18n_load(Bridge::bytes(tieSettings), Bridge::bytes(invalidCatalogDirectory),
                            qtSortCatalogNames, qtCatalogNameMatches, qtCatalogNameDecode),
         &explorer_backend_utility_free);
     QVERIFY(invalidNameResult != nullptr);
     QCOMPARE(qtCatalogSortCalls, 1);
+    QVERIFY(qtCatalogDecodeCalls > 0);
 
     const QByteArray invalidPath = ordinaryPath + QByteArrayLiteral("/invalid")
         + QByteArray(1, char(0xff)) + QByteArrayLiteral(".json");
