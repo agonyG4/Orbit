@@ -552,6 +552,7 @@ fn decode_qt_string(raw: &str) -> Option<String> {
             'b' => out.push(0x08),
             'f' => out.push(0x0c),
             'v' => out.push(0x0b),
+            's' => {}
             'n' => out.push('\n' as u16),
             'r' => out.push('\r' as u16),
             't' => out.push('\t' as u16),

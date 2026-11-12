@@ -27,6 +27,7 @@ private slots:
     void writesLegacyExplorerCategory();
     void preservesQtConversionsAndUnrelatedSettings();
     void readsQtEscapedStringsAndQuotedDelimiters();
+    void readsQtEscapedSpacesWithoutFallback();
     void readsQtOctalHexAndControlEscapes();
     void roundTripsQtNamedControlEscapes();
     void convertsQtBooleanStringsWithoutFallback();
@@ -268,6 +269,39 @@ void SettingsServiceTest::readsQtEscapedStringsAndQuotedDelimiters()
     QCOMPARE(persisted.value(QStringLiteral("Explorer/currentPath")).toString(), special);
     QCOMPARE(persisted.value(QStringLiteral("Explorer/sidebarFavoritesJson")).toString(),
              QStringLiteral("[\"a;b,c\"]"));
+}
+
+void SettingsServiceTest::readsQtEscapedSpacesWithoutFallback()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QByteArray> values {"left\\s", "\\sright", "left\\smiddle",
+                                    "one\\s,two", "\"left\\smiddle\"",
+                                    "left\\t", "left\\x20", "left\\040", "\"left\\s\""};
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const auto path = directory.filePath(QStringLiteral("escaped-space-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + values[index] + '\n';
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QSettings reference(path, QSettings::IniFormat);
+        const auto expected = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), values[index].constData());
+        QCOMPARE(SettingsService(path).load().currentPath, expected);
+    }
+
+    const auto unknownEscapePath = directory.filePath(QStringLiteral("unknown-escape.conf"));
+    QFile unknownEscapeFile(unknownEscapePath);
+    QVERIFY(unknownEscapeFile.open(QIODevice::WriteOnly));
+    const auto unknownEscapeContents = QByteArrayLiteral("[Explorer]\ncurrentPath=left\\qright\n");
+    QCOMPARE(unknownEscapeFile.write(unknownEscapeContents), unknownEscapeContents.size());
+    unknownEscapeFile.close();
+    QVERIFY(!explorer_settings_ini_compatible(unknownEscapePath.toUtf8().constData()));
+    QSettings unknownEscapeReference(unknownEscapePath, QSettings::IniFormat);
+    QCOMPARE(SettingsService(unknownEscapePath).load().currentPath,
+             unknownEscapeReference.value(QStringLiteral("Explorer/currentPath")).toString());
 }
 
 void SettingsServiceTest::readsQtOctalHexAndControlEscapes()
