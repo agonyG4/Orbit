@@ -144,6 +144,17 @@ bool explorer_thumbnail_work_start_request(ThumbnailPreparationWork *state);
 void explorer_thumbnail_work_bind_request(ThumbnailPreparationWork *state, uint64_t request);
 bool explorer_thumbnail_work_finish_request(ThumbnailPreparationWork *state, uint64_t request);
 bool explorer_thumbnail_work_accept_scan(const ThumbnailPreparationWork *state, bool cancelled);
+void explorer_thumbnail_work_clear_candidates(ThumbnailPreparationWork *state);
+bool explorer_thumbnail_work_push_candidate(ThumbnailPreparationWork *state, ExplorerDirectoryKey path);
+size_t explorer_thumbnail_work_candidate_count(const ThumbnailPreparationWork *state);
+uint64_t explorer_thumbnail_work_candidate_revision(const ThumbnailPreparationWork *state);
+ExplorerDirectoryKey explorer_thumbnail_work_candidate_at(const ThumbnailPreparationWork *state, size_t index);
+bool explorer_thumbnail_work_begin_batch(ThumbnailPreparationWork *state, uint64_t revision);
+bool explorer_thumbnail_work_batch_step(ThumbnailPreparationWork *state, uint64_t revision, size_t bytes);
+size_t explorer_thumbnail_work_batch_selected(const ThumbnailPreparationWork *state, uint64_t revision,
+                                               size_t index);
+bool explorer_thumbnail_work_finish_batch(ThumbnailPreparationWork *state, uint64_t revision,
+                                          ExplorerThumbnailBatch *output);
 enum ExplorerThumbnailScanAction {
     ExplorerThumbnailScanSkip = 0,
     ExplorerThumbnailScanQueueFile = 1,

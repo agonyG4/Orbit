@@ -9,6 +9,7 @@
 #include <QStorageInfo>
 #include <QtConcurrent/QtConcurrentRun>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace Astrea::Explorer::Native::Backend
@@ -144,7 +145,6 @@ void ThumbnailPreparationController::setEnabled(bool enabled)
     if (!enabled)
     {
         m_timer.stop();
-        m_candidates.clear();
         if (m_cancelled)
         {
             m_cancelled->store(true);
@@ -206,7 +206,7 @@ bool ThumbnailPreparationController::setFolderMode(const QString &path, const QS
     {
         m_cancelled->store(true);
     }
-    m_candidates.clear();
+    explorer_thumbnail_work_clear_candidates(m_work.get());
     explorer_thumbnail_folders_reset_scans(m_folders.get());
     m_policy->save();
     emit policyChanged();
@@ -227,27 +227,53 @@ void ThumbnailPreparationController::tick()
         return;
     }
     const auto today = QDateTime::currentDateTimeUtc().date();
-    if (!m_candidates.isEmpty())
+    const auto candidateCount = explorer_thumbnail_work_candidate_count(m_work.get());
+    if (candidateCount != 0)
     {
         UtilityRequest request;
         request.operation = QStringLiteral("thumbnail-batch");
         request.arguments.append(QStringLiteral("256"));
-        struct Context {
-            ThumbnailPreparationController &controller;
-            const QDate &today;
-        } context {*this, today};
-        const auto candidate = [](void *opaque, size_t index) -> size_t {
-            const auto &input = *static_cast<Context *>(opaque);
-            const auto &path = input.controller.m_candidates.at(qsizetype(index)).path;
-            return input.controller.m_policy->shouldPrepare(path, input.today)
-                ? size_t(path.toUtf8().size()) : 0;
-        };
-        std::vector<size_t> indices(explorer_thumbnail_limits().batch);
-        const auto plan = explorer_thumbnail_batch(size_t(m_candidates.size()), candidate,
-                                                  &context, indices.data());
-        for (size_t index = 0; index < plan.count; ++index)
-            request.arguments.append(m_candidates.at(qsizetype(indices[index])).path);
-        m_candidates.remove(0, qsizetype(plan.consumed));
+        const auto revision = explorer_thumbnail_work_candidate_revision(m_work.get());
+        if (!explorer_thumbnail_work_begin_batch(m_work.get(), revision))
+            return;
+        size_t index = 0;
+        bool hasMore = true;
+        while (index < candidateCount && hasMore)
+        {
+            if (explorer_thumbnail_work_candidate_revision(m_work.get()) != revision)
+                return;
+            const auto key = explorer_thumbnail_work_candidate_at(m_work.get(), index);
+            if (key.len == 0 || key.data == nullptr)
+            {
+                hasMore = explorer_thumbnail_work_batch_step(m_work.get(), revision, 0);
+                ++index;
+                continue;
+            }
+            QString path(qsizetype(key.len), Qt::Uninitialized);
+            std::memcpy(path.data(), key.data, key.len * sizeof(uint16_t));
+            const bool eligible = m_policy->shouldPrepare(path, today);
+            if (explorer_thumbnail_work_candidate_revision(m_work.get()) != revision)
+                return;
+            const auto bytes = eligible ? size_t(path.toUtf8().size()) : 0;
+            hasMore = explorer_thumbnail_work_batch_step(m_work.get(), revision, bytes);
+            ++index;
+        }
+        QStringList selected;
+        for (size_t selectedIndex = 0; selectedIndex < explorer_thumbnail_limits().batch; ++selectedIndex)
+        {
+            const auto candidateIndex = explorer_thumbnail_work_batch_selected(
+                m_work.get(), revision, selectedIndex);
+            if (candidateIndex == std::numeric_limits<size_t>::max())
+                break;
+            const auto key = explorer_thumbnail_work_candidate_at(m_work.get(), candidateIndex);
+            QString path(qsizetype(key.len), Qt::Uninitialized);
+            std::memcpy(path.data(), key.data, key.len * sizeof(uint16_t));
+            selected.append(std::move(path));
+        }
+        ExplorerThumbnailBatch plan{};
+        if (!explorer_thumbnail_work_finish_batch(m_work.get(), revision, &plan))
+            return;
+        request.arguments.append(selected);
         if (request.arguments.size() > 1)
         {
             if (!explorer_thumbnail_work_start_request(m_work.get()))
@@ -296,7 +322,9 @@ void ThumbnailPreparationController::scanFinished()
     explorer_thumbnail_folders_scanned(
         m_folders.get(), pathKey(result.root), QDateTime::currentMSecsSinceEpoch(),
         m_options.rescanMs, result.nextOffset);
-    m_candidates = result.files;
+    explorer_thumbnail_work_clear_candidates(m_work.get());
+    for (const auto &file : result.files)
+        explorer_thumbnail_work_push_candidate(m_work.get(), pathKey(file.path));
     schedule();
 }
 void ThumbnailPreparationController::finishRequest(BackendRequestId id)

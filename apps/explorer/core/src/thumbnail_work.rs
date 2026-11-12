@@ -600,14 +600,93 @@ pub struct ThumbnailPreparationWork {
     scan_running: bool,
     request: u64,
     request_pending: bool,
+    candidates: Vec<Vec<u16>>,
+    candidates_revision: u64,
+    batch_revision: Option<u64>,
+    batch_consumed: usize,
+    batch_used: usize,
+    batch_indices: Vec<usize>,
 }
 
 impl ThumbnailPreparationWork {
+    fn clear_candidates(&mut self) {
+        self.batch_revision = None;
+        self.batch_consumed = 0;
+        self.batch_used = 0;
+        self.batch_indices.clear();
+        if !self.candidates.is_empty() {
+            self.candidates.clear();
+            self.candidates_revision = self.candidates_revision.wrapping_add(1);
+        }
+    }
+
+    fn push_candidate(&mut self, path: &[u16]) {
+        self.candidates.push(path.to_vec());
+        self.candidates_revision = self.candidates_revision.wrapping_add(1);
+    }
+
+    fn begin_batch(&mut self, revision: u64) -> bool {
+        if revision != self.candidates_revision {
+            return false;
+        }
+        self.batch_revision = Some(revision);
+        self.batch_consumed = 0;
+        self.batch_used = 0;
+        self.batch_indices.clear();
+        true
+    }
+
+    fn batch_step(&mut self, revision: u64, bytes: usize) -> bool {
+        if self.batch_revision != Some(revision)
+            || revision != self.candidates_revision
+            || self.batch_consumed >= self.candidates.len()
+        {
+            return false;
+        }
+        let index = self.batch_consumed;
+        self.batch_consumed += 1;
+        let cost = self.batch_used.saturating_add(bytes.saturating_add(8));
+        if bytes != 0 && cost <= 262_144 {
+            self.batch_indices.push(index);
+            self.batch_used = cost;
+        }
+        self.batch_consumed < self.candidates.len()
+            && self.batch_indices.len() < explorer_thumbnail_limits().batch
+    }
+
+    fn batch_selected(&self, revision: u64, index: usize) -> Option<usize> {
+        (self.batch_revision == Some(revision))
+            .then(|| self.batch_indices.get(index).copied())
+            .flatten()
+    }
+
+    fn finish_batch(&mut self, revision: u64) -> Option<ThumbnailBatch> {
+        if self.batch_revision != Some(revision) || revision != self.candidates_revision {
+            return None;
+        }
+        let plan = ThumbnailBatch {
+            count: self.batch_indices.len(),
+            consumed: self.batch_consumed,
+        };
+        self.candidates.drain(..plan.consumed);
+        if plan.consumed > 0 {
+            self.candidates_revision = self.candidates_revision.wrapping_add(1);
+        }
+        self.batch_revision = None;
+        self.batch_consumed = 0;
+        self.batch_used = 0;
+        self.batch_indices.clear();
+        Some(plan)
+    }
+
     fn set_enabled(&mut self, enabled: bool) -> bool {
         if self.enabled == enabled {
             return false;
         }
         self.enabled = enabled;
+        if !enabled {
+            self.clear_candidates();
+        }
         true
     }
 
@@ -676,6 +755,120 @@ impl ThumbnailPreparationWork {
             self.request = request;
         }
     }
+}
+
+/// # Safety
+/// State must be exclusive and path readable/separate from state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_clear_candidates(
+    state: &mut ThumbnailPreparationWork,
+) {
+    state.clear_candidates();
+}
+
+/// # Safety
+/// State must be exclusive and path readable/separate from state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_push_candidate(
+    state: &mut ThumbnailPreparationWork,
+    path: ExplorerDirectoryKey,
+) -> bool {
+    let Ok(path) = (unsafe { path.units() }) else {
+        return false;
+    };
+    state.push_candidate(path);
+    true
+}
+
+/// # Safety
+/// State must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_candidate_count(
+    state: *const ThumbnailPreparationWork,
+) -> usize {
+    unsafe { &*state }.candidates.len()
+}
+
+/// # Safety
+/// State must be live; returned path borrows it until its next mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_candidate_revision(
+    state: *const ThumbnailPreparationWork,
+) -> u64 {
+    unsafe { &*state }.candidates_revision
+}
+
+/// # Safety
+/// State must be live; returned path borrows it until its next mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_candidate_at(
+    state: *const ThumbnailPreparationWork,
+    index: usize,
+) -> ExplorerDirectoryKey {
+    unsafe { &*state }.candidates.get(index).map_or(
+        ExplorerDirectoryKey {
+            data: std::ptr::null(),
+            len: 0,
+        },
+        |path| ExplorerDirectoryKey {
+            data: path.as_ptr(),
+            len: path.len(),
+        },
+    )
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_begin_batch(
+    state: &mut ThumbnailPreparationWork,
+    revision: u64,
+) -> bool {
+    state.begin_batch(revision)
+}
+
+/// # Safety
+/// State must be exclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_batch_step(
+    state: &mut ThumbnailPreparationWork,
+    revision: u64,
+    bytes: usize,
+) -> bool {
+    state.batch_step(revision, bytes)
+}
+
+/// # Safety
+/// State must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_batch_selected(
+    state: *const ThumbnailPreparationWork,
+    revision: u64,
+    index: usize,
+) -> usize {
+    unsafe { &*state }
+        .batch_selected(revision, index)
+        .unwrap_or(usize::MAX)
+}
+
+/// # Safety
+/// State must be exclusive; output must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_thumbnail_work_finish_batch(
+    state: &mut ThumbnailPreparationWork,
+    revision: u64,
+    output: *mut ThumbnailBatch,
+) -> bool {
+    if output.is_null() {
+        return false;
+    }
+    let Some(plan) = state.finish_batch(revision) else {
+        return false;
+    };
+    unsafe {
+        output.write(plan);
+    }
+    true
 }
 
 #[unsafe(no_mangle)]
@@ -1992,6 +2185,61 @@ mod tests {
         };
         assert_eq!(indices, [0, 1, 2, 3]);
         assert_eq!((plan.count, plan.consumed), (4, 4));
+    }
+
+    #[test]
+    fn preparation_queue_batches_in_order_consumes_rejections_and_guards_reentrancy() {
+        let mut work = ThumbnailPreparationWork::default();
+        let paths = ["/one", "/reject", "/two", "/three"];
+        for path in paths {
+            let units: Vec<u16> = path.encode_utf16().collect();
+            work.push_candidate(&units);
+        }
+        let revision = work.candidates_revision;
+        assert!(work.begin_batch(revision));
+        assert!(work.batch_step(revision, 4));
+        assert!(work.batch_step(revision, 0));
+        assert!(work.batch_step(revision, 4));
+        assert!(!work.batch_step(revision, 4));
+        assert_eq!(work.batch_selected(revision, 0), Some(0));
+        assert_eq!(work.batch_selected(revision, 1), Some(2));
+        assert_eq!(work.batch_selected(revision, 2), Some(3));
+        let plan = work.finish_batch(revision).unwrap();
+        assert_eq!((plan.count, plan.consumed), (3, 4));
+        assert!(work.candidates.is_empty());
+        assert!(work.begin_batch(work.candidates_revision));
+        assert!(work.finish_batch(work.candidates_revision).is_some());
+
+        assert!(work.set_enabled(true));
+        work.push_candidate(&[0xd800, b'x' as u16]);
+        assert_eq!(work.candidates[0], [0xd800, b'x' as u16]);
+        let stale = work.candidates_revision;
+        assert!(work.set_enabled(false));
+        assert!(work.candidates.is_empty());
+        assert!(!work.begin_batch(stale));
+    }
+
+    #[test]
+    fn preparation_queue_stops_policy_queries_at_batch_limit_after_rejections_and_byte_budget() {
+        let mut work = ThumbnailPreparationWork::default();
+        for index in 0..12 {
+            work.push_candidate(&[u16::try_from(index + 1).unwrap()]);
+        }
+        let revision = work.candidates_revision;
+        assert!(work.begin_batch(revision));
+        let costs = [0, 262_137, 1, 1, 1, 1, 1, 1];
+        let mut queried = 0;
+        let mut has_more = true;
+        while queried < costs.len() && has_more {
+            has_more = work.batch_step(revision, costs[queried]);
+            queried += 1;
+        }
+        assert_eq!(
+            queried, 6,
+            "rejections are consumed, and policy stops at the fourth selected item"
+        );
+        assert_eq!(work.batch_indices, [2, 3, 4, 5]);
+        assert_eq!(work.batch_consumed, 6);
     }
 
     #[test]

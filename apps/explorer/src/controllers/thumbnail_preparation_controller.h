@@ -63,7 +63,6 @@ class ThumbnailPreparationController final : public QObject
     QElapsedTimer m_activity;
     QFutureWatcher<ScanResult> m_scan;
     std::shared_ptr<std::atomic_bool> m_cancelled;
-    QVector<Candidate> m_candidates;
     std::unique_ptr<ThumbnailPreparationWork, decltype(&explorer_thumbnail_work_free)> m_work{
         explorer_thumbnail_work_new(), &explorer_thumbnail_work_free};
     std::unique_ptr<ThumbnailFolders, decltype(&explorer_thumbnail_folders_free)> m_folders{
