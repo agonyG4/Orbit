@@ -13,6 +13,7 @@ pub struct ExplorerI18nRawName {
 }
 
 pub type QtCatalogSort = unsafe extern "C" fn(*mut ExplorerI18nRawName, usize);
+pub type QtCatalogCompare = unsafe extern "C" fn(ExplorerI18nRawName, ExplorerI18nRawName) -> i32;
 pub type QtCatalogNameMatches = unsafe extern "C" fn(ExplorerI18nRawName) -> bool;
 pub type QtCatalogNameDecode = unsafe extern "C" fn(ExplorerI18nRawName, *mut u8, usize) -> usize;
 
@@ -89,6 +90,7 @@ fn load_catalogs(
 fn discover_catalog_names(
     directory: &std::path::Path,
     sort_callback: QtCatalogSort,
+    compare_callback: QtCatalogCompare,
     matches_callback: QtCatalogNameMatches,
     decode_callback: QtCatalogNameDecode,
 ) -> Vec<CatalogCandidate> {
@@ -134,9 +136,25 @@ fn discover_catalog_names(
         && utf8_locale
         && sort_safe_unicode_catalog_names(&mut views);
     if !names_are_ascii && !names_are_safe_unicode {
-        // SAFETY: every view points into `files`, which remains alive and unchanged.
-        // Keep the Qt comparator for Unicode, lossy-decoded, and case-fold ties.
-        unsafe { sort_callback(views.as_mut_ptr(), views.len()) };
+        // QString::compare(..., CaseInsensitive) is a weak ordering: equivalent
+        // values form contiguous runs after sorting. Rust uses Qt's runtime
+        // comparison semantics here, then checks adjacent values for ties.
+        // Ties must go through Qt's original std::sort from the original input
+        // order, since its tie ordering depends on that input and implementation.
+        let original = views.clone();
+        views.sort_by(|left, right| {
+            // SAFETY: views still point into `files`, which remains alive.
+            unsafe { compare_callback(*left, *right).cmp(&0) }
+        });
+        let has_ties = views.windows(2).any(|pair| {
+            // SAFETY: views still point into `files`, which remains alive.
+            unsafe { compare_callback(pair[0], pair[1]) == 0 }
+        });
+        if has_ties {
+            views = original;
+            // SAFETY: every view points into `files`, which remains alive and unchanged.
+            unsafe { sort_callback(views.as_mut_ptr(), views.len()) };
+        }
     }
     views
         .into_iter()
@@ -292,6 +310,7 @@ pub unsafe extern "C" fn explorer_i18n_load(
     settings: ExplorerCoreString,
     directory: ExplorerCoreString,
     sort_callback: QtCatalogSort,
+    compare_callback: QtCatalogCompare,
     matches_callback: QtCatalogNameMatches,
     decode_callback: QtCatalogNameDecode,
 ) -> *mut Utility {
@@ -303,6 +322,7 @@ pub unsafe extern "C" fn explorer_i18n_load(
         let candidates = discover_catalog_names(
             std::path::Path::new(directory),
             sort_callback,
+            compare_callback,
             matches_callback,
             decode_callback,
         );

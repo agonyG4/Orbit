@@ -82,6 +82,11 @@ static void qtI18nSortCatalogNames(ExplorerI18nRawName *names, size_t count)
     });
 }
 
+static int32_t qtI18nCompareCatalogNames(ExplorerI18nRawName left, ExplorerI18nRawName right)
+{
+    return QString::compare(qtI18nDecodeName(left), qtI18nDecodeName(right), Qt::CaseInsensitive);
+}
+
 static bool qtI18nCatalogNameMatches(ExplorerI18nRawName name)
 {
     return QDir::match({QStringLiteral("*.json")}, qtI18nDecodeName(name));
@@ -170,6 +175,7 @@ I18nContext loadI18nContext(const QString &runtimeRoot)
     const auto directory = catalogRoot.path().toUtf8();
     const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> decoded(
         explorer_i18n_load(Bridge::bytes(config), Bridge::bytes(directory), &qtI18nSortCatalogNames,
+                           &qtI18nCompareCatalogNames,
                            &qtI18nCatalogNameMatches, &qtI18nDecodeCatalogName),
         &explorer_backend_utility_free);
     const auto projection = Bridge::projectJson(decoded.get(), 0,
