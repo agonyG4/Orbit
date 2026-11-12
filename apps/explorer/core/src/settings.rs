@@ -733,6 +733,8 @@ fn qt_to_double(raw: &str) -> Option<f64> {
 #[derive(Debug)]
 enum QtVariantValue {
     Bool(bool),
+    Signed(i64),
+    Unsigned(u64),
     String(String),
     Double(f64),
 }
@@ -741,6 +743,8 @@ impl QtVariantValue {
     fn to_qt_string(&self) -> Option<String> {
         Some(match self {
             Self::Bool(value) => value.to_string(),
+            Self::Signed(value) => value.to_string(),
+            Self::Unsigned(value) => value.to_string(),
             Self::String(value) => value.clone(),
             Self::Double(value) => qt_compatible_double_string(*value)?,
         })
@@ -749,6 +753,8 @@ impl QtVariantValue {
     fn to_qt_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(value) => Some(*value),
+            Self::Signed(value) => Some(*value != 0),
+            Self::Unsigned(value) => Some(*value != 0),
             Self::String(value) => {
                 Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
             }
@@ -759,6 +765,8 @@ impl QtVariantValue {
     fn to_qt_double(&self) -> Option<f64> {
         match self {
             Self::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
+            Self::Signed(value) => Some(*value as f64),
+            Self::Unsigned(value) => Some(*value as f64),
             Self::String(value) => parse_qt_double(value),
             Self::Double(value) => Some(*value),
         }
@@ -791,6 +799,18 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
     let payload = bytes.get(4..)?;
     match type_id {
         1 if payload.len() == 1 && payload[0] <= 1 => Some(QtVariantValue::Bool(payload[0] != 0)),
+        2 if payload.len() == 4 => Some(QtVariantValue::Signed(i32::from_be_bytes(
+            payload.try_into().ok()?,
+        ) as i64)),
+        3 if payload.len() == 4 => Some(QtVariantValue::Unsigned(u32::from_be_bytes(
+            payload.try_into().ok()?,
+        ) as u64)),
+        4 if payload.len() == 8 => Some(QtVariantValue::Signed(i64::from_be_bytes(
+            payload.try_into().ok()?,
+        ))),
+        5 if payload.len() == 8 => Some(QtVariantValue::Unsigned(u64::from_be_bytes(
+            payload.try_into().ok()?,
+        ))),
         6 if payload.len() == 8 => {
             let value = f64::from_be_bytes(payload.try_into().ok()?);
             value.is_finite().then_some(QtVariantValue::Double(value))

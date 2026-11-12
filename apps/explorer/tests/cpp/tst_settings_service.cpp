@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <thread>
 
 #include "services/settings_service.h"
@@ -91,6 +92,8 @@ private slots:
     void fallsBackForQtVariantValues();
     void comparesQtByteArrayAndStringListConversions();
     void decodesSupportedQtVariantStreamsAndMergesOnSave();
+    void decodesSignedAndUnsignedQtVariantStreamsAndMergesOnSave();
+    void fallsBackForMalformedQtIntegerVariantPayloads();
     void fallsBackForUnverifiedQtVariantPayloads();
     void fallsBackForOversizedQtVariantEscapes();
     void comparesQtVariantEscapingAcrossPrintablePayloads();
@@ -758,6 +761,82 @@ void SettingsServiceTest::decodesSupportedQtVariantStreamsAndMergesOnSave()
     QSettings unsupportedReference(unsupportedPath, QSettings::IniFormat);
     QCOMPARE(SettingsService(unsupportedPath).load().currentPath,
              unsupportedReference.value(QStringLiteral("Explorer/currentPath")).toString());
+}
+
+void SettingsServiceTest::decodesSignedAndUnsignedQtVariantStreamsAndMergesOnSave()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QVariant> values{
+        QVariant::fromValue(qint32(std::numeric_limits<qint32>::min())),
+        QVariant::fromValue(qint32(std::numeric_limits<qint32>::max())),
+        QVariant::fromValue(quint32(std::numeric_limits<quint32>::max())),
+        QVariant::fromValue(qint64(std::numeric_limits<qint64>::min())),
+        QVariant::fromValue(qint64(std::numeric_limits<qint64>::max())),
+        QVariant::fromValue(quint64(std::numeric_limits<quint64>::max())),
+        QVariant::fromValue(qint64(-1)),
+        QVariant::fromValue(quint64(0)),
+    };
+
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("integer-variant-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=")
+            + qtVariantIniValue(values[index])
+            + QByteArrayLiteral("\nshowPreview=")
+            + qtVariantIniValue(values[index])
+            + QByteArrayLiteral("\nzoomLevel=")
+            + qtVariantIniValue(values[index])
+            + QByteArrayLiteral("\n[Other]\nkeep=preserved\n");
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QSettings reference(path, QSettings::IniFormat);
+        const QString expectedPath = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        const bool expectedPreview = reference.value(QStringLiteral("Explorer/showPreview")).toBool();
+        const double expectedZoom = reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), contents.constData());
+        const ExplorerSettings actual = SettingsService(path).load();
+        QCOMPARE(actual.currentPath, expectedPath);
+        QCOMPARE(actual.showPreview, expectedPreview);
+        QCOMPARE(actual.zoomLevel, expectedZoom);
+
+        QVERIFY(SettingsService(path).save(actual));
+        QSettings merged(path, QSettings::IniFormat);
+        merged.sync();
+        QCOMPARE(merged.value(QStringLiteral("Explorer/currentPath")).toString(), expectedPath);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/showPreview")).toBool(), expectedPreview);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/zoomLevel")).toDouble(), expectedZoom);
+        QCOMPARE(merged.value(QStringLiteral("Other/keep")).toString(), QStringLiteral("preserved"));
+    }
+}
+
+void SettingsServiceTest::fallsBackForMalformedQtIntegerVariantPayloads()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QByteArray> malformedPayloads{
+        QByteArrayLiteral("\\0\\0\\0\\2\\0"), // Int must contain four bytes.
+        QByteArrayLiteral("\\0\\0\\0\\3\\0\\0\\0\\0\\0"), // UInt must contain four bytes.
+        QByteArrayLiteral("\\0\\0\\0\\4\\0\\0\\0\\0"), // LongLong must contain eight bytes.
+        QByteArrayLiteral("\\0\\0\\0\\5\\0\\0\\0\\0"), // ULongLong must contain eight bytes.
+    };
+
+    for (qsizetype index = 0; index < malformedPayloads.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("malformed-integer-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=@Variant(")
+            + malformedPayloads[index] + QByteArrayLiteral(")\n");
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QVERIFY(!explorer_settings_ini_compatible(path.toUtf8().constData()));
+        QSettings reference(path, QSettings::IniFormat);
+        QCOMPARE(SettingsService(path).load().currentPath,
+                 reference.value(QStringLiteral("Explorer/currentPath")).toString());
+    }
 }
 
 void SettingsServiceTest::fallsBackForUnverifiedQtVariantPayloads()
