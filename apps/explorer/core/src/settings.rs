@@ -475,10 +475,35 @@ fn parse_qt_unicode_unit(bytes: &[u8]) -> Option<u16> {
 
 fn decode_qt_string(raw: &str) -> Option<String> {
     let mut raw = raw.trim();
+    let mut list = false;
+    if let Some(value) = raw
+        .strip_prefix("@StringList(")
+        .and_then(|value| value.strip_suffix(')'))
+    {
+        // Qt interprets a non-empty @StringList(...) as QStringList. An empty
+        // marker is an ordinary QString, so leave it to the scalar parser.
+        if !qt_list_has_separator(value) {
+            return None;
+        }
+        raw = value;
+        list = true;
+    } else if let Some(value) = raw
+        .strip_prefix("@ByteArray(")
+        .and_then(|value| value.strip_suffix(')'))
+    {
+        // Restrict this to unescaped ASCII tokens. Those bytes have identical
+        // UTF-8, QString, bool and decimal conversions in Qt and this codec.
+        if value
+            .bytes()
+            .any(|byte| !byte.is_ascii_alphanumeric() && !matches!(byte, b'_' | b'-' | b'.' | b'+'))
+        {
+            return None;
+        }
+        return Some(value.to_owned());
+    }
     let mut quoted = false;
     let mut escaped = false;
     let mut quote_count = 0;
-    let mut list = false;
     for (index, byte) in raw.bytes().enumerate() {
         if escaped {
             escaped = false;
@@ -591,6 +616,23 @@ fn decode_qt_string(raw: &str) -> Option<String> {
         }
     }
     String::from_utf16(&out).ok()
+}
+
+fn qt_list_has_separator(value: &str) -> bool {
+    let mut quoted = false;
+    let mut escaped = false;
+    for byte in value.bytes() {
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        } else if byte == b',' && !quoted {
+            return true;
+        }
+    }
+    false
 }
 
 fn qt_to_bool(raw: &str) -> Option<bool> {
