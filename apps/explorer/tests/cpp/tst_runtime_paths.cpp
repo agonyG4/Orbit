@@ -4,6 +4,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
+#include <clocale>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
@@ -44,6 +45,7 @@ thread_local bool qtUnicodeExtensionMatcherCalled = false;
 thread_local bool qtUnicodeExtensionMatcherResult = false;
 thread_local int qtCatalogSortCalls = 0;
 thread_local int qtCatalogDecodeCalls = 0;
+thread_local int qtCatalogMatchCalls = 0;
 
 void qtSortCatalogNames(ExplorerI18nRawName *names, size_t count)
 {
@@ -58,6 +60,7 @@ void qtSortCatalogNames(ExplorerI18nRawName *names, size_t count)
 
 bool qtCatalogNameMatches(ExplorerI18nRawName name)
 {
+    ++qtCatalogMatchCalls;
     const auto decoded = qtDecodeCatalogName(name);
     const bool matches = QDir::match({QStringLiteral("*.json")}, decoded);
     if (decoded == QStringLiteral("fallback.j\u017fon")) {
@@ -462,12 +465,71 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
         explorer_backend_utility_node(unicodeResult.get(), 0)).toObject()
             .value(QStringLiteral("language")).toString(), QStringLiteral("en_US"));
 
+    // Differentially check the BMP CJK domain against Qt's actual decode and
+    // case-insensitive order under both UTF-8 and legacy C locales.
+    QVERIFY(root.mkdir(QStringLiteral("cjk catalogs")));
+    const QDir cjk(root.filePath(QStringLiteral("cjk catalogs")));
+    for (const auto &name : {QStringLiteral("猫.json"), QStringLiteral("中.json"),
+                             QStringLiteral("b中.json"), QStringLiteral("A猫.json"),
+                             QStringLiteral("en_US.json")})
+        QVERIFY(write(cjk.filePath(name), QByteArrayLiteral("{\"translated\":true}")));
+    QVERIFY(write(cjk.filePath(QStringLiteral("除外.猫")), QByteArrayLiteral("{}")));
+    QStringList cjkQtExpected = cjk.entryList({QStringLiteral("*.json")}, QDir::Files);
+    std::sort(cjkQtExpected.begin(), cjkQtExpected.end(), [](const QString &left, const QString &right) {
+        return QString::compare(left, right, Qt::CaseInsensitive) < 0;
+    });
+    const QByteArray previousLocale = std::setlocale(LC_CTYPE, nullptr);
+    const char *utf8Locale = std::setlocale(LC_CTYPE, "C.UTF-8");
+    if (utf8Locale == nullptr)
+        utf8Locale = std::setlocale(LC_CTYPE, "C.utf8");
+    QVERIFY(utf8Locale != nullptr);
+    QCOMPARE(QFile::decodeName(QStringLiteral("猫.json").toUtf8()), QStringLiteral("猫.json"));
+    const auto cjkSettings = root.filePath(QStringLiteral("cjk-settings.json")).toUtf8();
+    QVERIFY(write(QString::fromUtf8(cjkSettings), QByteArrayLiteral("{\"locale\":\"b中\"}")));
+    const auto cjkDirectory = cjk.path().toUtf8();
+    qtCatalogSortCalls = 0;
+    qtCatalogDecodeCalls = 0;
+    qtCatalogMatchCalls = 0;
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> cjkResult(
+        explorer_i18n_load(Bridge::bytes(cjkSettings), Bridge::bytes(cjkDirectory), qtSortCatalogNames,
+                           qtCatalogNameMatches, qtCatalogNameDecode),
+        &explorer_backend_utility_free);
+    QVERIFY(cjkResult != nullptr);
+    const auto cjkObject = Bridge::projectJson(cjkResult.get(), 0,
+        explorer_backend_utility_node(cjkResult.get(), 0)).toObject();
+    QCOMPARE(cjkObject.value(QStringLiteral("language")).toString(), QStringLiteral("b中"));
+    QCOMPARE(qtCatalogSortCalls, 0);
+    QCOMPARE(qtCatalogDecodeCalls, 0);
+    QCOMPARE(qtCatalogMatchCalls, 0);
+    QCOMPARE(cjkQtExpected, QStringList({QStringLiteral("A猫.json"), QStringLiteral("b中.json"),
+                                         QStringLiteral("en_US.json"), QStringLiteral("中.json"),
+                                         QStringLiteral("猫.json")}));
+
+    QVERIFY(std::setlocale(LC_CTYPE, "C") != nullptr);
+    qtCatalogSortCalls = 0;
+    qtCatalogDecodeCalls = 0;
+    qtCatalogMatchCalls = 0;
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> cLocaleResult(
+        explorer_i18n_load(Bridge::bytes(cjkSettings), Bridge::bytes(cjkDirectory), qtSortCatalogNames,
+                           qtCatalogNameMatches, qtCatalogNameDecode),
+        &explorer_backend_utility_free);
+    QVERIFY(cLocaleResult != nullptr);
+    QCOMPARE(qtCatalogSortCalls, 1);
+    QVERIFY(qtCatalogDecodeCalls > 0);
+    QVERIFY(qtCatalogMatchCalls > 0);
+    QVERIFY(std::setlocale(LC_CTYPE, previousLocale.constData()) != nullptr);
+
     QVERIFY(root.mkdir(QStringLiteral("invalid catalogs")));
     const auto invalidCatalogPath = QFile::encodeName(root.filePath(QStringLiteral("invalid catalogs")))
         + QByteArrayLiteral("/bad") + QByteArray(1, char(0xff)) + QByteArrayLiteral(".json");
     const int invalidCatalogFd = ::open(invalidCatalogPath.constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     QVERIFY(invalidCatalogFd >= 0);
     QCOMPARE(::close(invalidCatalogFd), 0);
+    const auto surrogateCatalogPath = QFile::encodeName(root.filePath(QStringLiteral("invalid catalogs")))
+        + QByteArrayLiteral("/surrogate") + QByteArray::fromHex("eda080") + QByteArrayLiteral(".json");
+    const int surrogateCatalogFd = ::open(surrogateCatalogPath.constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    QVERIFY(surrogateCatalogFd >= 0);
+    QCOMPARE(::close(surrogateCatalogFd), 0);
     const auto invalidCatalogDirectory = root.filePath(QStringLiteral("invalid catalogs")).toUtf8();
     qtCatalogSortCalls = 0;
     qtCatalogDecodeCalls = 0;

@@ -104,6 +104,7 @@ fn discover_catalog_names(
         }
         files.push(file_name);
     }
+    let utf8_locale = qt_local_codec_is_utf8();
     files.retain(|file_name| {
         let raw = file_name.as_bytes();
         let view = ExplorerI18nRawName {
@@ -112,6 +113,7 @@ fn discover_catalog_names(
         };
         match raw.get(raw.len().saturating_sub(5)..) {
             Some(extension) if extension.is_ascii() => extension.eq_ignore_ascii_case(b".json"),
+            _ if utf8_locale && safe_unicode_catalog_name(raw) => false,
             // Qt's Unicode case folding has special equivalences (for example long s)
             // that ASCII-only Rust comparison cannot safely reproduce.
             _ => unsafe { matches_callback(view) },
@@ -127,7 +129,11 @@ fn discover_catalog_names(
             }
         })
         .collect();
-    if !sort_ascii_catalog_names(&mut views) {
+    let names_are_ascii = sort_ascii_catalog_names(&mut views);
+    let names_are_safe_unicode = !names_are_ascii
+        && utf8_locale
+        && sort_safe_unicode_catalog_names(&mut views);
+    if !names_are_ascii && !names_are_safe_unicode {
         // SAFETY: every view points into `files`, which remains alive and unchanged.
         // Keep the Qt comparator for Unicode, lossy-decoded, and case-fold ties.
         unsafe { sort_callback(views.as_mut_ptr(), views.len()) };
@@ -136,11 +142,11 @@ fn discover_catalog_names(
         .into_iter()
         .filter_map(|view| {
             // ASCII bytes decode identically through QFile::decodeName for every
-            // supported local codec. Keep Qt as the oracle for all other bytes,
-            // including UTF-8, BOMs, and malformed sequences whose meaning depends
-            // on Qt's locale codec and replacement behavior.
+            // supported local codec. The BMP CJK fast path is used only under an
+            // active UTF-8 locale; Qt remains the oracle for every other name,
+            // including malformed sequences and locale-dependent replacement.
             let raw = unsafe { std::slice::from_raw_parts(view.data, view.len) };
-            let decoded = if raw.is_ascii() {
+            let decoded = if raw.is_ascii() || names_are_safe_unicode {
                 String::from_utf8(raw.to_vec()).ok()?
             } else {
                 let mut decoded = Vec::new();
@@ -163,6 +169,67 @@ fn discover_catalog_names(
             })
         })
         .collect()
+}
+
+fn qt_local_codec_is_utf8() -> bool {
+    // QFile::decodeName follows Qt's local 8-bit codec on Unix. Only use direct
+    // UTF-8 decoding when the active C locale advertises UTF-8; otherwise the
+    // Qt callbacks remain the authority for non-ASCII names.
+    // SAFETY: nl_langinfo returns a process-owned NUL-terminated string.
+    let codeset = unsafe { libc::nl_langinfo(libc::CODESET) };
+    if codeset.is_null() {
+        return false;
+    }
+    // SAFETY: `codeset` is non-null and points to a NUL-terminated string.
+    let codeset = unsafe { std::ffi::CStr::from_ptr(codeset) }.to_bytes();
+    codeset.eq_ignore_ascii_case(b"UTF-8") || codeset.eq_ignore_ascii_case(b"UTF8")
+}
+
+fn sort_safe_unicode_catalog_names(names: &mut [ExplorerI18nRawName]) -> bool {
+    let mut saw_unicode = false;
+    let mut folded_names = std::collections::HashSet::with_capacity(names.len());
+    for name in names.iter() {
+        // SAFETY: descriptors point into filenames kept alive by `files`.
+        let bytes = unsafe { std::slice::from_raw_parts(name.data, name.len) };
+        if !safe_unicode_catalog_name(bytes) {
+            return false;
+        }
+        if !bytes.is_ascii() {
+            saw_unicode = true;
+        }
+        let folded: Vec<u8> = bytes.iter().map(u8::to_ascii_lowercase).collect();
+        if !folded_names.insert(folded) {
+            return false;
+        }
+    }
+    if !saw_unicode {
+        return false;
+    }
+    names.sort_by(|left, right| {
+        // UTF-8 byte order equals UTF-16 code-unit order for this BMP-only
+        // domain; ASCII folding matches Qt's case-insensitive comparison.
+        // SAFETY: descriptors still point into the unchanged filename storage.
+        let left = unsafe { std::slice::from_raw_parts(left.data, left.len) };
+        // SAFETY: descriptors still point into the unchanged filename storage.
+        let right = unsafe { std::slice::from_raw_parts(right.data, right.len) };
+        left.iter()
+            .map(u8::to_ascii_lowercase)
+            .cmp(right.iter().map(u8::to_ascii_lowercase))
+    });
+    true
+}
+
+fn safe_unicode_catalog_name(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    text.chars().all(|character| {
+        if character.is_ascii() {
+            true
+        } else {
+            matches!(character as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff)
+        }
+    })
 }
 
 fn sort_ascii_catalog_names(names: &mut [ExplorerI18nRawName]) -> bool {
@@ -254,6 +321,72 @@ pub unsafe extern "C" fn explorer_i18n_catalogs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safe_unicode_catalog_names_sort_like_case_insensitive_qt_without_ties() {
+        let values = ["猫.json", "b中.json", "en_US.json", "A猫.json", "中.json"];
+        let mut views: Vec<_> = values
+            .iter()
+            .map(|value| ExplorerI18nRawName {
+                data: value.as_ptr(),
+                len: value.len(),
+            })
+            .collect();
+
+        assert!(sort_safe_unicode_catalog_names(&mut views));
+        let sorted: Vec<_> = views
+            .iter()
+            .map(|view| unsafe {
+                std::str::from_utf8(std::slice::from_raw_parts(view.data, view.len)).unwrap()
+            })
+            .collect();
+        assert_eq!(sorted, ["A猫.json", "b中.json", "en_US.json", "中.json", "猫.json"]);
+
+        let mut reversed: Vec<_> = values
+            .iter()
+            .rev()
+            .map(|value| ExplorerI18nRawName {
+                data: value.as_ptr(),
+                len: value.len(),
+            })
+            .collect();
+        assert!(sort_safe_unicode_catalog_names(&mut reversed));
+        let reversed_sorted: Vec<_> = reversed
+            .iter()
+            .map(|view| unsafe {
+                std::str::from_utf8(std::slice::from_raw_parts(view.data, view.len)).unwrap()
+            })
+            .collect();
+        assert_eq!(reversed_sorted, sorted);
+    }
+
+    #[test]
+    fn safe_unicode_catalog_sort_rejects_complex_case_and_scalar_ordering() {
+        for values in [
+            ["Å.json", "猫.json"],
+            ["ſ.json", "猫.json"],
+            ["😀.json", "猫.json"],
+            ["猫.json", "猫.JSON"],
+        ] {
+            let mut views: Vec<_> = values
+                .iter()
+                .map(|value| ExplorerI18nRawName {
+                    data: value.as_ptr(),
+                    len: value.len(),
+                })
+                .collect();
+            assert!(!sort_safe_unicode_catalog_names(&mut views));
+        }
+        let invalid_utf8 = [b"bad\xed\xa0\x80.json".as_slice(), "猫.json".as_bytes()];
+        let mut views: Vec<_> = invalid_utf8
+            .iter()
+            .map(|value| ExplorerI18nRawName {
+                data: value.as_ptr(),
+                len: value.len(),
+            })
+            .collect();
+        assert!(!sort_safe_unicode_catalog_names(&mut views));
+    }
 
     #[test]
     fn loads_selected_catalog_and_falls_back_when_missing() {
