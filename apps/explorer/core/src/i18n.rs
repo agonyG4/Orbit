@@ -321,17 +321,10 @@ pub unsafe extern "C" fn explorer_i18n_decode_utf8_catalog_name(
 }
 
 fn qt_local_codec_is_utf8() -> bool {
-    // QFile::decodeName follows Qt's local 8-bit codec on Unix. Only use direct
-    // UTF-8 decoding when the active C locale advertises UTF-8; otherwise the
-    // Qt callbacks remain the authority for non-ASCII names.
-    // SAFETY: nl_langinfo returns a process-owned NUL-terminated string.
-    let codeset = unsafe { libc::nl_langinfo(libc::CODESET) };
-    if codeset.is_null() {
-        return false;
-    }
-    // SAFETY: `codeset` is non-null and points to a NUL-terminated string.
-    let codeset = unsafe { std::ffi::CStr::from_ptr(codeset) }.to_bytes();
-    codeset.eq_ignore_ascii_case(b"UTF-8") || codeset.eq_ignore_ascii_case(b"UTF8")
+    // Qt 6 uses UTF-8 for the local 8-bit codec on Unix, irrespective of
+    // LC_CTYPE. QFile adds NFC normalization on Darwin, so retain its decoder
+    // there; the other Unix targets use the Rust UTF-8 decoder directly.
+    !cfg!(target_os = "macos")
 }
 
 fn sort_safe_unicode_catalog_names(names: &mut [ExplorerI18nRawName]) -> bool {

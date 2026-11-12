@@ -761,9 +761,15 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
         &explorer_backend_utility_free);
     QVERIFY(cLocaleResult != nullptr);
     QCOMPARE(qtCatalogSortCalls, 0);
+#ifdef Q_OS_DARWIN
     QVERIFY(qtCatalogCompareCalls > 0);
     QVERIFY(qtCatalogDecodeCalls > 0);
     QVERIFY(qtCatalogMatchCalls > 0);
+#else
+    QCOMPARE(qtCatalogCompareCalls, 0);
+    QCOMPARE(qtCatalogDecodeCalls, 0);
+    QCOMPARE(qtCatalogMatchCalls, 0);
+#endif
 
     // Even the same valid UTF-8 names must use QFile's local codec under C.
     qtCatalogSortCalls = 0;
@@ -776,9 +782,15 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
         &explorer_backend_utility_free);
     QVERIFY(uncasedCLocaleResult != nullptr);
     QCOMPARE(qtCatalogSortCalls, 0);
+#ifdef Q_OS_DARWIN
     QVERIFY(qtCatalogCompareCalls > 0);
     QVERIFY(qtCatalogDecodeCalls > 0);
     QVERIFY(qtCatalogMatchCalls > 0);
+#else
+    QCOMPARE(qtCatalogCompareCalls, 0);
+    QCOMPARE(qtCatalogDecodeCalls, 0);
+    QCOMPARE(qtCatalogMatchCalls, 0);
+#endif
     QVERIFY(std::setlocale(LC_CTYPE, previousLocale.constData()) != nullptr);
 
     const QByteArray beforeInvalidLocale = std::setlocale(LC_CTYPE, nullptr);
@@ -786,6 +798,7 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     if (invalidUtf8Locale == nullptr)
         invalidUtf8Locale = std::setlocale(LC_CTYPE, "C.utf8");
     QVERIFY(invalidUtf8Locale != nullptr);
+    const QByteArray utf8LocaleName(invalidUtf8Locale);
 
     // Qt's UTF-8 local decoder is the differential oracle for malformed names.
     // Cover every isolated high byte and representative invalid/truncated forms.
@@ -803,13 +816,21 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
             return QByteArray{};
         return output;
     };
-    for (int first = 0; first <= 0xff; ++first) {
-        for (int second = 0; second <= 0xff; ++second) {
-            const char pair[] {char(first), char(second)};
-            const QByteArray input(pair, 2);
-            QCOMPARE(rustDecode(input), QFile::decodeName(input).toUtf8());
+    // Qt 6's Unix QFile decoder is UTF-8 even while LC_CTYPE is C. Compare
+    // every two-byte input against Rust in both locale settings.
+    QVERIFY(std::setlocale(LC_CTYPE, "C") != nullptr);
+    const auto compareAllBytePairs = [&rustDecode] {
+        for (int first = 0; first <= 0xff; ++first) {
+            for (int second = 0; second <= 0xff; ++second) {
+                const char pair[] {char(first), char(second)};
+                const QByteArray input(pair, 2);
+                QCOMPARE(rustDecode(input), QFile::decodeName(input).toUtf8());
+            }
         }
-    }
+    };
+    compareAllBytePairs();
+    QVERIFY(std::setlocale(LC_CTYPE, utf8LocaleName.constData()) != nullptr);
+    compareAllBytePairs();
     const QList<QPair<QByteArray, QString>> malformedDecodeCases {
         {QByteArray::fromHex("c0af"), QStringLiteral("\ufffd\ufffd")},
         {QByteArray::fromHex("e228a1"), QStringLiteral("\ufffd(\ufffd")},
