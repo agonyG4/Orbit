@@ -375,6 +375,15 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     QVERIFY(write(ordinary.filePath(QStringLiteral("archive.tar.JSON")), QByteArrayLiteral("{}")));
     QVERIFY(write(ordinary.filePath(QStringLiteral("fallback.j\u017fon")),
                   QByteArrayLiteral("{\"unicodeExtension\":true}")));
+    QVERIFY(write(ordinary.filePath(QStringLiteral("long-s.j\u017fon")), QByteArrayLiteral("{}")));
+    QVERIFY(write(ordinary.filePath(QStringLiteral("deceptive.j\u017fox")), QByteArrayLiteral("{}")));
+    QVERIFY(write(ordinary.filePath(QStringLiteral("bmp.中json")), QByteArrayLiteral("{}")));
+    QVERIFY(write(ordinary.filePath(QStringLiteral("astral.𐐀json")), QByteArrayLiteral("{}")));
+    QVERIFY(write(ordinary.filePath(QStringLiteral("\uFEFFbom.json")), QByteArrayLiteral("{}")));
+    const QByteArray invalidUtf8Path = QFile::encodeName(ordinary.path()) + "/invalid.j\xffson";
+    const int invalidUtf8Fd = ::open(invalidUtf8Path.constData(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+    QVERIFY(invalidUtf8Fd >= 0);
+    QCOMPARE(::close(invalidUtf8Fd), 0);
     QVERIFY(ordinary.mkdir(QStringLiteral("folder.json")));
     const auto ordinaryPath = ordinary.path().toUtf8();
     const auto qtNames = qtCatalogNames(Bridge::bytes(ordinaryPath));
@@ -420,11 +429,18 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
     qtUnicodeExtensionMatcherCalled = false;
     qtUnicodeExtensionMatcherResult = false;
     const auto unicodeExtension = loadCatalog(ordinary, QStringLiteral("fallback"));
-    QVERIFY(qtUnicodeExtensionMatcherCalled);
-    QCOMPARE(qtUnicodeExtensionMatcherResult, qtMatchesUnicodeExtension);
+    QCOMPARE(qtUnicodeExtensionMatcherCalled, false);
+    QCOMPARE(qtMatchesUnicodeExtension, true);
     // If Qt recognizes the Unicode case-folded suffix, catalog loading still appends
     // the canonical ASCII .json extension and falls back when that path is absent.
     QCOMPARE(unicodeExtension.value(QStringLiteral("language")).toString(), QStringLiteral("en_US"));
+
+    QVERIFY(root.mkdir(QStringLiteral("CJK catalogs")));
+    const QDir cjkFastPath(root.filePath(QStringLiteral("CJK catalogs")));
+    QVERIFY(write(cjkFastPath.filePath(QStringLiteral("中文.json")), QByteArrayLiteral("{}")));
+    qtCatalogMatchCalls = 0;
+    QVERIFY(loadCatalog(cjkFastPath, QStringLiteral("missing")).contains(QStringLiteral("language")));
+    QCOMPARE(qtCatalogMatchCalls, 0);
 
     // A distinct ASCII-only set can use Rust's bytewise ASCII fold comparator.
     QVERIFY(root.mkdir(QStringLiteral("ascii catalogs")));

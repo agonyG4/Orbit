@@ -115,9 +115,11 @@ fn discover_catalog_names(
         };
         match raw.get(raw.len().saturating_sub(5)..) {
             Some(extension) if extension.is_ascii() => extension.eq_ignore_ascii_case(b".json"),
-            _ if utf8_locale && safe_unicode_catalog_name(raw) => false,
-            // Qt's Unicode case folding has special equivalences (for example long s)
-            // that ASCII-only Rust comparison cannot safely reproduce.
+            _ if utf8_locale => match stable_unicode_json_suffix(raw) {
+                Some(matches) => matches,
+                None if safe_unicode_catalog_name(raw) => false,
+                None => unsafe { matches_callback(view) },
+            },
             _ => unsafe { matches_callback(view) },
         }
     });
@@ -185,6 +187,31 @@ fn discover_catalog_names(
             })
         })
         .collect()
+}
+
+// QDir::match("*.json") is case-insensitive. Its Unicode case folding makes
+// long-s (U+017F) equivalent to ASCII s. This mapping is stable across the Qt
+// Unicode versions we support; keep every other non-ASCII suffix on Qt's
+// callback so changing Unicode tables cannot change the result silently.
+fn stable_unicode_json_suffix(raw: &[u8]) -> Option<bool> {
+    let raw = raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(raw);
+    let text = std::str::from_utf8(raw).ok()?;
+    let mut suffix = text.chars().rev().take(5).collect::<Vec<_>>();
+    if suffix.len() != 5 {
+        return Some(false);
+    }
+    suffix.reverse();
+    for (character, expected) in suffix.into_iter().zip(b".json") {
+        let folded = match character {
+            'ſ' => b's',
+            c if c.is_ascii() => c.to_ascii_lowercase() as u8,
+            _ => return None,
+        };
+        if folded != *expected {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 fn decode_utf8_catalog_name(raw: &[u8]) -> String {
@@ -490,6 +517,23 @@ pub unsafe extern "C" fn explorer_i18n_catalogs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unicode_json_suffix_fast_path_is_bounded_and_bom_aware() {
+        for (name, expected) in [
+            ("catalog.jſon", true),
+            ("catalog.JſON", true),
+            ("catalog.jſox", false),
+            ("catalog.ſson", false),
+            ("\u{feff}catalog.json", true),
+            ("\u{feff}catalog.JſON", true),
+        ] {
+            assert_eq!(stable_unicode_json_suffix(name.as_bytes()), Some(expected), "{name}");
+        }
+        assert_eq!(stable_unicode_json_suffix(b"catalog.j\xffon"), None);
+        assert_eq!(stable_unicode_json_suffix("catalog.😀son".as_bytes()), None);
+        assert_eq!(stable_unicode_json_suffix("catalog.𐐀son".as_bytes()), None);
+    }
 
     #[test]
     fn utf8_catalog_decode_replaces_malformed_sequences_and_consumes_only_leading_bom() {
