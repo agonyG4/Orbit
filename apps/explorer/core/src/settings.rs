@@ -740,6 +740,8 @@ enum QtVariantValue {
     StringList(Option<String>),
     ByteArray(String),
     Double(f64),
+    Date(String),
+    Time(String),
 }
 
 impl QtVariantValue {
@@ -753,6 +755,7 @@ impl QtVariantValue {
             Self::StringList(single) => single.clone().unwrap_or_default(),
             Self::ByteArray(value) => value.clone(),
             Self::Double(value) => qt_compatible_double_string(*value)?,
+            Self::Date(value) | Self::Time(value) => value.clone(),
         })
     }
 
@@ -770,6 +773,7 @@ impl QtVariantValue {
                 Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
             }
             Self::Double(value) => Some(*value != 0.0),
+            Self::Date(_) | Self::Time(_) => Some(false),
         }
     }
 
@@ -783,6 +787,7 @@ impl QtVariantValue {
             Self::StringList(_) => Some(0.0),
             Self::ByteArray(value) => parse_qt_double(value),
             Self::Double(value) => Some(*value),
+            Self::Date(_) | Self::Time(_) => Some(0.0),
         }
     }
 }
@@ -922,8 +927,52 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
                 std::str::from_utf8(bytes).ok()?.to_owned(),
             ))
         }
+        14 if payload.len() == 4 => {
+            let julian_day = u32::from_be_bytes(payload.try_into().ok()?);
+            // QDate uses Julian day zero for an invalid date in the Qt_4_0
+            // stream. Keep dates outside the ordinary Gregorian range on Qt's
+            // conversion path, where its extended-year formatting applies.
+            if julian_day == 0 {
+                return None;
+            }
+            Some(QtVariantValue::Date(qt_date_from_julian_day(julian_day)?))
+        }
+        15 if payload.len() == 4 => {
+            let milliseconds = u32::from_be_bytes(payload.try_into().ok()?);
+            if milliseconds > 86_399_999 {
+                return None;
+            }
+            Some(QtVariantValue::Time(format!(
+                "{:02}:{:02}:{:02}.{:03}",
+                milliseconds / 3_600_000,
+                (milliseconds / 60_000) % 60,
+                (milliseconds / 1_000) % 60,
+                milliseconds % 1_000
+            )))
+        }
         _ => None,
     }
+}
+
+fn qt_date_from_julian_day(julian_day: u32) -> Option<String> {
+    // Qt_4_0 serializes QDate as a big-endian quint32 Julian day. Restrict
+    // conversion to years 1..=9999, where Qt's ISO QVariant string is stable.
+    let jd = i64::from(julian_day);
+    if !(1_721_426..=5_373_484).contains(&jd) {
+        return None;
+    }
+    let a = jd + 32_044;
+    let b = (4 * a + 3) / 146_097;
+    let c = a - (146_097 * b) / 4;
+    let d = (4 * c + 3) / 1_461;
+    let e = c - (1_461 * d) / 4;
+    let m = (5 * e + 2) / 153;
+    let day = e - (153 * m + 2) / 5 + 1;
+    let month = m + 3 - 12 * (m / 10);
+    let year = 100 * b + d - 4_800 + m / 10;
+    (1..=9_999)
+        .contains(&year)
+        .then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
 /// Accept only integral QVariant doubles in a range where Qt's decimal form

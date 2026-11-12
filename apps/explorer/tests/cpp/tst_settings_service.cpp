@@ -1,11 +1,13 @@
 #include <QDir>
 #include <QDataStream>
+#include <QDate>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTime>
 #include <QtTest>
 
 #include <atomic>
@@ -92,6 +94,7 @@ private slots:
     void fallsBackForQtVariantValues();
     void comparesQtByteArrayAndStringListConversions();
     void decodesSupportedQtVariantStreamsAndMergesOnSave();
+    void decodesQtDateAndTimeVariantStreamsAndMergesOnSave();
     void decodesQtStringListVariantStreamsAndMergesOnSave();
     void decodesSignedAndUnsignedQtVariantStreamsAndMergesOnSave();
     void decodesQtByteArrayVariantStreamsAndMergesOnSave();
@@ -768,10 +771,78 @@ void SettingsServiceTest::decodesSupportedQtVariantStreamsAndMergesOnSave()
         + qtVariantIniValue(QDate(2026, 11, 12)) + '\n';
     QCOMPARE(unsupported.write(unsupportedContents), unsupportedContents.size());
     unsupported.close();
-    QVERIFY(!explorer_settings_ini_compatible(unsupportedPath.toUtf8().constData()));
+    QVERIFY(explorer_settings_ini_compatible(unsupportedPath.toUtf8().constData()));
     QSettings unsupportedReference(unsupportedPath, QSettings::IniFormat);
     QCOMPARE(SettingsService(unsupportedPath).load().currentPath,
              unsupportedReference.value(QStringLiteral("Explorer/currentPath")).toString());
+}
+
+void SettingsServiceTest::decodesQtDateAndTimeVariantStreamsAndMergesOnSave()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QVariant> supportedValues{
+        QVariant::fromValue(QDate(1, 1, 1)), // Gregorian lower bound, before Unix epoch.
+        QVariant::fromValue(QDate(1582, 10, 15)),
+        QVariant::fromValue(QDate(2000, 2, 29)),
+        QVariant::fromValue(QDate(9999, 12, 31)),
+        QVariant::fromValue(QTime(0, 0, 0)),
+        QVariant::fromValue(QTime(12, 34, 56)),
+        QVariant::fromValue(QTime(23, 59, 59, 999)),
+    };
+
+    for (qsizetype index = 0; index < supportedValues.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("date-time-variant-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=")
+            + qtVariantIniValue(supportedValues[index])
+            + QByteArrayLiteral("\nshowPreview=") + qtVariantIniValue(supportedValues[index])
+            + QByteArrayLiteral("\npreviewsEnabled=") + qtVariantIniValue(supportedValues[index])
+            + QByteArrayLiteral("\nzoomLevel=") + qtVariantIniValue(supportedValues[index])
+            + QByteArrayLiteral("\n[Other]\nkeep=preserved\n");
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QSettings reference(path, QSettings::IniFormat);
+        const QString expected = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        const bool expectedPreview = reference.value(QStringLiteral("Explorer/showPreview")).toBool();
+        const bool expectedPreviewsEnabled = reference.value(QStringLiteral("Explorer/previewsEnabled")).toBool();
+        const double expectedZoom = reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), contents.constData());
+        const ExplorerSettings loaded = SettingsService(path).load();
+        QCOMPARE(loaded.currentPath, expected);
+        QCOMPARE(loaded.showPreview, expectedPreview);
+        QCOMPARE(loaded.previewsEnabled, expectedPreviewsEnabled);
+        QCOMPARE(loaded.zoomLevel, expectedZoom);
+        QVERIFY(SettingsService(path).save(loaded));
+        QSettings merged(path, QSettings::IniFormat);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/currentPath")).toString(), expected);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/showPreview")).toBool(), expectedPreview);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/previewsEnabled")).toBool(), expectedPreviewsEnabled);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/zoomLevel")).toDouble(), expectedZoom);
+        QCOMPARE(merged.value(QStringLiteral("Other/keep")).toString(), QStringLiteral("preserved"));
+    }
+
+    const QList<QVariant> unsupportedValues{
+        QVariant::fromValue(QDate()),
+        QVariant::fromValue(QTime()),
+        QVariant::fromValue(QDate(10000, 1, 1)),
+        QVariant::fromValue(QDate(-1, 1, 1)),
+    };
+    for (qsizetype index = 0; index < unsupportedValues.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("date-time-fallback-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=")
+            + qtVariantIniValue(unsupportedValues[index]) + '\n';
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+        QVERIFY2(!explorer_settings_ini_compatible(path.toUtf8().constData()), contents.constData());
+        QSettings reference(path, QSettings::IniFormat);
+        QCOMPARE(SettingsService(path).load().currentPath,
+                 reference.value(QStringLiteral("Explorer/currentPath")).toString());
+    }
 }
 
 void SettingsServiceTest::decodesQtStringListVariantStreamsAndMergesOnSave()
