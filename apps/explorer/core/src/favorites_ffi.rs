@@ -37,10 +37,152 @@ pub struct ExplorerFavoritesEdit {
     destination: i32,
     json: String,
 }
+#[derive(Default)]
+pub struct ExplorerFavoritesControllerState {
+    revision: Cell<i32>,
+    drag_commit_in_progress: Cell<bool>,
+}
+impl ExplorerFavoritesControllerState {
+    fn revision(&self) -> i32 {
+        self.revision.get()
+    }
+    fn advance_revision(&self) -> i32 {
+        let revision = self.revision.get().wrapping_add(1);
+        self.revision.set(revision);
+        revision
+    }
+    fn drag_commit_in_progress(&self) -> bool {
+        self.drag_commit_in_progress.get()
+    }
+    fn begin_drag_commit(&self) -> bool {
+        if self.drag_commit_in_progress.get() {
+            false
+        } else {
+            self.drag_commit_in_progress.set(true);
+            true
+        }
+    }
+    fn end_drag_commit(&self) {
+        self.drag_commit_in_progress.set(false);
+    }
+}
 #[repr(C)]
 pub struct ExplorerFavoritesEditView {
     destination: i32,
     json: ExplorerCoreString,
+}
+
+/// Controller-lifetime UI state owned by the Qt adapter.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorites_controller_state_new(
+    out: *mut *mut ExplorerFavoritesControllerState,
+) -> i32 {
+    status(|| {
+        if out.is_null() {
+            return Err(1);
+        }
+        // SAFETY: caller provides a separate writable output pointer.
+        unsafe { *out = Box::into_raw(Box::default()) };
+        Ok(())
+    })
+}
+
+/// # Safety
+/// Null or a live controller state, freed once after all accesses finish.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorites_controller_state_free(
+    state: *mut ExplorerFavoritesControllerState,
+) {
+    if !state.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: controller owns this handle and frees it exactly once.
+            drop(unsafe { Box::from_raw(state) });
+        }));
+    }
+}
+
+/// # Safety
+/// Live controller state and separate writable output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorites_controller_state_revision(
+    state: *const ExplorerFavoritesControllerState,
+    out: *mut i32,
+) -> i32 {
+    status(|| {
+        if state.is_null() || out.is_null() {
+            return Err(1);
+        }
+        // SAFETY: state is live and output is separately writable.
+        unsafe { *out = (*state).revision() };
+        Ok(())
+    })
+}
+
+/// # Safety
+/// Live controller state and separate writable output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorites_controller_state_advance_revision(
+    state: *const ExplorerFavoritesControllerState,
+    out: *mut i32,
+) -> i32 {
+    status(|| {
+        if state.is_null() || out.is_null() {
+            return Err(1);
+        }
+        // SAFETY: state is live and output is separately writable.
+        unsafe { *out = (*state).advance_revision() };
+        Ok(())
+    })
+}
+
+/// # Safety
+/// Live controller state and separate writable output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorites_controller_state_begin_drag_commit(
+    state: *const ExplorerFavoritesControllerState,
+    out: *mut bool,
+) -> i32 {
+    status(|| {
+        if state.is_null() || out.is_null() {
+            return Err(1);
+        }
+        // SAFETY: state is live and output is separately writable.
+        unsafe { *out = (*state).begin_drag_commit() };
+        Ok(())
+    })
+}
+
+/// # Safety
+/// Live controller state and separate writable output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorites_controller_state_drag_commit_in_progress(
+    state: *const ExplorerFavoritesControllerState,
+    out: *mut bool,
+) -> i32 {
+    status(|| {
+        if state.is_null() || out.is_null() {
+            return Err(1);
+        }
+        // SAFETY: state is live and output is separately writable.
+        unsafe { *out = (*state).drag_commit_in_progress() };
+        Ok(())
+    })
+}
+
+/// # Safety
+/// Live controller state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_favorites_controller_state_end_drag_commit(
+    state: *const ExplorerFavoritesControllerState,
+) -> i32 {
+    status(|| {
+        if state.is_null() {
+            return Err(1);
+        }
+        // SAFETY: state is live; access is synchronous on the Qt UI thread.
+        unsafe { (*state).end_drag_commit() };
+        Ok(())
+    })
 }
 fn view(s: &str) -> ExplorerCoreString {
     ExplorerCoreString {
@@ -390,6 +532,23 @@ mod tests {
             context: ptr::null_mut(),
             number_text: None,
         }
+    }
+
+    #[test]
+    fn favorites_controller_state_tracks_wrapping_revision_and_commit_scope() {
+        let state = ExplorerFavoritesControllerState::default();
+        assert_eq!(state.revision(), 0);
+        assert_eq!(state.advance_revision(), 1);
+        assert_eq!(state.advance_revision(), 2);
+        state.revision.set(i32::MAX);
+        assert_eq!(state.advance_revision(), i32::MIN);
+
+        assert!(state.begin_drag_commit());
+        assert!(!state.begin_drag_commit());
+        assert!(state.drag_commit_in_progress());
+        state.end_drag_commit();
+        assert!(!state.drag_commit_in_progress());
+        assert!(state.begin_drag_commit());
     }
     unsafe fn create(saved: &str) -> *mut ExplorerFavorites {
         let mut state = ptr::null_mut();

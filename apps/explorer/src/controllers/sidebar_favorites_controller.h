@@ -12,6 +12,7 @@ namespace Astrea::Explorer::Native::Backend {
 
 class ExplorerSettingsController;
 class SidebarFavoritesModel;
+class SidebarFavoritesDragCommitScope;
 
 class SidebarFavoritesController final : public QObject
 {
@@ -47,8 +48,13 @@ class SidebarFavoritesController final : public QObject
     void syncFromSettings();
 
   private:
+    friend class SidebarFavoritesDragCommitScope;
     using Core = std::unique_ptr<ExplorerFavorites, decltype(&explorer_favorites_free)>;
+    using ControllerState = std::unique_ptr<ExplorerFavoritesControllerState,
+                                             decltype(&explorer_favorites_controller_state_free)>;
     Core current() const;
+    bool beginDragCommit();
+    void endDragCommit();
     bool persistEdit(const Core &core, int operation, const QString &path = {},
                      const QString &label = {}, const QString &icon = {},
                      const QString &itemsJson = {});
@@ -56,8 +62,7 @@ class SidebarFavoritesController final : public QObject
 
     ExplorerSettingsController *m_settings = nullptr;
     SidebarFavoritesModel *m_model = nullptr;
-    int m_revision = 0;
-    bool m_dragCommitInProgress = false;
+    ControllerState m_controllerState{nullptr, &explorer_favorites_controller_state_free};
 };
 
 } // namespace Astrea::Explorer::Native::Backend

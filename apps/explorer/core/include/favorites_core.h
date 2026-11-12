@@ -11,6 +11,7 @@ extern "C" {
  * no allocation. No controller callbacks may run from number_text. */
 typedef struct ExplorerFavorites ExplorerFavorites;
 typedef struct ExplorerFavoritesEdit ExplorerFavoritesEdit;
+typedef struct ExplorerFavoritesControllerState ExplorerFavoritesControllerState;
 typedef struct ExplorerFavoritesInput
 {
     ExplorerCoreString favorites_json, hidden_json, home, data_home, user_dirs;
@@ -58,6 +59,20 @@ int32_t explorer_favorites_edit(const ExplorerFavorites *state, int32_t operatio
                                 ExplorerFavoritesEdit **out);
 ExplorerFavoritesEditView explorer_favorites_edit_view(const ExplorerFavoritesEdit *edit);
 void explorer_favorites_edit_free(ExplorerFavoritesEdit *edit);
+/* Mutable state owned by one Qt controller. Access only from its Qt UI thread; not thread-safe. */
+int32_t explorer_favorites_controller_state_new(ExplorerFavoritesControllerState **out);
+void explorer_favorites_controller_state_free(ExplorerFavoritesControllerState *state);
+int32_t explorer_favorites_controller_state_revision(const ExplorerFavoritesControllerState *state,
+                                                     int32_t *out);
+int32_t explorer_favorites_controller_state_advance_revision(
+    const ExplorerFavoritesControllerState *state, int32_t *out);
+/* Returns true only when this call acquires the non-reentrant commit flag. */
+int32_t explorer_favorites_controller_state_begin_drag_commit(
+    const ExplorerFavoritesControllerState *state, bool *out);
+int32_t explorer_favorites_controller_state_drag_commit_in_progress(
+    const ExplorerFavoritesControllerState *state, bool *out);
+int32_t explorer_favorites_controller_state_end_drag_commit(
+    const ExplorerFavoritesControllerState *state);
 #ifdef __cplusplus
 }
 #endif

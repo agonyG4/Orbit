@@ -42,6 +42,8 @@ private slots:
     void reentrantCommitDoesNotClearOuterCommitGuard();
     void controllerDestructionDuringCommitSignalIsSafe();
     void modelDestructionDuringCommitSignalIsSafe();
+    void reentrantCommitAfterModelDestructionIsRejectedSafely();
+    void revisionAdvancesForEachSettingsNotificationIncludingNestedChanges();
 };
 
 class HomeEnvironmentGuard final
@@ -631,6 +633,53 @@ void SidebarFavoritesControllerTest::modelDestructionDuringCommitSignalIsSafe()
     QVERIFY(!favorites.commitDrag());
     QVERIFY(guard.isNull());
     QCOMPARE(settingsController.sidebarFavoritesJson(), original);
+}
+
+void SidebarFavoritesControllerTest::reentrantCommitAfterModelDestructionIsRejectedSafely()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    settingsController.setSidebarFavoritesJson(QStringLiteral("[\"/custom/one\",\"/custom/two\"]"));
+    SidebarFavoritesController favorites(&settingsController);
+    auto *model = qobject_cast<SidebarFavoritesModel *>(favorites.model());
+    QVERIFY(model);
+    QVERIFY(favorites.beginDrag(QStringLiteral("/custom/one")));
+    QVERIFY(favorites.previewMove(QStringLiteral("/custom/one"), 1));
+
+    bool nestedCommitAccepted = true;
+    connect(model, &SidebarFavoritesModel::dragActiveChanged, model,
+            [model, &favorites, &nestedCommitAccepted] {
+                delete model;
+                nestedCommitAccepted = favorites.commitDrag();
+            }, Qt::SingleShotConnection);
+
+    QVERIFY(!favorites.commitDrag());
+    QVERIFY(!nestedCommitAccepted);
+    QCOMPARE(settingsController.sidebarFavoritesJson(), QStringLiteral("[\"/custom/one\",\"/custom/two\"]"));
+}
+
+void SidebarFavoritesControllerTest::revisionAdvancesForEachSettingsNotificationIncludingNestedChanges()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SettingsService settings = settingsAt(directory);
+    ExplorerSettingsController settingsController(&settings);
+    SidebarFavoritesController favorites(&settingsController);
+    QCOMPARE(favorites.revision(), 0);
+
+    bool nested = false;
+    connect(&favorites, &SidebarFavoritesController::favoritesChanged, &favorites,
+            [&favorites, &settingsController, &nested] {
+                if (!nested) {
+                    nested = true;
+                    settingsController.setSidebarFavoritesJson(QStringLiteral("[\"/nested\"]"));
+                }
+            }, Qt::SingleShotConnection);
+    settingsController.setSidebarHiddenDefaultFavoritesJson(QStringLiteral("[\"/hidden\"]"));
+    QVERIFY(nested);
+    QCOMPARE(favorites.revision(), 2);
 }
 
 QTEST_GUILESS_MAIN(SidebarFavoritesControllerTest)

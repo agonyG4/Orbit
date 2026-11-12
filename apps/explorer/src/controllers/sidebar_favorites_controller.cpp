@@ -12,28 +12,25 @@
 #include "models/sidebar_favorites_model.h"
 
 namespace Astrea::Explorer::Native::Backend {
-namespace {
-class DragCommitScope final
+class SidebarFavoritesDragCommitScope final
 {
   public:
-    DragCommitScope(SidebarFavoritesController *controller, bool *inProgress)
-        : m_controller(controller), m_inProgress(inProgress)
-    {
-        *m_inProgress = true;
-    }
-    ~DragCommitScope()
+    explicit SidebarFavoritesDragCommitScope(SidebarFavoritesController *controller)
+        : m_controller(controller)
+    {}
+    ~SidebarFavoritesDragCommitScope()
     {
         if (m_controller)
-            *m_inProgress = false;
+            m_controller->endDragCommit();
     }
-    DragCommitScope(const DragCommitScope &) = delete;
-    DragCommitScope &operator=(const DragCommitScope &) = delete;
+    SidebarFavoritesDragCommitScope(const SidebarFavoritesDragCommitScope &) = delete;
+    SidebarFavoritesDragCommitScope &operator=(const SidebarFavoritesDragCommitScope &) = delete;
 
   private:
     QPointer<SidebarFavoritesController> m_controller;
-    bool *m_inProgress;
 };
 
+namespace {
 ExplorerCoreString string(const QByteArray &value)
 {
     return {reinterpret_cast<const uint8_t *>(value.constData()), size_t(value.size())};
@@ -72,6 +69,9 @@ SidebarFavoritesController::SidebarFavoritesController(ExplorerSettingsControlle
     : QObject(parent), m_settings(settings), m_model(new SidebarFavoritesModel(this))
 {
     Q_ASSERT(m_settings != nullptr);
+    ExplorerFavoritesControllerState *state = nullptr;
+    require(explorer_favorites_controller_state_new(&state));
+    m_controllerState.reset(state);
     connect(m_settings, &ExplorerSettingsController::sidebarFavoritesJsonChanged, this,
             &SidebarFavoritesController::syncFromSettings);
     connect(m_settings, &ExplorerSettingsController::sidebarHiddenDefaultFavoritesJsonChanged, this,
@@ -114,7 +114,9 @@ QVariantList SidebarFavoritesController::hiddenDefaultFavorites() const
 }
 int SidebarFavoritesController::revision() const
 {
-    return m_revision;
+    int revision = 0;
+    require(explorer_favorites_controller_state_revision(m_controllerState.get(), &revision));
+    return revision;
 }
 QStringList SidebarFavoritesController::defaultFavoritePaths() const
 {
@@ -208,7 +210,10 @@ void SidebarFavoritesController::move(const QString &path, int targetIndex)
 }
 bool SidebarFavoritesController::beginDrag(const QString &path)
 {
-    if (m_dragCommitInProgress)
+    bool inProgress = false;
+    require(explorer_favorites_controller_state_drag_commit_in_progress(m_controllerState.get(),
+                                                                       &inProgress));
+    if (inProgress)
         return false;
     return m_model->beginDrag(path);
 }
@@ -218,9 +223,12 @@ bool SidebarFavoritesController::previewMove(const QString &path, int finalIndex
 }
 bool SidebarFavoritesController::commitDrag()
 {
-    if (m_dragCommitInProgress || !m_model->dragActive())
+    bool inProgress = false;
+    require(explorer_favorites_controller_state_drag_commit_in_progress(m_controllerState.get(),
+                                                                       &inProgress));
+    if (inProgress || !m_model->dragActive() || !beginDragCommit())
         return false;
-    DragCommitScope commitScope(this, &m_dragCommitInProgress);
+    SidebarFavoritesDragCommitScope commitScope(this);
     QPointer<SidebarFavoritesController> controllerGuard(this);
     QPointer<SidebarFavoritesModel> modelGuard(m_model);
     QPointer<ExplorerSettingsController> settingsGuard(m_settings);
@@ -258,7 +266,22 @@ void SidebarFavoritesController::syncModel(bool publishChanges)
     m_model->setItems(favorites());
     if (!publishChanges)
         return;
-    ++m_revision;
+    int revision = 0;
+    require(explorer_favorites_controller_state_advance_revision(m_controllerState.get(),
+                                                                  &revision));
     emit favoritesChanged();
+}
+
+bool SidebarFavoritesController::beginDragCommit()
+{
+    bool acquired = false;
+    require(explorer_favorites_controller_state_begin_drag_commit(m_controllerState.get(),
+                                                                  &acquired));
+    return acquired;
+}
+
+void SidebarFavoritesController::endDragCommit()
+{
+    require(explorer_favorites_controller_state_end_drag_commit(m_controllerState.get()));
 }
 } // namespace Astrea::Explorer::Native::Backend
