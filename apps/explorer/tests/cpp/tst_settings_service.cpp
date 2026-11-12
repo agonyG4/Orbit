@@ -32,6 +32,8 @@ private slots:
     void convertsQtBooleanStringsWithoutFallback();
     void readsIniListsAndCommentsWithoutFallback();
     void readsEscapedQuotedListsWithoutFallback();
+    void readsEscapedListCommasWithoutFallback();
+    void readsEscapedCommasInScalarAndQuotedListWithoutFallback();
     void fallsBackForUnsupportedListElements();
     void serializesWithQSettingsLockAndMergesRecentExternalChanges();
     void fallsBackForQtVariantValues();
@@ -106,7 +108,7 @@ void SettingsServiceTest::fallsBackForUnsupportedListElements()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
-    const QList<QByteArray> values {"a,\\,b", "a,@Variant(unverified)"};
+    const QList<QByteArray> values {"a,@Variant(unverified)"};
     for (qsizetype index = 0; index < values.size(); ++index) {
         const auto path = directory.filePath(QStringLiteral("unsupported-list-%1.conf").arg(index));
         QFile file(path);
@@ -118,6 +120,57 @@ void SettingsServiceTest::fallsBackForUnsupportedListElements()
         QSettings reference(path, QSettings::IniFormat);
         QCOMPARE(SettingsService(path).load().currentPath,
                  reference.value(QStringLiteral("Explorer/currentPath")).toString());
+    }
+}
+
+void SettingsServiceTest::readsEscapedListCommasWithoutFallback()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("escaped-list-comma.conf"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=a,\\,b\n");
+    QCOMPARE(file.write(contents), contents.size());
+    file.close();
+
+    QSettings reference(path, QSettings::IniFormat);
+    const QString expected = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+    QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()),
+             "a backslash-escaped list separator should use the Rust codec");
+    QCOMPARE(SettingsService(path).load().currentPath, expected);
+    QCOMPARE(expected, QStringLiteral(""));
+}
+
+void SettingsServiceTest::readsEscapedCommasInScalarAndQuotedListWithoutFallback()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QList<QPair<QString, QByteArray>> fixtures{
+        {QStringLiteral("escaped-comma-scalar.conf"), QByteArrayLiteral("a\\,b")},
+        {QStringLiteral("escaped-comma-quoted-list.conf"), QByteArrayLiteral("\"a\\,b\",c")},
+    };
+    for (const auto &[name, rawValue] : fixtures) {
+        const QString path = directory.filePath(name);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + rawValue + '\n';
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QSettings reference(path, QSettings::IniFormat);
+        const QString expected = reference.value(QStringLiteral("Explorer/currentPath")).toString();
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), rawValue.constData());
+        QCOMPARE(SettingsService(path).load().currentPath, expected);
+        if (name == QStringLiteral("escaped-comma-scalar.conf"))
+            QCOMPARE(expected, QStringLiteral("ab"));
+        else {
+            const QStringList elements = reference.value(QStringLiteral("Explorer/currentPath")).toStringList();
+            QCOMPARE(elements.size(), 2);
+            QCOMPARE(elements.at(0), QStringLiteral("ab"));
+            QCOMPARE(elements.at(1), QStringLiteral("c"));
+            QCOMPARE(expected, QString());
+        }
     }
 }
 

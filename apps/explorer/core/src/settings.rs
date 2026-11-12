@@ -529,7 +529,7 @@ fn decode_qt_string(raw: &str) -> Option<String> {
     } else {
         raw
     };
-    if !quoted && (raw.contains(';') || raw.contains(',')) {
+    if !quoted && raw.contains(';') {
         return None;
     }
     if raw.starts_with('@') && !raw.starts_with("@@") {
@@ -557,6 +557,7 @@ fn decode_qt_string(raw: &str) -> Option<String> {
             't' => out.push('\t' as u16),
             '\\' => out.push('\\' as u16),
             '"' => out.push('"' as u16),
+            ',' => {}
             'x' => {
                 let mut unit = 0u16;
                 let mut has_digits = false;
@@ -976,6 +977,13 @@ mod tests {
         assert_eq!(result.flags & SORT_ASCENDING, 0);
         assert_eq!(result.flags & FOLDERS_FIRST, FOLDERS_FIRST);
         assert_eq!(result.zoom, 5.0);
+    }
+
+    #[test]
+    fn qt_escaped_comma_uses_ini_escape_rules() {
+        assert_eq!(decode_qt_string(r#"\,b"#).as_deref(), Some("b"));
+        assert_eq!(decode_qt_string(r#"a\,b"#).as_deref(), Some("ab"));
+        assert_eq!(decode_qt_string(r#""a\,b",c"#).as_deref(), Some(""));
     }
 
     #[test]
