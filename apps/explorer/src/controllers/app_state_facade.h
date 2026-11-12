@@ -618,7 +618,8 @@ private:
     PreviewController *m_previewController = nullptr;
     ThumbnailPreparationController *m_thumbnailPreparation = nullptr;
     ExplorerSettingsController *m_settingsController = nullptr;
-    bool m_showPreview = false;
+    std::unique_ptr<ExplorerFacadeUiState, decltype(&explorer_facade_ui_state_free)> m_uiState{
+        explorer_facade_ui_state_new(), &explorer_facade_ui_state_free};
     SidebarFavoritesController *m_sidebarFavorites = nullptr;
     ArchiveController *m_archive = nullptr;
     FileOperationsController *m_fileOperations = nullptr;
@@ -635,7 +636,6 @@ private:
     Services::WallpaperService *m_wallpaperService = nullptr;
     Services::MimeAppsService *m_mimeAppsService = nullptr;
     Services::IconThemeService *m_iconThemeService = nullptr;
-    QString m_openWithPath;
     Runtime::ExplorerRuntimePaths m_runtimePaths;
     std::unique_ptr<ExplorerFacadeModelRevision, decltype(&explorer_facade_model_revision_free)> m_fileModelRevision{
         explorer_facade_model_revision_new(), &explorer_facade_model_revision_free};

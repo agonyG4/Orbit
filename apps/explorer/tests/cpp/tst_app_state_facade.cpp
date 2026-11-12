@@ -32,6 +32,7 @@
 
 #include "controllers/archive_controller.h"
 #include "controllers/app_state_facade.h"
+#include "controllers/open_with_controller.h"
 #include "controllers/preview_controller.h"
 #include "controllers/thumbnail_preparation_controller.h"
 
@@ -66,6 +67,8 @@ private slots:
     void routesRecentOperationsToNativeBoundary();
     void delegatesPreviewSchedulingToNativeController();
     void closingPreviewPanelKeepsThumbnailScheduling();
+    void fallbackPreviewStateLivesInRustAndNotifiesOnlyOnChange();
+    void openWithDiscoveryPathPreservesUtf16AcrossReentrancy();
     void selectedUriListUsesCanonicalEncodingAndSelectionOrder();
     void projectsArchiveCompletionThroughFilesystemActionFinished();
     void resetsArchivePresentationStateAcrossOperations();
@@ -1635,6 +1638,65 @@ void AppStateFacadeTest::closingPreviewPanelKeepsThumbnailScheduling()
     facade.setPreviewsEnabled(true);
     QVERIFY(facade.previewsEnabled());
     QVERIFY(facade.showPreview());
+}
+
+void AppStateFacadeTest::fallbackPreviewStateLivesInRustAndNotifiesOnlyOnChange()
+{
+    FacadeFixture fixture;
+    AppStateFacade facade(facadeDependencies(fixture));
+    QSignalSpy changed(&facade, &AppStateFacade::showPreviewChanged);
+
+    QVERIFY(!facade.showPreview());
+    facade.setShowPreview(false);
+    QCOMPARE(changed.size(), 0);
+    facade.setShowPreview(true);
+    QVERIFY(facade.showPreview());
+    QCOMPARE(changed.size(), 1);
+    facade.setShowPreview(true);
+    QCOMPARE(changed.size(), 1);
+    facade.setShowPreview(false);
+    QVERIFY(!facade.showPreview());
+    QCOMPARE(changed.size(), 2);
+}
+
+void AppStateFacadeTest::openWithDiscoveryPathPreservesUtf16AcrossReentrancy()
+{
+    FacadeFixture fixture;
+    OpenWithController openWith;
+    AppStateFacade facade(facadeDependencies(
+        fixture, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &openWith));
+    QString invalidPath = QStringLiteral("/fixture/");
+    invalidPath.append(QChar(0xd800));
+    const QString nextPath = QStringLiteral("/fixture/reentrant");
+    QList<QString> readyPaths;
+    bool reenter = true;
+    connect(&facade, &AppStateFacade::openWithReady, &facade,
+            [&](const QString &path, const QVariantList &) {
+                readyPaths.append(path);
+                if (reenter) {
+                    reenter = false;
+                    facade.openWithApplications(nextPath);
+                }
+            });
+
+    facade.openWithApplications(invalidPath);
+    openWith.setApplications({});
+    QCOMPARE(readyPaths.size(), 1);
+    QCOMPARE(readyPaths.constFirst(), invalidPath);
+
+    openWith.setApplications({});
+    QCOMPARE(readyPaths.size(), 2);
+    QCOMPARE(readyPaths.constLast(), nextPath);
+
+    int callbacksAfterDestruction = 0;
+    auto *shortLivedFacade = new AppStateFacade(facadeDependencies(
+        fixture, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &openWith));
+    shortLivedFacade->openWithApplications(QStringLiteral("/fixture/short-lived"));
+    connect(&openWith, &OpenWithController::applicationsChanged, shortLivedFacade,
+            [&callbacksAfterDestruction]() { ++callbacksAfterDestruction; });
+    delete shortLivedFacade;
+    openWith.setApplications({});
+    QCOMPARE(callbacksAfterDestruction, 0);
 }
 
 void AppStateFacadeTest::selectedUriListUsesCanonicalEncodingAndSelectionOrder()

@@ -455,8 +455,9 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
             &OpenWithController::applicationsChanged,
             this,
             [this]() {
-                if (!m_openWithPath.isEmpty()) {
-                    emit openWithReady(m_openWithPath, m_openWith->applicationList());
+                const QString path = qtString(explorer_facade_ui_state_open_with_path(m_uiState.get()));
+                if (!path.isEmpty()) {
+                    emit openWithReady(path, m_openWith->applicationList());
                 }
             });
         connect(
@@ -464,8 +465,9 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
             &OpenWithController::errorChanged,
             this,
             [this]() {
-                if (!m_openWithPath.isEmpty() && !m_openWith->error().isEmpty()) {
-                    emit openWithReady(m_openWithPath, {});
+                const QString path = qtString(explorer_facade_ui_state_open_with_path(m_uiState.get()));
+                if (!path.isEmpty() && !m_openWith->error().isEmpty()) {
+                    emit openWithReady(path, {});
                 }
             });
     }
@@ -747,7 +749,9 @@ bool AppStateFacade::fileModelFilling() const
 
 bool AppStateFacade::showPreview() const
 {
-    return m_settingsController == nullptr ? m_showPreview : m_settingsController->showPreview();
+    return m_settingsController == nullptr
+        ? explorer_facade_ui_state_show_preview(m_uiState.get())
+        : m_settingsController->showPreview();
 }
 
 bool AppStateFacade::previewsEnabled() const
@@ -1107,10 +1111,9 @@ void AppStateFacade::setShowPreview(bool showPreviewValue)
         m_settingsController->setShowPreview(showPreviewValue);
         return;
     }
-    if (m_showPreview == showPreviewValue) {
+    if (!explorer_facade_ui_state_set_show_preview(m_uiState.get(), showPreviewValue)) {
         return;
     }
-    m_showPreview = showPreviewValue;
     emit showPreviewChanged();
 }
 
@@ -1665,7 +1668,7 @@ QVariantList AppStateFacade::openWithApplications(const QString &path)
     if (m_openWith == nullptr) {
         return {};
     }
-    m_openWithPath = path;
+    explorer_facade_ui_state_set_open_with_path(m_uiState.get(), nativeString(path));
     m_openWith->discover(path);
     return {};
 }

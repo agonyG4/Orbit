@@ -2,6 +2,77 @@
 use crate::directory_index_ffi::ExplorerDirectoryKey;
 
 #[derive(Default)]
+pub struct UiState {
+    show_preview: bool,
+    open_with_path: Vec<u16>,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn explorer_facade_ui_state_new() -> *mut UiState {
+    Box::into_raw(Box::default())
+}
+
+/// # Safety
+/// State must be null or a live allocation consumed exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_ui_state_free(state: *mut UiState) {
+    if !state.is_null() {
+        drop(unsafe { Box::from_raw(state) });
+    }
+}
+
+/// # Safety
+/// State is live and shared without concurrent mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_ui_state_show_preview(state: &UiState) -> bool {
+    state.show_preview
+}
+
+/// # Safety
+/// State is live and exclusively accessed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_ui_state_set_show_preview(
+    state: &mut UiState,
+    value: bool,
+) -> bool {
+    if state.show_preview == value {
+        return false;
+    }
+    state.show_preview = value;
+    true
+}
+
+/// # Safety
+/// State is live; path is borrowed until its next mutation or free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_ui_state_open_with_path(
+    state: &UiState,
+) -> ExplorerDirectoryKey {
+    ExplorerDirectoryKey {
+        data: state.open_with_path.as_ptr(),
+        len: state.open_with_path.len(),
+    }
+}
+
+/// # Safety
+/// State is live and exclusively accessed; input is readable for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_ui_state_set_open_with_path(
+    state: &mut UiState,
+    path: ExplorerDirectoryKey,
+) -> bool {
+    let Ok(path) = (unsafe { path.units() }) else {
+        return false;
+    };
+    if state.open_with_path == path {
+        return false;
+    }
+    state.open_with_path.clear();
+    state.open_with_path.extend_from_slice(path);
+    true
+}
+
+#[derive(Default)]
 pub struct DialogState {
     active: bool,
     mode: Vec<u16>,
