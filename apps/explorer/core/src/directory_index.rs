@@ -14,6 +14,7 @@ pub struct DirectoryIndex {
     live: Vec<bool>,
     tree: Vec<usize>,
     count: usize,
+    structural_change: bool,
 }
 impl Default for DirectoryIndex {
     fn default() -> Self {
@@ -153,13 +154,27 @@ impl DirectoryIndex {
             live: vec![true; count],
             tree,
             count,
+            structural_change: false,
         }
     }
     pub fn accepts_replace(&self, generation: u64) -> bool {
-        generation >= self.generation
+        !self.structural_change && generation >= self.generation
     }
     pub fn accepts_update(&self, generation: u64) -> bool {
-        generation == self.generation
+        !self.structural_change && generation == self.generation
+    }
+    pub fn begin_structural_change(&mut self) -> bool {
+        if self.structural_change {
+            return false;
+        }
+        self.structural_change = true;
+        true
+    }
+    pub fn end_structural_change(&mut self) {
+        self.structural_change = false;
+    }
+    pub fn is_structural_change(&self) -> bool {
+        self.structural_change
     }
     pub fn generation(&self) -> u64 {
         self.generation
@@ -205,6 +220,7 @@ impl DirectoryIndex {
             return false;
         };
         next.epoch = self.epoch.wrapping_add(1);
+        next.structural_change = self.structural_change;
         *self = next;
         true
     }
@@ -515,6 +531,30 @@ mod tests {
         assert_ne!(updates.epoch, index.epoch());
         assert!(!index.commit_replace(&mut stale));
         assert_eq!(index.find(&key("a")), Some(1));
+    }
+    #[test]
+    fn structural_change_blocks_mutations_and_survives_replacement_commit() {
+        let mut index = DirectoryIndex::default();
+        assert!(index.begin_structural_change());
+        assert!(index.is_structural_change());
+        assert!(!index.begin_structural_change());
+        assert!(!index.accepts_replace(1));
+        assert!(!index.accepts_update(0));
+
+        // The Qt adapter commits the native replacement between beginResetModel
+        // and endResetModel, while this guard must stay active through both signals.
+        let plan = index.prepare_replace(paths(&["row"]), 1);
+        assert!(plan.is_none());
+        index.end_structural_change();
+        assert!(!index.is_structural_change());
+        assert!(index.accepts_replace(1));
+        let mut plan = index.prepare_replace(paths(&["row"]), 1).unwrap();
+        assert!(index.begin_structural_change());
+        assert!(index.commit_replace(&mut plan));
+        assert!(index.is_structural_change());
+        assert!(!index.accepts_update(1));
+        index.end_structural_change();
+        assert!(index.accepts_update(1));
     }
     #[test]
     fn descending_removal_preserves_live_row_queries_between_notifications() {

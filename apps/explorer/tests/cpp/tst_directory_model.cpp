@@ -703,6 +703,8 @@ void DirectoryModelTest::resetNotificationsExposeConsistentRowsAndRejectNestedWr
         QVERIFY(!model.applyEntries({makeEntry(QStringLiteral("nested"), QStringLiteral("/nested"))}, 10));
         QCOMPARE(model.removePaths({QStringLiteral("/old")}, 1), 0);
         QVERIFY(!model.updatePreview(QStringLiteral("/old"), QUrl(QStringLiteral("file:///nested")), 1));
+        QCOMPARE(model.updateMetadata({QVariantMap {{QStringLiteral("filePath"), QStringLiteral("/old")},
+            {QStringLiteral("fileName"), QStringLiteral("nested")}}}, 1), 0);
     });
     connect(&model, &QAbstractItemModel::modelReset, &model, [&] {
         ++after;
@@ -730,6 +732,9 @@ void DirectoryModelTest::removalNotificationsExposeCurrentIndexedRows()
         QVERIFY(model.entryForPath(QStringLiteral("c"), &found)); QCOMPARE(found.fileName, QStringLiteral("c"));
         QCOMPARE(model.removePaths({QStringLiteral("d")}, 4), 0);
         QVERIFY(!model.applyEntries({}, 5));
+        QVERIFY(!model.updatePreview(QStringLiteral("a"), QUrl(QStringLiteral("file:///nested")), 4));
+        QCOMPARE(model.updateMetadata({QVariantMap {{QStringLiteral("filePath"), QStringLiteral("a")},
+            {QStringLiteral("fileName"), QStringLiteral("nested")}}}, 4), 0);
     });
     connect(&model, &QAbstractItemModel::rowsRemoved, &model, [&](const QModelIndex &, int first, int last) {
         ++removedSignals; QCOMPARE(first, last);

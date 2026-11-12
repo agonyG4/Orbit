@@ -146,6 +146,32 @@ pub unsafe extern "C" fn explorer_directory_accepts_update(
     !state.is_null() && unsafe { (*state).0.accepts_update(generation) }
 }
 /// # Safety
+/// Live exclusive state; no concurrent calls or free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_directory_begin_structural_change(
+    state: *mut ExplorerDirectoryIndex,
+) -> bool {
+    !state.is_null() && unsafe { (*state).0.begin_structural_change() }
+}
+/// # Safety
+/// Live exclusive state; a matching begin call must have succeeded.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_directory_end_structural_change(
+    state: *mut ExplorerDirectoryIndex,
+) {
+    if !state.is_null() {
+        unsafe { (*state).0.end_structural_change() };
+    }
+}
+/// # Safety
+/// Null or live shared state with no concurrent mutation/free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_directory_is_structural_change(
+    state: *const ExplorerDirectoryIndex,
+) -> bool {
+    !state.is_null() && unsafe { (*state).0.is_structural_change() }
+}
+/// # Safety
 /// Live shared state, readable path and separate writable output.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn explorer_directory_find(

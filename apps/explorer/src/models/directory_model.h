@@ -83,7 +83,6 @@ class DirectoryModel final : public QAbstractListModel
     QVector<DirectoryEntry> m_entries;
     int indexedRow(const QString &path, quint64 generation, bool checkGeneration) const;
     ExplorerDirectoryIndex *m_index = nullptr;
-    bool m_structuralChange = false;
 };
 
 } // namespace Astrea::Explorer::Native::Backend

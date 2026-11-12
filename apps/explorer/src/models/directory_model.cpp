@@ -3,7 +3,6 @@
 #include <QUrlQuery>
 
 #include <QDateTime>
-#include <QScopedValueRollback>
 #include <array>
 #include <memory>
 #include <vector>
@@ -22,6 +21,21 @@ void requireIndex(int32_t status)
 {
     if (status != EXPLORER_CORE_OK) qFatal("Explorer directory index failed: %d", status);
 }
+class StructuralChangeGuard final
+{
+  public:
+    explicit StructuralChangeGuard(ExplorerDirectoryIndex *index) : m_index(index)
+    {
+        if (!explorer_directory_begin_structural_change(m_index))
+            qFatal("Nested Explorer directory structural transaction");
+    }
+    ~StructuralChangeGuard() { explorer_directory_end_structural_change(m_index); }
+    StructuralChangeGuard(const StructuralChangeGuard &) = delete;
+    StructuralChangeGuard &operator=(const StructuralChangeGuard &) = delete;
+
+  private:
+    ExplorerDirectoryIndex *m_index;
+};
 using Rows = std::unique_ptr<ExplorerDirectoryRows, decltype(&explorer_directory_rows_free)>;
 Rows rowPlan(const ExplorerDirectoryIndex *state, int kind, quint64 generation, const QVector<QString> &paths)
 {
@@ -501,7 +515,7 @@ bool DirectoryModel::applyEntries(
     QVector<DirectoryEntry> entries,
     quint64 generation)
 {
-    if (m_structuralChange || !explorer_directory_accepts_replace(m_index, generation)) return false;
+    if (!explorer_directory_accepts_replace(m_index, generation)) return false;
     std::vector<ExplorerDirectoryKey> keys;
     keys.reserve(size_t(entries.size()));
     for (const auto &entry : entries) keys.push_back(directoryKey(entry.filePath));
@@ -513,7 +527,7 @@ bool DirectoryModel::applyEntries(
     {
         // Qt structural transactions permit reads in notifications, but no nested
         // mutations. Keep native rows and the Rust index in lockstep at each signal.
-        QScopedValueRollback<bool> guard(m_structuralChange, true);
+        StructuralChangeGuard guard(m_index);
         beginResetModel();
         bool accepted = false;
         requireIndex(explorer_directory_commit_replace(m_index, plan.get(), &accepted));
@@ -527,7 +541,7 @@ bool DirectoryModel::applyEntries(
 
 bool DirectoryModel::updatePreview(const QString &filePath, const QUrl &previewUrl, quint64 generation)
 {
-    if (m_structuralChange) return false;
+    if (explorer_directory_is_structural_change(m_index)) return false;
     const int row = indexedRow(filePath, generation, true);
     if (row < 0) return false;
     const auto epoch = explorer_directory_epoch(m_index);
@@ -548,7 +562,7 @@ bool DirectoryModel::updatePreview(const QString &filePath, const QUrl &previewU
 
 int DirectoryModel::updateMetadata(const QVariantList &items, quint64 generation)
 {
-    if (m_structuralChange || !explorer_directory_accepts_update(m_index, generation)) return 0;
+    if (!explorer_directory_accepts_update(m_index, generation)) return 0;
     QVector<QVariantMap> updates;
     QVector<QString> paths;
     updates.reserve(items.size()); paths.reserve(items.size());
@@ -577,14 +591,14 @@ int DirectoryModel::updateMetadata(const QVariantList &items, quint64 generation
 
 int DirectoryModel::removePaths(const QStringList &paths, quint64 generation)
 {
-    if (m_structuralChange || paths.isEmpty() || !explorer_directory_accepts_update(m_index, generation)) return 0;
+    if (paths.isEmpty() || !explorer_directory_accepts_update(m_index, generation)) return 0;
     const auto plan = rowPlan(m_index, 1, generation, paths);
     if (!plan) return 0;
     const auto view = explorer_directory_rows_view(plan.get());
     if (view.len == 0) return 0;
     int removed = 0;
     {
-        QScopedValueRollback<bool> guard(m_structuralChange, true);
+        StructuralChangeGuard guard(m_index);
         for (size_t item = 0; item < view.len; ++item) {
             const int row = int(view.rows[item]);
             beginRemoveRows(QModelIndex(), row, row);

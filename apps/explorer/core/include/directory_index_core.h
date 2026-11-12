@@ -136,6 +136,11 @@ size_t explorer_directory_count(const ExplorerDirectoryIndex *state);
 /* Cheap gates before preparing native input arrays; plans revalidate on prepare. */
 bool explorer_directory_accepts_replace(const ExplorerDirectoryIndex *state, uint64_t generation);
 bool explorer_directory_accepts_update(const ExplorerDirectoryIndex *state, uint64_t generation);
+/* Structural transaction guard spans Qt begin/end notifications. Reads remain
+ * available; mutation admission gates reject reentrant writes while active. */
+bool explorer_directory_begin_structural_change(ExplorerDirectoryIndex *state);
+void explorer_directory_end_structural_change(ExplorerDirectoryIndex *state);
+bool explorer_directory_is_structural_change(const ExplorerDirectoryIndex *state);
 /* First live row, including empty keys, or -1. With check_generation, only exact
  * public generation matches qualify. Outputs do not borrow state memory. */
 int32_t explorer_directory_find(const ExplorerDirectoryIndex *state, ExplorerDirectoryKey path,
