@@ -732,6 +732,7 @@ fn qt_to_double(raw: &str) -> Option<f64> {
 
 #[derive(Debug)]
 enum QtVariantValue {
+    Empty,
     Bool(bool),
     Signed(i64),
     Unsigned(u64),
@@ -744,6 +745,7 @@ enum QtVariantValue {
 impl QtVariantValue {
     fn to_qt_string(&self) -> Option<String> {
         Some(match self {
+            Self::Empty => String::new(),
             Self::Bool(value) => value.to_string(),
             Self::Signed(value) => value.to_string(),
             Self::Unsigned(value) => value.to_string(),
@@ -756,6 +758,7 @@ impl QtVariantValue {
 
     fn to_qt_bool(&self) -> Option<bool> {
         match self {
+            Self::Empty => Some(false),
             Self::Bool(value) => Some(*value),
             Self::Signed(value) => Some(*value != 0),
             Self::Unsigned(value) => Some(*value != 0),
@@ -772,6 +775,7 @@ impl QtVariantValue {
 
     fn to_qt_double(&self) -> Option<f64> {
         match self {
+            Self::Empty => Some(0.0),
             Self::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
             Self::Signed(value) => Some(*value as f64),
             Self::Unsigned(value) => Some(*value as f64),
@@ -801,13 +805,16 @@ fn decode_qt_variant_value(raw: &str) -> Option<Option<QtVariantValue>> {
 }
 
 /// Decode the deliberately small Qt_4_0 QVariant stream subset used by
-/// QSettings' @Variant syntax. Null strings, unknown metatypes and malformed
-/// payloads stay on the QSettings path.
+/// QSettings' @Variant syntax. Null byte arrays, unknown metatypes and
+/// malformed payloads stay on the QSettings path.
 fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
     let bytes = decode_qt_variant_bytes(raw)?;
     let type_id = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?);
     let payload = bytes.get(4..)?;
     match type_id {
+        // QDataStream's invalid QVariant marker uses the null length sentinel.
+        // QSettings converts it to an empty string, false, and zero.
+        0 if payload == u32::MAX.to_be_bytes() => Some(QtVariantValue::Empty),
         1 if payload.len() == 1 && payload[0] <= 1 => Some(QtVariantValue::Bool(payload[0] != 0)),
         2 if payload.len() == 4 => Some(QtVariantValue::Signed(i32::from_be_bytes(
             payload.try_into().ok()?,
@@ -827,6 +834,9 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
         }
         10 if payload.len() >= 4 => {
             let length = u32::from_be_bytes(payload[..4].try_into().ok()?) as usize;
+            if length == u32::MAX as usize && payload.len() == 4 {
+                return Some(QtVariantValue::Empty);
+            }
             let expected_payload_len = 4usize.checked_add(length)?;
             if length == u32::MAX as usize
                 || length % 2 != 0

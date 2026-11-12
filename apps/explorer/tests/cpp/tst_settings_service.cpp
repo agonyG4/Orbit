@@ -711,12 +711,16 @@ void SettingsServiceTest::decodesSupportedQtVariantStreamsAndMergesOnSave()
     struct Fixture {
         QVariant path;
         QVariant showPreview;
+        QVariant previewsEnabled;
         QVariant zoomLevel;
     };
     const QList<Fixture> fixtures{
-        {QStringLiteral("variant text, with; delimiters=ok"), QStringLiteral("false"), true},
-        {42.0, false, QStringLiteral("12.5")},
-        {true, QStringLiteral("0"), 2.5},
+        {QStringLiteral("variant text, with; delimiters=ok"), QStringLiteral("false"), true, true},
+        {42.0, false, QStringLiteral("0"), QStringLiteral("12.5")},
+        {true, QStringLiteral("0"), true, 2.5},
+        {QVariant{}, QVariant{}, QVariant{}, QVariant{}},
+        {QVariant::fromValue(QString{}), QVariant::fromValue(QString{}),
+         QVariant::fromValue(QString{}), QVariant::fromValue(QString{})},
     };
 
     for (qsizetype index = 0; index < fixtures.size(); ++index) {
@@ -727,6 +731,8 @@ void SettingsServiceTest::decodesSupportedQtVariantStreamsAndMergesOnSave()
             + qtVariantIniValue(fixtures[index].path)
             + QByteArrayLiteral("\nshowPreview=")
             + qtVariantIniValue(fixtures[index].showPreview)
+            + QByteArrayLiteral("\npreviewsEnabled=")
+            + qtVariantIniValue(fixtures[index].previewsEnabled)
             + QByteArrayLiteral("\nzoomLevel=")
             + qtVariantIniValue(fixtures[index].zoomLevel)
             + QByteArrayLiteral("\n[Other]\nkeep=preserved\n");
@@ -736,11 +742,13 @@ void SettingsServiceTest::decodesSupportedQtVariantStreamsAndMergesOnSave()
         QSettings reference(path, QSettings::IniFormat);
         const QString expectedPath = reference.value(QStringLiteral("Explorer/currentPath")).toString();
         const bool expectedPreview = reference.value(QStringLiteral("Explorer/showPreview")).toBool();
+        const bool expectedPreviewsEnabled = reference.value(QStringLiteral("Explorer/previewsEnabled")).toBool();
         const double expectedZoom = reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
         QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), contents.constData());
         const ExplorerSettings actual = SettingsService(path).load();
         QCOMPARE(actual.currentPath, expectedPath);
         QCOMPARE(actual.showPreview, expectedPreview);
+        QCOMPARE(actual.previewsEnabled, expectedPreviewsEnabled);
         QCOMPARE(actual.zoomLevel, expectedZoom);
 
         QVERIFY(SettingsService(path).save(actual));
@@ -748,6 +756,7 @@ void SettingsServiceTest::decodesSupportedQtVariantStreamsAndMergesOnSave()
         merged.sync();
         QCOMPARE(merged.value(QStringLiteral("Explorer/currentPath")).toString(), expectedPath);
         QCOMPARE(merged.value(QStringLiteral("Explorer/showPreview")).toBool(), expectedPreview);
+        QCOMPARE(merged.value(QStringLiteral("Explorer/previewsEnabled")).toBool(), expectedPreviewsEnabled);
         QCOMPARE(merged.value(QStringLiteral("Explorer/zoomLevel")).toDouble(), expectedZoom);
         QCOMPARE(merged.value(QStringLiteral("Other/keep")).toString(), QStringLiteral("preserved"));
     }
@@ -989,6 +998,8 @@ void SettingsServiceTest::fallsBackForMalformedQtIntegerVariantPayloads()
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QList<QByteArray> malformedPayloads{
+        QByteArrayLiteral("\\0\\0\\0\\0"), // Invalid QVariant requires the null length marker.
+        QByteArrayLiteral("\\0\\0\\0\\0\\0\\0\\0\\0\\0"), // Invalid QVariant cannot carry trailing bytes.
         QByteArrayLiteral("\\0\\0\\0\\2\\0"), // Int must contain four bytes.
         QByteArrayLiteral("\\0\\0\\0\\3\\0\\0\\0\\0\\0"), // UInt must contain four bytes.
         QByteArrayLiteral("\\0\\0\\0\\4\\0\\0\\0\\0"), // LongLong must contain eight bytes.
@@ -1016,7 +1027,7 @@ void SettingsServiceTest::fallsBackForUnverifiedQtVariantPayloads()
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QList<QVariant> unsupportedValues{
-        QVariant(QString()), QVariant(QString::fromUtf8("embedded\0nul", 12)),
+        QVariant(QString::fromUtf8("embedded\0nul", 12)),
         QVariant(QString(QChar(0xd800))), QVariant(-0.0), QVariant(1.25),
         QVariant(1.2345678), QVariant(1e-5), QVariant(1e6),
     };
