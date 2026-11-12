@@ -16,6 +16,8 @@ class PortalControllerTest final : public QObject
 private slots:
     void acceptsExactlyOnce();
     void selectionEqualityPreservesExactUtf16AndOrder();
+    void selectedPathsProjectCurrentCoreSelection();
+    void completionKeepsAcceptedSelectionAcrossReentrantBegin();
     void singleFolderSelectionChecksOnlyFirstPath();
     void multipleFolderSelectionRejectsFile();
     void folderProbeMatchesQtWithoutCallingAdapter();
@@ -102,6 +104,43 @@ void PortalControllerTest::selectionEqualityPreservesExactUtf16AndOrder()
     controller.setSelectedPaths(reordered);
     QCOMPARE(changedSpy.count(), 2);
     QCOMPARE(controller.selectedPaths(), reordered);
+}
+
+void PortalControllerTest::selectedPathsProjectCurrentCoreSelection()
+{
+    PortalController controller;
+    QSignalSpy changedSpy(&controller, &PortalController::selectedPathsChanged);
+    controller.begin({});
+    controller.setSelectedPaths({QStringLiteral("/first")});
+    QCOMPARE(controller.selectedPaths(), QStringList{QStringLiteral("/first")});
+
+    controller.begin({});
+    QVERIFY(controller.selectedPaths().isEmpty());
+    QCOMPARE(changedSpy.count(), 3);
+}
+
+void PortalControllerTest::completionKeepsAcceptedSelectionAcrossReentrantBegin()
+{
+    PortalController controller;
+    QSignalSpy completedSpy(&controller, &PortalController::completed);
+    controller.begin({});
+    const QStringList acceptedPaths{QStringLiteral("/accepted")};
+    controller.setSelectedPaths(acceptedPaths);
+
+    bool reentered = false;
+    connect(&controller, &PortalController::stateChanged, &controller, [&] {
+        if (reentered)
+            return;
+        reentered = true;
+        controller.begin({});
+    });
+
+    controller.accept();
+    QCOMPARE(completedSpy.count(), 1);
+    const auto result = completedSpy.takeFirst().at(0).value<PortalResult>();
+    QVERIFY(result.accepted);
+    QCOMPARE(result.paths, acceptedPaths);
+    QVERIFY(controller.selectedPaths().isEmpty());
 }
 
 void PortalControllerTest::rejectAndCloseDoNotDuplicateTerminalResult()

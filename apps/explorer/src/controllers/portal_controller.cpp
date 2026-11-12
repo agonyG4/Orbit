@@ -41,14 +41,13 @@ QString PortalController::currentLocation() const
 
 QStringList PortalController::selectedPaths() const
 {
-    return m_selectedPaths;
+    return projectSelectedPaths();
 }
 
 void PortalController::begin(const PortalOptions &options)
 {
     m_options = options;
     explorer_portal_begin(m_portal.get(), options.multiple, options.directoryOnly);
-    refreshSelectedPaths();
     const QPointer<PortalController> self(this);
     emit stateChanged();
     if (self)
@@ -68,17 +67,19 @@ void PortalController::setSelectedPaths(const QStringList &paths)
                                        const_cast<QStringList *>(&paths))) {
         return;
     }
-    refreshSelectedPaths();
     emit selectedPathsChanged();
 }
 
 void PortalController::accept()
 {
+    // The core's UTF-16 selection views are borrowed. Keep their Qt projection
+    // alive for the synchronous resource probe, which may inspect every path.
+    QStringList paths = projectSelectedPaths();
     const auto resourceDirectory = [](void *context, size_t index) {
         const auto &paths = *static_cast<const QStringList *>(context);
         return QFileInfo(paths.at(qsizetype(index))).isDir();
     };
-    publish(explorer_portal_accept(m_portal.get(), resourceDirectory, &m_selectedPaths));
+    publish(explorer_portal_accept(m_portal.get(), resourceDirectory, &paths));
 }
 
 void PortalController::reject()
@@ -108,10 +109,8 @@ void PortalController::publish(ExplorerPortalDecision decision)
 
     PortalResult result;
     result.accepted = decision.accepted_count != 0;
-    if (result.accepted) {
-        refreshSelectedPaths();
-        result.paths = m_selectedPaths;
-    }
+    if (result.accepted)
+        result.paths = projectSelectedPaths();
     result.reason = QString::fromLatin1(reinterpret_cast<const char *>(decision.reason.data),
                                         qsizetype(decision.reason.len));
     const QPointer<PortalController> self(this);
@@ -120,7 +119,7 @@ void PortalController::publish(ExplorerPortalDecision decision)
         emit completed(result);
 }
 
-void PortalController::refreshSelectedPaths()
+QStringList PortalController::projectSelectedPaths() const
 {
     QStringList paths;
     const size_t count = explorer_portal_selected_count(m_portal.get());
@@ -133,7 +132,7 @@ void PortalController::refreshSelectedPaths()
             std::memcpy(value.data(), path.data, path.len * sizeof(uint16_t));
         paths.append(std::move(value));
     }
-    m_selectedPaths = std::move(paths);
+    return paths;
 }
 
 } // namespace Astrea::Explorer::Native::Backend

@@ -59,11 +59,10 @@ signals:
 
 private:
     void publish(ExplorerPortalDecision decision);
-    void refreshSelectedPaths();
+    QStringList projectSelectedPaths() const;
 
     std::unique_ptr<ExplorerPortal, decltype(&explorer_portal_free)> m_portal;
     PortalOptions m_options;
-    QStringList m_selectedPaths;
 };
 
 } // namespace Astrea::Explorer::Native::Backend
