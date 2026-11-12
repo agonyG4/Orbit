@@ -538,6 +538,117 @@ void RuntimePathsTest::i18nDiscoveryMatchesQDirOrderingAndFiltering()
                                             QStringLiteral("あ.json"), QStringLiteral("猫.json"),
                                             QStringLiteral("가.json")}));
 
+    // Differential Latin-1 coverage: exercise all of the interesting stable
+    // simple-fold boundaries against Qt's actual ordering, including sharp s,
+    // multiplication/division signs, and y-diaeresis.
+    QVERIFY(root.mkdir(QStringLiteral("latin catalogs")));
+    const QDir latin(root.filePath(QStringLiteral("latin catalogs")));
+    const QStringList latinNames {QStringLiteral("Österreich.json"), QStringLiteral("Éclair.json"),
+        QStringLiteral("Åland.json"), QStringLiteral("ßeta.json"), QStringLiteral("ÿpsilon.json"),
+        QStringLiteral("×factor.json"), QStringLiteral("÷ratio.json"), QStringLiteral("Alpha.json")};
+    for (const auto &name : latinNames)
+        QVERIFY(write(latin.filePath(name), QByteArrayLiteral("{\"translated\":true}")));
+    auto latinQtExpected = latin.entryList({QStringLiteral("*.json")}, QDir::Files);
+    std::sort(latinQtExpected.begin(), latinQtExpected.end(), [](const QString &left, const QString &right) {
+        return QString::compare(left, right, Qt::CaseInsensitive) < 0;
+    });
+    QCOMPARE(latinQtExpected, QStringList({QStringLiteral("Alpha.json"), QStringLiteral("×factor.json"),
+        QStringLiteral("ßeta.json"), QStringLiteral("Åland.json"), QStringLiteral("Éclair.json"),
+        QStringLiteral("Österreich.json"), QStringLiteral("÷ratio.json"), QStringLiteral("ÿpsilon.json")}));
+    // Check every accepted Latin-1 scalar against the hand-bounded fold keys,
+    // pairwise, using this Qt build as the differential oracle. U+00B5 is
+    // excluded because its fold crosses into Greek; U+0178 is the one accepted
+    // Latin Extended exception.
+    QVector<ushort> latinScalars;
+    for (ushort value = 0; value <= 0x7f; ++value)
+        latinScalars.append(value);
+    for (ushort value = 0x00a0; value <= 0x00ff; ++value) {
+        if (value != 0x00b5)
+            latinScalars.append(value);
+    }
+    latinScalars.append(0x0178);
+    latinScalars.append(0x4e2d); // mixed ASCII/CJK keys
+    const auto simpleFold = [](ushort value) {
+        if ((value >= 0x0041 && value <= 0x005a)
+            || (value >= 0x00c0 && value <= 0x00d6)
+            || (value >= 0x00d8 && value <= 0x00de))
+            return ushort(value + 0x20);
+        if (value == 0x0178)
+            return ushort(0x00ff);
+        return value;
+    };
+    const auto sign = [](int value) { return (value > 0) - (value < 0); };
+    for (const ushort left : std::as_const(latinScalars)) {
+        for (const ushort right : std::as_const(latinScalars)) {
+            const QString leftText{QChar(left)};
+            const QString rightText{QChar(right)};
+            QCOMPARE(sign(QString::compare(leftText, rightText, Qt::CaseInsensitive)),
+                     sign(int(simpleFold(left)) - int(simpleFold(right))));
+        }
+    }
+    // Compare mixed strings too: case-folding must preserve QString's
+    // lexicographic UTF-16 order across Latin-1, ASCII, and uncased CJK.
+    QStringList mixedNames;
+    mixedNames.reserve(latinScalars.size() * 4);
+    for (const ushort value : std::as_const(latinScalars)) {
+        const QString scalar{QChar(value)};
+        mixedNames.append(scalar);
+        mixedNames.append(scalar + QStringLiteral("A"));
+        mixedNames.append(QStringLiteral("z") + scalar);
+        mixedNames.append(QStringLiteral("A") + scalar + QStringLiteral("中"));
+    }
+    const auto foldedKey = [&](const QString &text) {
+        QVector<ushort> key;
+        key.reserve(text.size());
+        for (const QChar character : text)
+            key.append(simpleFold(character.unicode()));
+        return key;
+    };
+    for (const QString &left : std::as_const(mixedNames)) {
+        for (const QString &right : std::as_const(mixedNames)) {
+            const auto leftKey = foldedKey(left);
+            const auto rightKey = foldedKey(right);
+            const int keyOrder = std::lexicographical_compare(leftKey.cbegin(), leftKey.cend(),
+                                                               rightKey.cbegin(), rightKey.cend()) ? -1
+                : std::lexicographical_compare(rightKey.cbegin(), rightKey.cend(),
+                                               leftKey.cbegin(), leftKey.cend()) ? 1 : 0;
+            QCOMPARE(sign(QString::compare(left, right, Qt::CaseInsensitive)), keyOrder);
+        }
+    }
+    qtCatalogSortCalls = 0;
+    qtCatalogDecodeCalls = 0;
+    qtCatalogMatchCalls = 0;
+    const auto latinSettings = root.filePath(QStringLiteral("latin-settings.json")).toUtf8();
+    QVERIFY(write(QString::fromUtf8(latinSettings), QByteArrayLiteral("{\"locale\":\"Åland\"}")));
+    const auto latinDirectory = latin.path().toUtf8();
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> latinResult(
+        explorer_i18n_load(Bridge::bytes(latinSettings), Bridge::bytes(latinDirectory), qtSortCatalogNames,
+                           qtCatalogNameMatches, qtCatalogNameDecode),
+        &explorer_backend_utility_free);
+    QVERIFY(latinResult != nullptr);
+    QCOMPARE(Bridge::projectJson(latinResult.get(), 0,
+        explorer_backend_utility_node(latinResult.get(), 0)).toObject()
+            .value(QStringLiteral("language")).toString(), QStringLiteral("Åland"));
+    QCOMPARE(qtCatalogSortCalls, 0);
+    QCOMPARE(qtCatalogDecodeCalls, 0);
+    QCOMPARE(qtCatalogMatchCalls, 0);
+
+    // Case-fold collisions, including Unicode and ASCII mixed together, keep
+    // Qt's comparator and therefore its tie order.
+    QVERIFY(root.mkdir(QStringLiteral("latin collision catalogs")));
+    const QDir latinCollision(root.filePath(QStringLiteral("latin collision catalogs")));
+    for (const auto &name : {QStringLiteral("Éclair.json"), QStringLiteral("éclair.json"),
+                             QStringLiteral("Alpha.json")})
+        QVERIFY(write(latinCollision.filePath(name), QByteArrayLiteral("{}")));
+    qtCatalogSortCalls = 0;
+    const auto latinCollisionPath = latinCollision.path().toUtf8();
+    const std::unique_ptr<ExplorerBackendUtility, decltype(&explorer_backend_utility_free)> latinCollisionResult(
+        explorer_i18n_load(Bridge::bytes(latinSettings), Bridge::bytes(latinCollisionPath), qtSortCatalogNames,
+                           qtCatalogNameMatches, qtCatalogNameDecode),
+        &explorer_backend_utility_free);
+    QVERIFY(latinCollisionResult != nullptr);
+    QCOMPARE(qtCatalogSortCalls, 1);
+
     QVERIFY(std::setlocale(LC_CTYPE, "C") != nullptr);
     qtCatalogSortCalls = 0;
     qtCatalogDecodeCalls = 0;

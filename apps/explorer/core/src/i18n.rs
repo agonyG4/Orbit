@@ -187,7 +187,7 @@ fn qt_local_codec_is_utf8() -> bool {
 
 fn sort_safe_unicode_catalog_names(names: &mut [ExplorerI18nRawName]) -> bool {
     let mut saw_unicode = false;
-    let mut folded_names = std::collections::HashSet::with_capacity(names.len());
+    let mut keyed_names = Vec::with_capacity(names.len());
     for name in names.iter() {
         // SAFETY: descriptors point into filenames kept alive by `files`.
         let bytes = unsafe { std::slice::from_raw_parts(name.data, name.len) };
@@ -197,25 +197,21 @@ fn sort_safe_unicode_catalog_names(names: &mut [ExplorerI18nRawName]) -> bool {
         if !bytes.is_ascii() {
             saw_unicode = true;
         }
-        let folded: Vec<u8> = bytes.iter().map(u8::to_ascii_lowercase).collect();
-        if !folded_names.insert(folded) {
+        let Some(folded) = unicode_catalog_sort_key(bytes) else {
             return false;
-        }
+        };
+        keyed_names.push((folded, *name));
     }
     if !saw_unicode {
         return false;
     }
-    names.sort_by(|left, right| {
-        // UTF-8 byte order equals UTF-16 code-unit order for this BMP-only
-        // domain; ASCII folding matches Qt's case-insensitive comparison.
-        // SAFETY: descriptors still point into the unchanged filename storage.
-        let left = unsafe { std::slice::from_raw_parts(left.data, left.len) };
-        // SAFETY: descriptors still point into the unchanged filename storage.
-        let right = unsafe { std::slice::from_raw_parts(right.data, right.len) };
-        left.iter()
-            .map(u8::to_ascii_lowercase)
-            .cmp(right.iter().map(u8::to_ascii_lowercase))
-    });
+    keyed_names.sort_by(|left, right| left.0.cmp(&right.0));
+    if keyed_names.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return false;
+    }
+    for (name, (_, descriptor)) in names.iter_mut().zip(keyed_names) {
+        *name = descriptor;
+    }
     true
 }
 
@@ -223,20 +219,41 @@ fn safe_unicode_catalog_name(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
-    text.chars().all(|character| {
-        if character.is_ascii() {
-            return true;
-        }
-        // Whitelist BMP blocks whose characters have no case mappings in
-        // Unicode. Do not infer this from Rust's Unicode tables: Qt may ship a
-        // different Unicode version. UTF-8 byte order agrees with UTF-16 code
-        // unit order for these BMP scalars. Other scripts stay on the Qt path.
-        matches!(character as u32,
-            0x3040..=0x309f // Hiragana
-            | 0x3400..=0x4dbf | 0x4e00..=0x9fff // CJK Unified Ideographs
-            | 0xac00..=0xd7af // Hangul syllables
-        )
-    })
+    text.chars().all(|character| unicode_catalog_fold(character).is_some())
+}
+
+// A deliberately bounded, version-independent subset of QString's simple
+// case fold. Latin-1 mappings and the uncased blocks below are stable across
+// the Unicode versions supported by Qt and Rust. Multi-character folds and
+// all other scripts remain on Qt's comparator so Unicode table drift cannot
+// silently change catalog selection.
+fn unicode_catalog_fold(character: char) -> Option<u16> {
+    let scalar = character as u32;
+    let folded = match scalar {
+        0x0041..=0x005a => scalar + 0x20,
+        0x0000..=0x007f => scalar,
+        0x00c0..=0x00d6 | 0x00d8..=0x00de => scalar + 0x20,
+        0x0178 => 0x00ff,
+        0x3040..=0x309f // Hiragana
+        | 0x3400..=0x4dbf
+        | 0x4e00..=0x9fff // CJK Unified Ideographs
+        | 0xac00..=0xd7af // Hangul syllables
+        | 0x00a0..=0x00b4 | 0x00b6..=0x00bf // Latin-1 symbols and uncased letters
+        | 0x00d7 // multiplication sign
+        | 0x00df..=0x00f6
+        | 0x00f7 // division sign
+        | 0x00f8..=0x00ff => scalar,
+        _ => return None,
+    };
+    u16::try_from(folded).ok()
+}
+
+fn unicode_catalog_sort_key(bytes: &[u8]) -> Option<Vec<u16>> {
+    std::str::from_utf8(bytes)
+        .ok()?
+        .chars()
+        .map(unicode_catalog_fold)
+        .collect()
 }
 
 fn sort_ascii_catalog_names(names: &mut [ExplorerI18nRawName]) -> bool {
@@ -389,9 +406,8 @@ mod tests {
     }
 
     #[test]
-    fn safe_unicode_catalog_sort_rejects_complex_case_and_scalar_ordering() {
+    fn safe_unicode_catalog_sort_rejects_out_of_subset_case_and_scalar_ordering() {
         for values in [
-            ["Å.json", "猫.json"],
             ["ſ.json", "猫.json"],
             ["😀.json", "猫.json"],
             ["猫.json", "猫.JSON"],
@@ -413,6 +429,32 @@ mod tests {
                 len: value.len(),
             })
             .collect();
+        assert!(!sort_safe_unicode_catalog_names(&mut views));
+    }
+
+    #[test]
+    fn safe_unicode_catalog_names_fold_latin_one_and_keep_ties_on_qt_path() {
+        let values = ["Österreich.json", "Éclair.json", "Åland.json", "ßeta.json"];
+        let mut views: Vec<_> = values
+            .iter()
+            .map(|value| ExplorerI18nRawName { data: value.as_ptr(), len: value.len() })
+            .collect();
+        assert!(sort_safe_unicode_catalog_names(&mut views));
+        let sorted: Vec<_> = views.iter().map(|view| unsafe {
+            std::str::from_utf8(std::slice::from_raw_parts(view.data, view.len)).unwrap()
+        }).collect();
+        assert_eq!(sorted, ["ßeta.json", "Åland.json", "Éclair.json", "Österreich.json"]);
+
+        let values = ["Éclair.json", "éclair.json"];
+        let mut views: Vec<_> = values.iter()
+            .map(|value| ExplorerI18nRawName { data: value.as_ptr(), len: value.len() })
+            .collect();
+        assert!(!sort_safe_unicode_catalog_names(&mut views));
+
+        // The micro sign has a Greek case-fold mapping, outside this bounded
+        // Latin-1 fold table, so it must retain Qt as the oracle.
+        let value = "µ.json";
+        let mut views = [ExplorerI18nRawName { data: value.as_ptr(), len: value.len() }];
         assert!(!sort_safe_unicode_catalog_names(&mut views));
     }
 
