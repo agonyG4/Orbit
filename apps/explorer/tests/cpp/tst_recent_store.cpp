@@ -16,6 +16,7 @@
 #include "services/recent_store.h"
 
 using namespace Astrea::Explorer::Native::Backend;
+namespace Services = Astrea::Explorer::Native::Services;
 
 namespace {
 
@@ -116,7 +117,43 @@ private slots:
     void preservesQtNumericAndFilesystemMetadata();
     void preservesDirectoryIdentityAndDisplayNames();
     void accessFallbackMatchesQtFilesystemFacts();
+    void loadRetainsDiscoveredCatalogAfterServiceIsDestroyed();
 };
+
+void RecentStoreTest::loadRetainsDiscoveredCatalogAfterServiceIsDestroyed()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(QDir(directory.path()).mkpath(QStringLiteral("applications")));
+    const QString desktopPath = directory.filePath(QStringLiteral("applications/editor.desktop"));
+    QFile desktop(desktopPath);
+    QVERIFY(desktop.open(QIODevice::WriteOnly));
+    QVERIFY(desktop.write("[Desktop Entry]\nType=Application\nName=Original Editor\nExec=editor\nIcon=editor-icon\n") > 0);
+    desktop.close();
+    const QString history = writeLaunchSource(directory.path(), {{
+        {QStringLiteral("status"), QStringLiteral("ok")},
+        {QStringLiteral("kind"), QStringLiteral("desktop")},
+        {QStringLiteral("target"), QStringLiteral("editor.desktop")},
+        {QStringLiteral("timestamp_ms"), 1234},
+    }});
+    Services::XdgPaths paths;
+    paths.dataHome = directory.path();
+    ManualDispatch dispatch;
+    auto catalog = std::make_unique<Services::DesktopApplicationCatalog>(paths);
+    QSignalSpy ready(catalog.get(), &Services::DesktopApplicationCatalog::catalogReady);
+    catalog->discover();
+    QTRY_COMPARE(ready.count(), 1);
+    RecentStore store(sourcePaths({}, history), nullptr, std::ref(dispatch), catalog.get());
+    store.load();
+    catalog.reset();
+    QVERIFY(desktop.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(desktop.write("[Desktop Entry]\nType=Application\nName=Changed Editor\nExec=editor\n") > 0);
+    desktop.close();
+    dispatch.run(0);
+    QCOMPARE(store.records().size(), 1);
+    QCOMPARE(store.records().first().entry.fileName, QStringLiteral("Original Editor"));
+    QCOMPARE(store.records().first().entry.fileIconName, QStringLiteral("editor-icon"));
+}
 
 void RecentStoreTest::accessFallbackMatchesQtFilesystemFacts()
 {

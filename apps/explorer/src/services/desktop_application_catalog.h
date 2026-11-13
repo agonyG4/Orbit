@@ -49,6 +49,9 @@ public:
     static Snapshot build(
         XdgPaths paths = XdgPaths::fromEnvironment(),
         const QStringList &roots = {});
+    static std::shared_ptr<ExplorerDesktopCatalog> buildCore(
+        XdgPaths paths = XdgPaths::fromEnvironment(),
+        const QStringList &roots = {});
     static DesktopApplication readDesktopEntry(
         const QString &desktopFile,
         const QStringList &applicationRoots = {});
@@ -64,8 +67,6 @@ signals:
 
 private:
     static Snapshot project(const ExplorerDesktopCatalog *catalog);
-    static std::shared_ptr<ExplorerDesktopCatalog> buildCore(
-        XdgPaths paths, const QStringList &roots = {});
 
     XdgPaths m_paths;
     Snapshot m_snapshot;

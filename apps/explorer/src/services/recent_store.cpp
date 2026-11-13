@@ -153,14 +153,22 @@ quint64 RecentStore::load() {
     const quint64 requestId = transition(m_core.get(), EXPLORER_RECENT_BEGIN_LOAD).value;
     m_loadOverlay.clear();
     const RecentSourcePaths paths = m_paths;
-    const Services::DesktopApplicationCatalog::Snapshot catalog =
-        m_catalog == nullptr ? Services::DesktopApplicationCatalog::build() : m_catalog->snapshot();
+    std::shared_ptr<const ExplorerDesktopCatalog> catalog;
+    if (m_catalog == nullptr) {
+        catalog = Services::DesktopApplicationCatalog::buildCore();
+    } else {
+        catalog = m_catalog->coreCatalog();
+        if (!catalog) {
+            auto imported = Services::CoreBridge::importCatalog(m_catalog->snapshot());
+            catalog = std::shared_ptr<const ExplorerDesktopCatalog>(std::move(imported));
+        }
+    }
     const QPointer<RecentStore> target(this);
     m_dispatch([target, requestId, paths, catalog]() {
         if (!target) {
             return;
         }
-        QVector<RecentRecord> records = loadSources(paths, catalog);
+        QVector<RecentRecord> records = loadSources(paths, catalog.get());
         const quintptr workerThreadId = reinterpret_cast<quintptr>(QThread::currentThreadId());
         QMetaObject::invokeMethod(
             target.data(),
@@ -245,18 +253,17 @@ quint64 RecentStore::persistenceGeneration() const {
 
 QVector<RecentRecord>
 RecentStore::loadSources(const RecentSourcePaths &paths,
-                         const Services::DesktopApplicationCatalog::Snapshot &catalog) {
+                         const ExplorerDesktopCatalog *catalog) {
     const QByteArray finder = paths.finderPath.toUtf8();
     const QByteArray launch = paths.launchHistoryPath.toUtf8();
     const QByteArray xbel = paths.xbelPath.toUtf8();
-    const auto desktopCatalog = Services::CoreBridge::importCatalog(catalog);
     const Services::CoreBridge::Strings roots(Services::DesktopFileId::applicationRoots());
     QtRecentPlatform platform;
     const ExplorerRecentPlatform callbacks{
         &platform, &QtRecentPlatform::toLocalPath, &QtRecentPlatform::timestamp};
     ExplorerRecentRecords *snapshot = nullptr;
     requireSuccess(explorer_recent_load(coreString(finder), coreString(launch), coreString(xbel),
-                                        paths.limit, callbacks, desktopCatalog.get(), roots.view(),
+                                        paths.limit, callbacks, catalog, roots.view(),
                                         &snapshot));
     const auto release = qScopeGuard([snapshot] { explorer_recent_records_free(snapshot); });
     const auto view = explorer_recent_records_view(snapshot);

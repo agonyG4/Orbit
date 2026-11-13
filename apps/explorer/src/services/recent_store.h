@@ -80,7 +80,7 @@ private:
 
     static QVector<RecentRecord> loadSources(
         const RecentSourcePaths &paths,
-        const Services::DesktopApplicationCatalog::Snapshot &catalog);
+        const ExplorerDesktopCatalog *catalog);
     static QVector<RecentRecord> persistedRecords(
         const QVector<RecentRecord> &records,
         int limit);
