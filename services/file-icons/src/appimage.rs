@@ -1,16 +1,31 @@
-//! AppImage (type 2) icons: the squashfs image starts right after the ELF
+//! AppImage (type 2) icons: the filesystem image starts right after the ELF
 //! runtime's section header table, and its root holds `.DirIcon`, normally a
 //! symlink to the application's PNG or SVG icon.
+//!
+//! The image is squashfs (read here directly) or, for uruntime AppImages,
+//! DwarFS, whose metadata format has only the official C++ implementation;
+//! those are read through its `dwarfsextract` tool when installed.
 
 use crate::image::RgbaImage;
 use crate::squashfs::{Inode, Squashfs};
 use crate::{Error, Result, read_exact_at, u16_at, u32_at, u64_at};
 use std::io::{Read, Seek, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const MAX_SYMLINK_HOPS: usize = 8;
+const DWARFS_EXTRACT_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_ICON_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
-pub(crate) fn squashfs_offset<R: Read + Seek>(reader: &mut R) -> Result<u64> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Payload {
+    Squashfs(u64),
+    Dwarfs(u64),
+}
+
+/// Locate the filesystem image appended to the ELF runtime.
+pub(crate) fn payload<R: Read + Seek>(reader: &mut R) -> Result<Payload> {
     let header = read_exact_at(reader, 0, 64)?;
     if &header[..4] != b"\x7fELF" || header[5] != 1 {
         return Err(Error::Unsupported);
@@ -25,11 +40,14 @@ pub(crate) fn squashfs_offset<R: Read + Seek>(reader: &mut R) -> Result<u64> {
         2 => u64_at(&header, 0x28)? + u16_at(&header, 0x3a)? as u64 * u16_at(&header, 0x3c)? as u64,
         _ => return Err(Error::Unsupported),
     };
-    let magic = read_exact_at(reader, offset, 4).map_err(|_| Error::Unsupported)?;
-    if magic != b"hsqs" {
-        return Err(Error::Unsupported);
+    let magic = read_exact_at(reader, offset, 6).map_err(|_| Error::Unsupported)?;
+    if magic.starts_with(b"hsqs") {
+        Ok(Payload::Squashfs(offset))
+    } else if magic == b"DWARFS" {
+        Ok(Payload::Dwarfs(offset))
+    } else {
+        Err(Error::Unsupported)
     }
-    Ok(offset)
 }
 
 fn split_path(path: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
@@ -104,8 +122,15 @@ fn decode(bytes: &[u8], size: u32) -> Result<RgbaImage> {
     }
 }
 
-pub(crate) fn extract_icon<R: Read + Seek>(reader: &mut R, size: u32) -> Result<RgbaImage> {
-    let offset = squashfs_offset(reader)?;
+pub(crate) fn extract_icon<R: Read + Seek>(
+    path: &Path,
+    reader: &mut R,
+    size: u32,
+) -> Result<RgbaImage> {
+    let offset = match payload(reader)? {
+        Payload::Squashfs(offset) => offset,
+        Payload::Dwarfs(offset) => return dwarfs_icon(path, offset, size),
+    };
     let mut fs = Squashfs::open(reader, offset)?;
     if let Ok(inode @ Inode::File { .. }) = resolve(&mut fs, b".DirIcon") {
         if let Ok(image) = fs.read_file(&inode).and_then(|bytes| decode(&bytes, size)) {
@@ -128,4 +153,136 @@ pub(crate) fn extract_icon<R: Read + Seek>(reader: &mut R, size: u32) -> Result<
         }
     }
     Err(Error::NoIcon)
+}
+
+/// A private scratch directory removed on drop.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new() -> Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path =
+            std::env::temp_dir().join(format!("astrea-file-icon-{}-{nanos}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Extract one image path (relative to its root) into `scratch`.
+fn dwarfs_extract(image: &Path, offset: u64, scratch: &Path, member: &str) -> Result<()> {
+    let mut child = Command::new("dwarfsextract")
+        .arg("-i")
+        .arg(image)
+        .arg("-O")
+        .arg(offset.to_string())
+        .arg("-o")
+        .arg(scratch)
+        .arg("--pattern")
+        .arg(member)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        // Not installed: DwarFS AppImages simply keep the generic icon.
+        .map_err(|_| Error::Unsupported)?;
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(Error::NoIcon)
+            };
+        }
+        if started.elapsed() > DWARFS_EXTRACT_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Io(std::io::Error::other("dwarfsextract timed out")));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Normalize a symlink target found at `from` (an image-relative path) to an
+/// image-relative path, refusing anything that escapes the root.
+fn resolve_member(from: &Path, target: &Path) -> Option<PathBuf> {
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    if !target.is_absolute() {
+        if let Some(parent) = from.parent() {
+            parts.extend(parent.components().filter_map(|c| match c {
+                Component::Normal(part) => Some(part.to_os_string()),
+                _ => None,
+            }));
+        }
+    }
+    for component in target.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_os_string()),
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+        }
+    }
+    (!parts.is_empty()).then(|| parts.iter().collect())
+}
+
+fn dwarfs_icon(image: &Path, offset: u64, size: u32) -> Result<RgbaImage> {
+    let scratch = ScratchDir::new()?;
+    let mut member = PathBuf::from(".DirIcon");
+    for _ in 0..=MAX_SYMLINK_HOPS {
+        let pattern = member.to_str().ok_or(Error::NoIcon)?;
+        dwarfs_extract(image, offset, &scratch.0, pattern)?;
+        let extracted = scratch.0.join(&member);
+        let metadata = std::fs::symlink_metadata(&extracted).map_err(|_| Error::NoIcon)?;
+        if metadata.file_type().is_symlink() {
+            let target = std::fs::read_link(&extracted)?;
+            member = resolve_member(&member, &target).ok_or(Error::NoIcon)?;
+            continue;
+        }
+        if !metadata.is_file() || metadata.len() > MAX_ICON_FILE_BYTES {
+            return Err(Error::NoIcon);
+        }
+        let bytes = std::fs::read(&extracted)?;
+        return decode(&bytes, size);
+    }
+    Err(Error::Malformed("AppImage symlink loop"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symlink_members_stay_inside_the_image() {
+        assert_eq!(
+            resolve_member(Path::new(".DirIcon"), Path::new("eden.png")),
+            Some(PathBuf::from("eden.png"))
+        );
+        assert_eq!(
+            resolve_member(
+                Path::new("usr/share/app.png"),
+                Path::new("../icons/hicolor/app.svg")
+            ),
+            Some(PathBuf::from("usr/icons/hicolor/app.svg"))
+        );
+        assert_eq!(
+            resolve_member(Path::new(".DirIcon"), Path::new("/usr/share/app.png")),
+            Some(PathBuf::from("usr/share/app.png"))
+        );
+        assert_eq!(
+            resolve_member(Path::new(".DirIcon"), Path::new("../../etc/passwd")),
+            None
+        );
+    }
 }

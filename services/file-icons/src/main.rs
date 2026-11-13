@@ -3,6 +3,7 @@
 //!     astrea-file-icon [-s SIZE] INPUT OUTPUT
 //!
 //! INPUT may be a path or a `file://` URI. OUTPUT receives a PNG.
+//! Exit status: 0 written, 1 no icon (definitive), 2 usage, 3 retryable.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -58,7 +59,14 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("astrea-file-icon: {}: {error}", input.display());
-            ExitCode::FAILURE
+            // 1 is definitive (no icon, or a broken file) and may be cached;
+            // 3 may change later (missing helper tool, I/O error).
+            match error {
+                astrea_file_icons::Error::NoIcon | astrea_file_icons::Error::Malformed(_) => {
+                    ExitCode::FAILURE
+                }
+                _ => ExitCode::from(3),
+            }
         }
     }
 }

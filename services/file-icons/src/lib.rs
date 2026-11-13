@@ -69,7 +69,7 @@ pub fn detect(path: &Path) -> Result<FileIconKind> {
     if magic.len() >= 11 && magic.starts_with(b"\x7fELF") && &magic[8..11] == b"AI\x02" {
         return Ok(FileIconKind::AppImage);
     }
-    if magic.starts_with(b"\x7fELF") && appimage::squashfs_offset(&mut file).is_ok() {
+    if magic.starts_with(b"\x7fELF") && appimage::payload(&mut file).is_ok() {
         return Ok(FileIconKind::AppImage);
     }
     Err(Error::Unsupported)
@@ -81,7 +81,7 @@ pub fn extract_icon(path: &Path, size: u32) -> Result<RgbaImage> {
     let size = size.clamp(16, 1024);
     let image = match detect(path)? {
         FileIconKind::WindowsExecutable => pe::extract_icon(&mut File::open(path)?, size)?,
-        FileIconKind::AppImage => appimage::extract_icon(&mut File::open(path)?, size)?,
+        FileIconKind::AppImage => appimage::extract_icon(path, &mut File::open(path)?, size)?,
     };
     Ok(image.fit_within(size))
 }

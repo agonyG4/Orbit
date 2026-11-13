@@ -35,6 +35,7 @@ orbit_add_rust_package(
     TARGET astrea_explorer_backend
     PACKAGE explorer_backend
     MANIFEST_DIR "${ASTREA_EXPLORER_BACKEND_ROOT}"
+    DEPENDENCY_DIRS "${ASTREA_FILE_ICONS_ROOT}"
     ARTIFACT "${ASTREA_EXPLORER_BACKEND_ARTIFACT}")
 
 orbit_add_rust_package(

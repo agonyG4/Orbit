@@ -3,7 +3,8 @@ include_guard(GLOBAL)
 function(orbit_add_rust_package)
     set(options)
     set(one_value_args TARGET PACKAGE MANIFEST_DIR ARTIFACT)
-    set(multi_value_args)
+    # Path dependencies outside MANIFEST_DIR whose sources must trigger a rebuild.
+    set(multi_value_args DEPENDENCY_DIRS)
     cmake_parse_arguments(ORBIT "${options}" "${one_value_args}" "${multi_value_args}" ${ARGN})
 
     foreach(required_arg TARGET PACKAGE MANIFEST_DIR ARTIFACT)
@@ -23,9 +24,13 @@ function(orbit_add_rust_package)
     endif()
 
     set(orbit_rust_target_dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-target")
-    file(GLOB_RECURSE orbit_rust_sources CONFIGURE_DEPENDS
+    set(orbit_rust_globs
         "${ORBIT_MANIFEST_DIR}/*.rs"
         "${ORBIT_MANIFEST_DIR}/Cargo.toml")
+    foreach(dependency_dir IN LISTS ORBIT_DEPENDENCY_DIRS)
+        list(APPEND orbit_rust_globs "${dependency_dir}/*.rs" "${dependency_dir}/Cargo.toml")
+    endforeach()
+    file(GLOB_RECURSE orbit_rust_sources CONFIGURE_DEPENDS ${orbit_rust_globs})
 
     add_custom_command(
         OUTPUT "${ORBIT_ARTIFACT}"
