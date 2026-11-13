@@ -761,7 +761,7 @@ enum QtVariantValue {
     Unsigned(u64),
     Utf16(Vec<u16>),
     StringList(Option<String>),
-    ByteArray(String),
+    ByteArray(Vec<u8>),
     Double(f64),
     Date(String),
     Time(String),
@@ -784,7 +784,7 @@ impl QtVariantValue {
             Self::Unsigned(value) => value.to_string(),
             Self::Utf16(value) => String::from_utf16(value).ok()?,
             Self::StringList(single) => single.clone().unwrap_or_default(),
-            Self::ByteArray(value) => value.clone(),
+            Self::ByteArray(value) => crate::i18n::decode_utf8_catalog_name(value),
             Self::Double(value) => qt_compatible_double_string(*value)?,
             Self::Date(value) | Self::Time(value) | Self::DateTime(value) => value.clone(),
         })
@@ -812,7 +812,7 @@ impl QtVariantValue {
             ),
             Self::StringList(_) => Some(false),
             Self::ByteArray(value) => {
-                Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
+                Some(!value.is_empty() && value != b"0" && !value.eq_ignore_ascii_case(b"false"))
             }
             Self::Double(value) => Some(*value != 0.0),
             Self::Date(_) | Self::Time(_) | Self::DateTime(_) => Some(false),
@@ -831,7 +831,7 @@ impl QtVariantValue {
                 Err(_) => Some(0.0),
             },
             Self::StringList(_) => Some(0.0),
-            Self::ByteArray(value) => parse_qt_double(value),
+            Self::ByteArray(value) => parse_qt_double(std::str::from_utf8(value).ok()?),
             Self::Double(value) => Some(*value),
             Self::Date(_) | Self::Time(_) | Self::DateTime(_) => Some(0.0),
         }
@@ -951,24 +951,18 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
             ))
         }
         12 if payload.len() >= 4 => {
-            // QByteArray uses a byte count followed by raw bytes. Null arrays
-            // and malformed UTF-8 stay on QSettings' conversion path; this
-            // fast path only claims non-null, NUL-free valid UTF-8 values.
+            // QByteArray uses a byte count followed by raw bytes; preserve
+            // the bytes for QVariant conversions and decode text as Qt does.
             let length = u32::from_be_bytes(payload[..4].try_into().ok()?);
             if length == u32::MAX {
-                return None;
+                return (payload.len() == 4).then(|| QtVariantValue::ByteArray(Vec::new()));
             }
             let length = usize::try_from(length).ok()?;
             if length > 1_048_576 || payload.len() != 4usize.checked_add(length)? {
                 return None;
             }
             let bytes = &payload[4..];
-            if bytes.contains(&0) || bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
-                return None;
-            }
-            Some(QtVariantValue::ByteArray(
-                std::str::from_utf8(bytes).ok()?.to_owned(),
-            ))
+            Some(QtVariantValue::ByteArray(bytes.to_vec()))
         }
         14 if payload.len() == 4 => {
             let julian_day = u32::from_be_bytes(payload.try_into().ok()?);
@@ -1184,13 +1178,14 @@ fn settings_to_values(settings: &SettingsView) -> Option<Vec<(String, String)>> 
     for (key, value) in TEXT_KEYS.iter().zip(strings) {
         let units = unsafe { value.units() }.ok()?;
         let normal = String::from_utf16(units).ok().filter(|text| {
-            !text.chars().any(|character| {
-                character.is_control()
-                    && !matches!(
-                        character,
-                        '\n' | '\r' | '\t' | '\x07' | '\x08' | '\x0b' | '\x0c'
-                    )
-            })
+            !text.starts_with('\u{feff}')
+                && !text.chars().any(|character| {
+                    character.is_control()
+                        && !matches!(
+                            character,
+                            '\n' | '\r' | '\t' | '\x07' | '\x08' | '\x0b' | '\x0c'
+                        )
+                })
         });
         let encoded = match normal {
             Some(text) => encode_qt_string(&text),

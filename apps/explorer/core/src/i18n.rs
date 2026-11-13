@@ -214,7 +214,7 @@ fn stable_unicode_json_suffix(raw: &[u8]) -> Option<bool> {
     Some(true)
 }
 
-fn decode_utf8_catalog_name(raw: &[u8]) -> String {
+pub(crate) fn decode_utf8_catalog_name(raw: &[u8]) -> String {
     let raw = raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(raw);
     let mut decoded = String::with_capacity(raw.len());
     let mut offset = 0;
@@ -528,7 +528,11 @@ mod tests {
             ("\u{feff}catalog.json", true),
             ("\u{feff}catalog.JſON", true),
         ] {
-            assert_eq!(stable_unicode_json_suffix(name.as_bytes()), Some(expected), "{name}");
+            assert_eq!(
+                stable_unicode_json_suffix(name.as_bytes()),
+                Some(expected),
+                "{name}"
+            );
         }
         assert_eq!(stable_unicode_json_suffix(b"catalog.j\xffon"), None);
         assert_eq!(stable_unicode_json_suffix("catalog.😀son".as_bytes()), None);

@@ -164,6 +164,7 @@ private slots:
     void decodesQtIniUtf16StringsWithoutLoss();
     void decodesSignedAndUnsignedQtVariantStreamsAndMergesOnSave();
     void decodesQtByteArrayVariantStreamsAndMergesOnSave();
+    void decodesArbitraryQtByteArrayVariantText();
     void fallsBackForMalformedQtIntegerVariantPayloads();
     void fallsBackForUnverifiedQtVariantPayloads();
     void fallsBackForOversizedQtVariantEscapes();
@@ -1119,8 +1120,9 @@ void SettingsServiceTest::decodesQtByteArrayVariantStreamsAndMergesOnSave()
         {QByteArrayLiteral("legacy-bytes"), QByteArrayLiteral("false"), QByteArrayLiteral("12.5")},
         {QByteArrayLiteral("café"), QByteArrayLiteral("true"), QByteArrayLiteral("0.5")},
         {QByteArrayLiteral("0"), QByteArrayLiteral("0"), QByteArrayLiteral("0")},
-        {QByteArray::fromHex("efbbbf") + QByteArrayLiteral("path"), QByteArrayLiteral("false"), QByteArrayLiteral("1.25"), false},
-        {QByteArray::fromHex("efbbbfefbbbf") + QByteArrayLiteral("path"), QByteArrayLiteral("true"), QByteArrayLiteral("2.5"), false},
+        {QByteArray::fromHex("efbbbf") + QByteArrayLiteral("path"), QByteArrayLiteral("false"), QByteArrayLiteral("1.25")},
+        {QByteArray::fromHex("efbbbfefbbbf") + QByteArrayLiteral("path"), QByteArrayLiteral("true"), QByteArrayLiteral("2.5")},
+        {QByteArrayLiteral("path"), QByteArray::fromHex("efbbbf") + QByteArrayLiteral("false"), QByteArrayLiteral("2.5")},
         {QByteArrayLiteral("left") + QByteArray::fromHex("efbbbf") + QByteArrayLiteral("middle"),
          QByteArrayLiteral("false"), QByteArrayLiteral("3.5")},
         {QByteArrayLiteral(""), QByteArrayLiteral("true"), QByteArrayLiteral("4.5")},
@@ -1169,7 +1171,7 @@ void SettingsServiceTest::decodesQtByteArrayVariantStreamsAndMergesOnSave()
         + qtVariantIniValue(QVariant::fromValue(QByteArray())) + '\n';
     QCOMPARE(malformed.write(malformedContents), malformedContents.size());
     malformed.close();
-    QVERIFY(!explorer_settings_ini_compatible(malformedPath.toUtf8().constData()));
+    QVERIFY(explorer_settings_ini_compatible(malformedPath.toUtf8().constData()));
     QSettings malformedReference(malformedPath, QSettings::IniFormat);
     QCOMPARE(SettingsService(malformedPath).load().currentPath,
              malformedReference.value(QStringLiteral("Explorer/currentPath")).toString());
@@ -1199,7 +1201,7 @@ void SettingsServiceTest::decodesQtByteArrayVariantStreamsAndMergesOnSave()
         + qtVariantIniValue(QVariant::fromValue(QByteArray(1, char(0xff)))) + '\n';
     QCOMPARE(invalidUtf8.write(invalidUtf8Contents), invalidUtf8Contents.size());
     invalidUtf8.close();
-    QVERIFY(!explorer_settings_ini_compatible(invalidUtf8Path.toUtf8().constData()));
+    QVERIFY(explorer_settings_ini_compatible(invalidUtf8Path.toUtf8().constData()));
     QSettings invalidUtf8Reference(invalidUtf8Path, QSettings::IniFormat);
     QCOMPARE(SettingsService(invalidUtf8Path).load().currentPath,
              invalidUtf8Reference.value(QStringLiteral("Explorer/currentPath")).toString());
@@ -1231,6 +1233,33 @@ void SettingsServiceTest::fallsBackForMalformedQtIntegerVariantPayloads()
         QSettings reference(path, QSettings::IniFormat);
         QCOMPARE(SettingsService(path).load().currentPath,
                  reference.value(QStringLiteral("Explorer/currentPath")).toString());
+    }
+}
+
+void SettingsServiceTest::decodesArbitraryQtByteArrayVariantText()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QList<QByteArray> fixtures{QByteArray::fromHex("00"), QByteArray::fromHex("c080"),
+                               QByteArray::fromHex("e282"), QByteArray::fromHex("eda080"),
+                               QByteArray::fromHex("efbbbfefbbbf"),
+                               QByteArray("false\0", 6), QByteArray("0\0", 2),
+                               QByteArray("\0false", 6)};
+    for (int byte = 0; byte <= 255; ++byte)
+        fixtures.append(QByteArray(1, char(byte)));
+    for (qsizetype index = 0; index < fixtures.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("arbitrary-byte-%1.conf").arg(index));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto encoded = qtVariantIniValue(fixtures[index]);
+        file.write("[Explorer]\ncurrentPath=" + encoded + "\nshowPreview=" + encoded + '\n');
+        file.close();
+        QSettings reference(path, QSettings::IniFormat);
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), qPrintable(QString::number(index)));
+        QCOMPARE(SettingsService(path).load().currentPath,
+                 reference.value(QStringLiteral("Explorer/currentPath")).toString());
+        QCOMPARE(SettingsService(path).load().showPreview,
+                 reference.value(QStringLiteral("Explorer/showPreview")).toBool());
     }
 }
 
