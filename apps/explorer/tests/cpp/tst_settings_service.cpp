@@ -161,6 +161,7 @@ private slots:
     void fallsBackForQtDateTimeLocalWallTimesThatMayNormalize();
     void decodesQtStringListVariantStreamsAndMergesOnSave();
     void decodesQtStringVariantUtf16WithoutLoss();
+    void decodesQtIniUtf16StringsWithoutLoss();
     void decodesSignedAndUnsignedQtVariantStreamsAndMergesOnSave();
     void decodesQtByteArrayVariantStreamsAndMergesOnSave();
     void fallsBackForMalformedQtIntegerVariantPayloads();
@@ -622,7 +623,7 @@ void SettingsServiceTest::readsQtOctalHexAndControlEscapes()
     const auto unpairedContents = QByteArrayLiteral("[Explorer]\ncurrentPath=\\xD83D\n");
     QCOMPARE(unpairedFile.write(unpairedContents), unpairedContents.size());
     unpairedFile.close();
-    QVERIFY(!explorer_settings_ini_compatible(unpairedPath.toUtf8().constData()));
+    QVERIFY(explorer_settings_ini_compatible(unpairedPath.toUtf8().constData()));
     QCOMPARE(SettingsService(unpairedPath).load().currentPath,
              QSettings(unpairedPath, QSettings::IniFormat)
                  .value(QStringLiteral("Explorer/currentPath")).toString());
@@ -1248,7 +1249,7 @@ void SettingsServiceTest::decodesQtStringVariantUtf16WithoutLoss()
         file.write("[Explorer]\ncurrentPath=" + encoded + "\nshowPreview=" + encoded
                    + "\nzoomLevel=" + encoded + '\n');
         file.close();
-        QVERIFY(explorer_settings_ini_compatible(path.toUtf8().constData()));
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), qPrintable(QString::number(index)));
         QSettings reference(path, QSettings::IniFormat);
         const auto loaded = SettingsService(path).load();
         QCOMPARE(loaded.currentPath, reference.value(QStringLiteral("Explorer/currentPath")).toString());
@@ -1257,6 +1258,48 @@ void SettingsServiceTest::decodesQtStringVariantUtf16WithoutLoss()
         QVERIFY(SettingsService(path).save(loaded));
         QSettings persisted(path, QSettings::IniFormat);
         QCOMPARE(persisted.value(QStringLiteral("Explorer/currentPath")).toString(), loaded.currentPath);
+    }
+}
+
+void SettingsServiceTest::decodesQtIniUtf16StringsWithoutLoss()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QList<QString> values{
+        QStringLiteral("a") + QChar(0) + QStringLiteral("f"),
+        QString(QChar(0xd800)), QString(QChar(0xdc00)),
+        QStringLiteral("false") + QChar(0), QStringLiteral("12") + QChar(0) + QStringLiteral("3"),
+        QStringLiteral("a,;") + QChar(0xd800) + QStringLiteral("f"),
+        QStringLiteral("@prefix,;=\"") + QChar(0) + QStringLiteral("f")};
+    for (ushort code = 0; code <= 0xff; ++code)
+        values.append(QStringLiteral("x") + QChar(0) + QChar(code));
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("native-utf16-%1.conf").arg(index));
+        if (index == 1 || index == 2 || index == 5) {
+            const QByteArray encoded = index == 1 ? QByteArrayLiteral("\\xd800")
+                : index == 2 ? QByteArrayLiteral("\\xdc00")
+                             : QByteArrayLiteral("\"a,;\\xd800\\x66\"");
+            QFile raw(path);
+            QVERIFY(raw.open(QIODevice::WriteOnly));
+            raw.write("[Explorer]\ncurrentPath=" + encoded + "\nshowPreview=" + encoded
+                      + "\nzoomLevel=" + encoded + '\n');
+        } else {
+            QSettings writer(path, QSettings::IniFormat);
+            writer.setValue(QStringLiteral("Explorer/currentPath"), values[index]);
+            writer.setValue(QStringLiteral("Explorer/showPreview"), values[index]);
+            writer.setValue(QStringLiteral("Explorer/zoomLevel"), values[index]);
+            writer.sync();
+            QCOMPARE(writer.status(), QSettings::NoError);
+        }
+        QSettings reference(path, QSettings::IniFormat);
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        const auto source = input.readAll();
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), source.constData());
+        const auto loaded = SettingsService(path).load();
+        QVERIFY2(loaded.currentPath == reference.value(QStringLiteral("Explorer/currentPath")).toString(), source.constData());
+        QCOMPARE(loaded.showPreview, reference.value(QStringLiteral("Explorer/showPreview")).toBool());
+        QCOMPARE(loaded.zoomLevel, reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble());
     }
 }
 

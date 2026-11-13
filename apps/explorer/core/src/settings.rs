@@ -484,17 +484,34 @@ fn decode_qt_text(raw: &str) -> Option<Vec<u16>> {
     if let Some(value) = decode_qt_variant_value(raw)? {
         return value.to_qt_text();
     }
-    decode_qt_string(raw).map(|value| value.encode_utf16().collect())
+    decode_qt_ini_text(raw)
 }
 
+#[cfg(test)]
 fn decode_qt_string(raw: &str) -> Option<String> {
+    String::from_utf16(&decode_qt_text(raw)?).ok()
+}
+
+fn decode_qt_ini_text(raw: &str) -> Option<Vec<u16>> {
     let mut raw = raw.trim();
     let variant_raw = raw
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))
         .unwrap_or(raw);
     if variant_raw.starts_with("@Variant(") {
-        return decode_qt_variant_value(raw)?.and_then(|value| value.to_qt_string());
+        return decode_qt_variant_value(raw)?.and_then(|value| value.to_qt_text());
+    }
+    if let Some(value) = variant_raw
+        .strip_prefix("@String(")
+        .and_then(|v| v.strip_suffix(')'))
+    {
+        // QSettings uses this wrapper for QString values containing NUL.
+        // Its contents are a scalar even when they contain INI separators.
+        if !raw.starts_with('"') && value.contains([';', ',', '=']) {
+            return None;
+        }
+        let prefix = if value.starts_with('@') { "@" } else { "" };
+        return decode_qt_ini_text(&format!("\"{prefix}{value}\""));
     }
     let mut list = false;
     if let Some(value) = raw
@@ -512,7 +529,7 @@ fn decode_qt_string(raw: &str) -> Option<String> {
         .strip_prefix("@ByteArray(")
         .and_then(|value| value.strip_suffix(')'))
     {
-        return decode_qt_byte_array(value);
+        return decode_qt_byte_array(value).map(|value| value.encode_utf16().collect());
     }
     let mut quoted = false;
     let mut escaped = false;
@@ -549,11 +566,11 @@ fn decode_qt_string(raw: &str) -> Option<String> {
             } else if byte == b'"' {
                 in_quotes = !in_quotes;
             } else if byte == b',' && !in_quotes {
-                decode_qt_string(&raw[start..index])?;
+                decode_qt_text(&raw[start..index])?;
                 start = index + 1;
             }
         }
-        return Some(String::new());
+        return Some(Vec::new());
     }
     let quoted = raw.starts_with('"');
     if quote_count != if quoted { 2 } else { 0 } {
@@ -628,7 +645,7 @@ fn decode_qt_string(raw: &str) -> Option<String> {
             other => out.extend(std::iter::repeat_n(0xfffd, other.len_utf8() - 1)),
         }
     }
-    String::from_utf16(&out).ok()
+    Some(out)
 }
 
 /// Decode the QSettings escaped byte representation, then apply QByteArray's
@@ -726,15 +743,14 @@ fn qt_to_bool(raw: &str) -> Option<bool> {
     if let Some(value) = decode_qt_variant_value(raw)? {
         return Some(value.to_qt_bool()?);
     }
-    let value = decode_qt_string(raw)?;
-    Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
+    QtVariantValue::Utf16(decode_qt_text(raw)?).to_qt_bool()
 }
 
 fn qt_to_double(raw: &str) -> Option<f64> {
     if let Some(value) = decode_qt_variant_value(raw)? {
         return Some(value.to_qt_double()?);
     }
-    parse_qt_double(&decode_qt_string(raw)?)
+    QtVariantValue::Utf16(decode_qt_text(raw)?).to_qt_double()
 }
 
 #[derive(Debug)]
