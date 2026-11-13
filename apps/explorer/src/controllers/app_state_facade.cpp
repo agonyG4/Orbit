@@ -1492,7 +1492,7 @@ bool AppStateFacade::archiveWorkflowOccupied() const
 
 void AppStateFacade::startArchiveExtraction(const QString &path, const QString &folderName)
 {
-    if (archiveWorkflowOccupied() || m_archive == nullptr) {
+    if (m_archive == nullptr) {
         return;
     }
     m_archive->startArchiveExtraction(path, folderName);
@@ -1507,7 +1507,7 @@ void AppStateFacade::startArchiveExtractionTo(
     const QString &path,
     const QString &destination)
 {
-    if (archiveWorkflowOccupied() || m_archive == nullptr) {
+    if (m_archive == nullptr) {
         return;
     }
     m_archive->startArchiveExtractionTo(path, destination);
@@ -1517,7 +1517,7 @@ void AppStateFacade::startArchiveExtractionAuto(
     const QString &path,
     const QString &destination)
 {
-    if (archiveWorkflowOccupied() || m_archive == nullptr) {
+    if (m_archive == nullptr) {
         return;
     }
     m_archive->startArchiveExtractionAuto(path, destination);
@@ -1527,7 +1527,7 @@ void AppStateFacade::startArchiveExtractionHere(
     const QString &path,
     const QString &destination)
 {
-    if (archiveWorkflowOccupied() || m_archive == nullptr) {
+    if (m_archive == nullptr) {
         return;
     }
     m_archive->startArchiveExtractionHere(path, destination);
@@ -1572,7 +1572,7 @@ bool AppStateFacade::startArchiveCreation(
     const QString &format,
     const QString &profile)
 {
-    if (archiveWorkflowOccupied() || m_archive == nullptr) {
+    if (m_archive == nullptr) {
         return false;
     }
     return m_archive->startArchiveCreation(sources, archiveName, format, profile);
@@ -1590,7 +1590,7 @@ bool AppStateFacade::pathExists(const QString &path) const
 }
 void AppStateFacade::startFolderCompression(const QString &path, const QString &format)
 {
-    if (archiveWorkflowOccupied() || m_archive == nullptr) {
+    if (m_archive == nullptr) {
         return;
     }
     m_archive->startFolderCompression(path, format);

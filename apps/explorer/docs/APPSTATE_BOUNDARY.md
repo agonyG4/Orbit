@@ -62,9 +62,9 @@ The existing Rust worker continues to handle asynchronous filesystem work.
 ## Archive admission
 
 `ArchiveController` owns one archive workflow slot. The facade's
-`startArchiveExtraction()` and `startFolderCompression()` calls both enforce
-`archiveWorkflowOccupied()`, which includes a running operation, a pending
-password continuation, and a pending conflict continuation. Terminal results
+`startArchiveExtraction()` and `startFolderCompression()` calls delegate
+admission to the Rust archive state, whose occupied state includes a running
+operation, a pending password continuation, and a pending conflict continuation. Terminal results
 release the native slot before the terminal snapshot is published, so the
 presenter can continue displaying a terminal card without blocking the next
 archive submission.
