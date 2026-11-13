@@ -852,6 +852,10 @@ void SettingsServiceTest::decodesQtDateAndTimeVariantStreamsAndMergesOnSave()
         QVariant::fromValue(QDate(1582, 10, 15)),
         QVariant::fromValue(QDate(2000, 2, 29)),
         QVariant::fromValue(QDate(9999, 12, 31)),
+        QVariant::fromValue(QDate(10000, 1, 1)),
+        QVariant::fromValue(QDate(100000, 1, 1)),
+        QVariant::fromValue(QDate(-1, 1, 1)),
+        QVariant::fromValue(QDate(-4712, 1, 1)),
         QVariant::fromValue(QTime(0, 0, 0)),
         QVariant::fromValue(QTime(12, 34, 56)),
         QVariant::fromValue(QTime(23, 59, 59, 999)),
@@ -893,8 +897,6 @@ void SettingsServiceTest::decodesQtDateAndTimeVariantStreamsAndMergesOnSave()
     }
 
     const QList<QVariant> unsupportedValues{
-        QVariant::fromValue(QDate(10000, 1, 1)),
-        QVariant::fromValue(QDate(-1, 1, 1)),
         QVariant::fromValue(QDateTime()),
         QVariant::fromValue(QDateTime(QDate(2024, 2, 29), QTime(12, 34),
                                       QTimeZone::fromSecondsAheadOfUtc(3600))),
