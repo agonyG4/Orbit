@@ -1,17 +1,18 @@
 import QtQuick 2.15
 
-// File operation workflow state is projected by the native AppStateFacade.
+// File operation workflow state is exposed by the native controller.
 // QML retains the aggregate snapshot shape consumed by presentation.
 QtObject {
     id: ops
 
     property QtObject app
     readonly property var bridge: app ? app.nativeAppState : null
+    readonly property var fileOperationsController: bridge ? bridge.fileOperationsController : null
     signal fileOperationChanged(var snapshot)
     signal archiveOperationChanged(var snapshot)
 
     function currentFileOperationSnapshot() {
-        var source = bridge || ops
+        var source = ops
         return {
             running: source.fileOperationRunning,
             progress: source.fileOperationProgress,
@@ -55,9 +56,6 @@ QtObject {
 
     property Connections bridgeConnections: Connections {
         target: ops.bridge
-        function onFileOperationStateChanged() {
-            ops.fileOperationChanged(ops.currentFileOperationSnapshot())
-        }
         function onArchiveStateChanged() {
             var snapshot = ops.currentArchiveOperationSnapshot()
             if (snapshot.state === "success"
@@ -66,6 +64,12 @@ QtObject {
                 ops.archivePassword = ""
             }
             ops.archiveOperationChanged(snapshot)
+        }
+    }
+    property Connections fileOperationsConnections: Connections {
+        target: ops.fileOperationsController
+        function onOperationStateChanged() {
+            ops.fileOperationChanged(ops.currentFileOperationSnapshot())
         }
     }
     property var pendingDeleteTargets: []
@@ -103,18 +107,18 @@ QtObject {
     property string archiveConflictDestination: bridge ? bridge.archiveConflictDestination : ""
     property string archiveConflictName: bridge ? bridge.archiveConflictName : ""
     property bool archiveWorkflowOccupied: bridge ? bridge.archiveWorkflowOccupied : false
-    property bool fileOperationRunning: bridge ? bridge.fileOperationRunning : false
-    property real fileOperationProgress: bridge ? bridge.fileOperationProgress : 0
-    property int fileOperationPercent: bridge ? bridge.fileOperationPercent : 0
-    property string fileOperationFileName: bridge ? bridge.fileOperationFileName : ""
-    property string fileOperationStatus: bridge ? bridge.fileOperationStatus : ""
-    property string fileOperationError: bridge ? bridge.fileOperationError : ""
-    property string fileOperationDestination: bridge ? bridge.fileOperationDestination : ""
-    property int fileOperationDoneCount: bridge ? bridge.fileOperationDoneCount : 0
-    property int fileOperationTotalCount: bridge ? bridge.fileOperationTotalCount : 0
-    property string fileOperationMode: bridge ? bridge.fileOperationMode : ""
-    property string fileOperationState: bridge ? bridge.fileOperationState : ""
-    property var fileOperationItems: bridge ? bridge.fileOperationItems : []
+    property bool fileOperationRunning: fileOperationsController ? fileOperationsController.running : false
+    property real fileOperationProgress: fileOperationsController ? fileOperationsController.operationProgress : 0
+    property int fileOperationPercent: fileOperationsController ? fileOperationsController.operationPercent : 0
+    property string fileOperationFileName: fileOperationsController ? fileOperationsController.operationFileName : ""
+    property string fileOperationStatus: fileOperationsController ? fileOperationsController.operationStatus : ""
+    property string fileOperationError: fileOperationsController ? fileOperationsController.operationError : ""
+    property string fileOperationDestination: fileOperationsController ? fileOperationsController.operationDestination : ""
+    property int fileOperationDoneCount: fileOperationsController ? fileOperationsController.operationDoneCount : 0
+    property int fileOperationTotalCount: fileOperationsController ? fileOperationsController.operationTotalCount : 0
+    property string fileOperationMode: fileOperationsController ? fileOperationsController.operationMode : ""
+    property string fileOperationState: fileOperationsController ? fileOperationsController.operationState : ""
+    property var fileOperationItems: fileOperationsController ? fileOperationsController.operationItems : []
     property bool appImageInstallRunning: bridge ? bridge.appImageInstallRunning : false
     property bool wallpaperApplyRunning: bridge ? bridge.wallpaperApplyRunning : false
 

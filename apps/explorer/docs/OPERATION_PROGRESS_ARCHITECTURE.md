@@ -2,13 +2,12 @@
 
 Astrea Explorer publishes file and archive operation updates as aggregate
 state snapshots. `FileOperationsController` and `ArchiveController` own their
-respective native state; `AppStateFacade` remains the stable QML projection
-and forwards `fileOperationStateChanged()` or `archiveStateChanged()` after
-the corresponding aggregate state has been updated.
+respective native state. `AppStateFacade` exposes the file operations
+controller and forwards `archiveStateChanged()` after archive state is updated.
 
 `FileOperationsState.qml` is the public Explorer boundary. It listens directly
-to the native facade's `fileOperationStateChanged()` and
-`archiveStateChanged()` signals, synthesizes the aggregate snapshots, and
+to the file operations controller's `operationStateChanged()` and the native
+facade's `archiveStateChanged()` signals, synthesizes the aggregate snapshots, and
 emits `fileOperationChanged(snapshot)` and
 `archiveOperationChanged(snapshot)` for presentation. Its current snapshot
 functions provide initial presenter synchronisation.

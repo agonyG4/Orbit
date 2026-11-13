@@ -146,18 +146,7 @@ class AppStateFacade final : public QObject
     Q_PROPERTY(QStringList dialogFilePatterns READ dialogFilePatterns WRITE setDialogFilePatterns NOTIFY dialogStateChanged)
     Q_PROPERTY(QStringList clipboardFiles READ clipboardFiles NOTIFY clipboardStateChanged)
     Q_PROPERTY(QString clipboardMode READ clipboardMode NOTIFY clipboardStateChanged)
-    Q_PROPERTY(bool fileOperationRunning READ fileOperationRunning NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(double fileOperationProgress READ fileOperationProgress NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(int fileOperationPercent READ fileOperationPercent NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(QString fileOperationFileName READ fileOperationFileName NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(QString fileOperationStatus READ fileOperationStatus NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(QString fileOperationError READ fileOperationError NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(QString fileOperationDestination READ fileOperationDestination NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(int fileOperationDoneCount READ fileOperationDoneCount NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(int fileOperationTotalCount READ fileOperationTotalCount NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(QString fileOperationMode READ fileOperationMode NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(QString fileOperationState READ fileOperationState NOTIFY fileOperationStateChanged)
-    Q_PROPERTY(QVariantList fileOperationItems READ fileOperationItems NOTIFY fileOperationStateChanged)
+    Q_PROPERTY(QObject *fileOperationsController READ fileOperationsController CONSTANT)
     Q_PROPERTY(bool pasteConflictVisible READ pasteConflictVisible NOTIFY pasteConflictStateChanged)
     Q_PROPERTY(QVariantList pasteConflictItems READ pasteConflictItems NOTIFY pasteConflictStateChanged)
     Q_PROPERTY(QString pendingPasteRename READ pendingPasteRename WRITE setPendingPasteRename NOTIFY pasteConflictStateChanged)
@@ -279,18 +268,7 @@ public:
     QStringList dialogFilePatterns() const;
     QStringList clipboardFiles() const;
     QString clipboardMode() const;
-    bool fileOperationRunning() const;
-    double fileOperationProgress() const;
-    int fileOperationPercent() const;
-    QString fileOperationFileName() const;
-    QString fileOperationStatus() const;
-    QString fileOperationError() const;
-    QString fileOperationDestination() const;
-    int fileOperationDoneCount() const;
-    int fileOperationTotalCount() const;
-    QString fileOperationMode() const;
-    QString fileOperationState() const;
-    QVariantList fileOperationItems() const;
+    QObject *fileOperationsController() const;
     bool pasteConflictVisible() const;
     QVariantList pasteConflictItems() const;
     QString pendingPasteRename() const;
@@ -583,7 +561,6 @@ signals:
     void dialogStateChanged();
     void contextMenuOpening(const QString &owner);
     void clipboardStateChanged();
-    void fileOperationStateChanged();
     void pasteConflictStateChanged();
     void deviceStateChanged();
     void archiveStateChanged();

@@ -300,11 +300,6 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
             &AppStateFacade::clipboardStateChanged);
         connect(
             m_fileOperations,
-            &FileOperationsController::operationStateChanged,
-            this,
-            &AppStateFacade::fileOperationStateChanged);
-        connect(
-            m_fileOperations,
             &FileOperationsController::pasteConflictChanged,
             this,
             &AppStateFacade::pasteConflictStateChanged);
@@ -884,64 +879,9 @@ QString AppStateFacade::clipboardMode() const
         : m_fileOperations->clipboardMode();
 }
 
-bool AppStateFacade::fileOperationRunning() const
+QObject *AppStateFacade::fileOperationsController() const
 {
-    return m_fileOperations != nullptr && m_fileOperations->running();
-}
-
-double AppStateFacade::fileOperationProgress() const
-{
-    return m_fileOperations == nullptr ? 0.0 : m_fileOperations->operationProgress();
-}
-
-int AppStateFacade::fileOperationPercent() const
-{
-    return m_fileOperations == nullptr ? 0 : m_fileOperations->operationPercent();
-}
-
-QString AppStateFacade::fileOperationFileName() const
-{
-    return m_fileOperations == nullptr ? QString() : m_fileOperations->operationFileName();
-}
-
-QString AppStateFacade::fileOperationStatus() const
-{
-    return m_fileOperations == nullptr ? QString() : m_fileOperations->operationStatus();
-}
-
-QString AppStateFacade::fileOperationError() const
-{
-    return m_fileOperations == nullptr ? QString() : m_fileOperations->operationError();
-}
-
-QString AppStateFacade::fileOperationDestination() const
-{
-    return m_fileOperations == nullptr ? QString() : m_fileOperations->operationDestination();
-}
-
-int AppStateFacade::fileOperationDoneCount() const
-{
-    return m_fileOperations == nullptr ? 0 : m_fileOperations->operationDoneCount();
-}
-
-int AppStateFacade::fileOperationTotalCount() const
-{
-    return m_fileOperations == nullptr ? 0 : m_fileOperations->operationTotalCount();
-}
-
-QString AppStateFacade::fileOperationMode() const
-{
-    return m_fileOperations == nullptr ? QString() : m_fileOperations->operationMode();
-}
-
-QString AppStateFacade::fileOperationState() const
-{
-    return m_fileOperations == nullptr ? QString() : m_fileOperations->operationState();
-}
-
-QVariantList AppStateFacade::fileOperationItems() const
-{
-    return m_fileOperations == nullptr ? QVariantList() : m_fileOperations->operationItems();
+    return m_fileOperations;
 }
 
 bool AppStateFacade::pasteConflictVisible() const

@@ -501,6 +501,7 @@ void AppStateCompatibilityTest::appStatePublishesAggregateOperationSnapshots()
     dependencies.model = &model;
     dependencies.fileOperations = &operations;
     AppStateFacade facade(dependencies);
+    QCOMPARE(facade.property("fileOperationsController").value<QObject *>(), &operations);
 
     qmlRegisterSingletonInstance<AppStateFacade>(
         "Astrea.Explorer.Native",

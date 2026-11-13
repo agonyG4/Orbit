@@ -38,10 +38,11 @@ The native facade owns the following state and operations:
 
 `FileOperationsState.qml`, `PreviewState.qml`, and
 `DeviceNetworkState.qml` remain QML presentation state objects. They bridge
-directly to `AppState.nativeAppState`; they do not select or emulate another
-runtime. `FileOperationsState` also synthesizes the aggregate operation
-snapshots consumed by `OperationProgressPresenter.qml` from the native
-`fileOperationStateChanged()` and `archiveStateChanged()` signals.
+to `AppState.nativeAppState`; they do not select or emulate another runtime.
+`FileOperationsState` reads the exposed file operations controller and
+synthesizes the aggregate operation snapshots consumed by
+`OperationProgressPresenter.qml` from the controller's
+`operationStateChanged()` and the facade's `archiveStateChanged()` signals.
 
 ## Rust selection boundary
 
