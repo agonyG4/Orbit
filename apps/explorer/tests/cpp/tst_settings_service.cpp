@@ -160,6 +160,7 @@ private slots:
     void decodesQtDateAndTimeVariantStreamsAndMergesOnSave();
     void fallsBackForQtDateTimeLocalWallTimesThatMayNormalize();
     void decodesQtStringListVariantStreamsAndMergesOnSave();
+    void decodesQtStringVariantUtf16WithoutLoss();
     void decodesSignedAndUnsignedQtVariantStreamsAndMergesOnSave();
     void decodesQtByteArrayVariantStreamsAndMergesOnSave();
     void fallsBackForMalformedQtIntegerVariantPayloads();
@@ -1232,13 +1233,39 @@ void SettingsServiceTest::fallsBackForMalformedQtIntegerVariantPayloads()
     }
 }
 
+void SettingsServiceTest::decodesQtStringVariantUtf16WithoutLoss()
+{
+    QTemporaryDir directory;
+    const QList<QString> values{
+        QString::fromUtf8("embedded\0nul", 12), QString(QChar(0xd800)),
+        QString(QChar(0xdc00)), QStringLiteral("false") + QChar(0),
+        QStringLiteral("12") + QChar(0) + QStringLiteral("3")};
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("utf16-variant-%1.conf").arg(index));
+        const auto encoded = qtVariantIniValue(QVariant(values[index]));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[Explorer]\ncurrentPath=" + encoded + "\nshowPreview=" + encoded
+                   + "\nzoomLevel=" + encoded + '\n');
+        file.close();
+        QVERIFY(explorer_settings_ini_compatible(path.toUtf8().constData()));
+        QSettings reference(path, QSettings::IniFormat);
+        const auto loaded = SettingsService(path).load();
+        QCOMPARE(loaded.currentPath, reference.value(QStringLiteral("Explorer/currentPath")).toString());
+        QCOMPARE(loaded.showPreview, reference.value(QStringLiteral("Explorer/showPreview")).toBool());
+        QCOMPARE(loaded.zoomLevel, reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble());
+        QVERIFY(SettingsService(path).save(loaded));
+        QSettings persisted(path, QSettings::IniFormat);
+        QCOMPARE(persisted.value(QStringLiteral("Explorer/currentPath")).toString(), loaded.currentPath);
+    }
+}
+
 void SettingsServiceTest::fallsBackForUnverifiedQtVariantPayloads()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QList<QVariant> unsupportedValues{
-        QVariant(QString::fromUtf8("embedded\0nul", 12)),
-        QVariant(QString(QChar(0xd800))), QVariant(-0.0), QVariant(1.25),
+        QVariant(-0.0), QVariant(1.25),
         QVariant(1.2345678), QVariant(1e-5), QVariant(1e6),
     };
     for (qsizetype index = 0; index < unsupportedValues.size(); ++index) {
@@ -1273,7 +1300,7 @@ void SettingsServiceTest::comparesQtVariantEscapingAcrossPrintablePayloads()
         QSettings reference(path, QSettings::IniFormat);
         const QString expected = reference.value(QStringLiteral("Explorer/currentPath")).toString();
         const bool compatible = explorer_settings_ini_compatible(path.toUtf8().constData());
-        QCOMPARE(compatible, code != 0);
+        QVERIFY(compatible);
         const ExplorerSettings actual = SettingsService(path).load();
         QCOMPARE(actual.currentPath, expected);
         if (compatible) {

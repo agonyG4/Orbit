@@ -216,7 +216,7 @@ pub unsafe extern "C" fn explorer_settings_load_ini(path: *const c_char) -> *mut
         let state = read_settings(|key, kind| {
             let raw = values.get(key)?;
             match kind {
-                0 => decode_qt_string(raw).map(|v| StoredValue::Text(v.encode_utf16().collect())),
+                0 => decode_qt_text(raw).map(StoredValue::Text),
                 1 => qt_to_bool(raw).map(StoredValue::Bool),
                 2 => qt_to_double(raw).map(StoredValue::Number),
                 _ => None,
@@ -415,7 +415,7 @@ fn parse_explorer_values(text: &str) -> std::collections::HashMap<String, String
 
 fn explorer_value_supported(key: &str, raw: &str) -> bool {
     if TEXT_KEYS.contains(&key) {
-        decode_qt_string(raw).is_some()
+        decode_qt_text(raw).is_some()
     } else if BOOL_KEYS.iter().any(|(name, _)| *name == key) {
         qt_to_bool(raw).is_some()
     } else if key == "zoomLevel" {
@@ -478,6 +478,13 @@ fn parse_qt_unicode_unit(bytes: &[u8]) -> Option<u16> {
         unit = (unit << 4) | u16::from(hex_digit(*byte)?);
     }
     Some(unit)
+}
+
+fn decode_qt_text(raw: &str) -> Option<Vec<u16>> {
+    if let Some(value) = decode_qt_variant_value(raw)? {
+        return value.to_qt_text();
+    }
+    decode_qt_string(raw).map(|value| value.encode_utf16().collect())
 }
 
 fn decode_qt_string(raw: &str) -> Option<String> {
@@ -736,7 +743,7 @@ enum QtVariantValue {
     Bool(bool),
     Signed(i64),
     Unsigned(u64),
-    String(String),
+    Utf16(Vec<u16>),
     StringList(Option<String>),
     ByteArray(String),
     Double(f64),
@@ -746,13 +753,20 @@ enum QtVariantValue {
 }
 
 impl QtVariantValue {
+    fn to_qt_text(&self) -> Option<Vec<u16>> {
+        match self {
+            Self::Utf16(value) => Some(value.clone()),
+            _ => Some(self.to_qt_string()?.encode_utf16().collect()),
+        }
+    }
+
     fn to_qt_string(&self) -> Option<String> {
         Some(match self {
             Self::Empty => String::new(),
             Self::Bool(value) => value.to_string(),
             Self::Signed(value) => value.to_string(),
             Self::Unsigned(value) => value.to_string(),
-            Self::String(value) => value.clone(),
+            Self::Utf16(value) => String::from_utf16(value).ok()?,
             Self::StringList(single) => single.clone().unwrap_or_default(),
             Self::ByteArray(value) => value.clone(),
             Self::Double(value) => qt_compatible_double_string(*value)?,
@@ -766,9 +780,20 @@ impl QtVariantValue {
             Self::Bool(value) => Some(*value),
             Self::Signed(value) => Some(*value != 0),
             Self::Unsigned(value) => Some(*value != 0),
-            Self::String(value) => {
-                Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
-            }
+            Self::Utf16(value) => Some(
+                !value.is_empty()
+                    && value.as_slice() != [u16::from(b'0')]
+                    && !value
+                        .iter()
+                        .map(|&unit| {
+                            if (65..=90).contains(&unit) {
+                                unit + 32
+                            } else {
+                                unit
+                            }
+                        })
+                        .eq("false".encode_utf16()),
+            ),
             Self::StringList(_) => Some(false),
             Self::ByteArray(value) => {
                 Some(!value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false"))
@@ -784,7 +809,11 @@ impl QtVariantValue {
             Self::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
             Self::Signed(value) => Some(*value as f64),
             Self::Unsigned(value) => Some(*value as f64),
-            Self::String(value) => parse_qt_double(value),
+            Self::Utf16(value) => match String::from_utf16(value) {
+                Ok(value) if value.contains('\0') => Some(0.0),
+                Ok(value) => parse_qt_double(&value),
+                Err(_) => Some(0.0),
+            },
             Self::StringList(_) => Some(0.0),
             Self::ByteArray(value) => parse_qt_double(value),
             Self::Double(value) => Some(*value),
@@ -854,10 +883,7 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
                 .chunks_exact(2)
                 .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
                 .collect::<Vec<_>>();
-            if units.contains(&0) {
-                return None;
-            }
-            Some(QtVariantValue::String(String::from_utf16(&units).ok()?))
+            Some(QtVariantValue::Utf16(units))
         }
         11 if payload.len() >= 4 => {
             // QDataStream writes QStringList as a count followed by that many
