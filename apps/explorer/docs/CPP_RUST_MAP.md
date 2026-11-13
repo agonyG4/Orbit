@@ -116,6 +116,21 @@ que todo branch nele seja inevitavelmente Qt.
 
 ## Limites da avaliação
 
+### Revisão complementar de 13 de novembro de 2026
+
+- **Operações de arquivo:** o QML lê o estado do controller diretamente;
+  a fachada deixou de repetir 12 propriedades de progresso. O contrato de
+  apresentação continua em `AppState.qml`.
+- **MIME:** a consulta, a validação e a atualização das associações usam o
+  core; `QLockFile` mantém a coordenação Qt para a escrita. O teste
+  `mime_apps_service` cobre a recusa enquanto outro escritor mantém o lock.
+- **Navegação:** a revisão do fluxo de resultados encontrou projeção no modelo
+  Qt e verificações de geração após sinais que podem causar reentrada; o teste
+  `navigation_controller` passou. Essa revisão não cobre todo o controller.
+- **Transportes e traduções:** os trechos Qt remanescentes observados cuidam
+  respectivamente de processos/sinais e de compatibilidade com a comparação,
+  ordenação e decodificação Qt. Não foi demonstrado benefício em substituí-los.
+
 ### Revisão complementar de 12 de novembro de 2026
 
 - **Transportes:** a captura aplica em `QByteArray` a decisão de limite do
