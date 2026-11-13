@@ -529,7 +529,11 @@ fn decode_qt_ini_text(raw: &str) -> Option<Vec<u16>> {
         .strip_prefix("@ByteArray(")
         .and_then(|value| value.strip_suffix(')'))
     {
-        return decode_qt_byte_array(value).map(|value| value.encode_utf16().collect());
+        return decode_qt_byte_array(value).map(|value| {
+            crate::i18n::decode_utf8_catalog_name(&value)
+                .encode_utf16()
+                .collect()
+        });
     }
     let mut quoted = false;
     let mut escaped = false;
@@ -648,10 +652,9 @@ fn decode_qt_ini_text(raw: &str) -> Option<Vec<u16>> {
     Some(out)
 }
 
-/// Decode the QSettings escaped byte representation, then apply QByteArray's
-/// UTF-8-to-QString conversion. Invalid UTF-8 and embedded NULs stay on the
-/// QSettings path because their downstream conversions are not proven here.
-fn decode_qt_byte_array(raw: &str) -> Option<String> {
+/// Decode the QSettings escaped representation without losing the raw bytes
+/// needed for QByteArray's boolean and numeric conversions.
+fn decode_qt_byte_array(raw: &str) -> Option<Vec<u8>> {
     if raw.contains([';', ',']) {
         return None;
     }
@@ -699,7 +702,7 @@ fn decode_qt_byte_array(raw: &str) -> Option<String> {
                     i += 1;
                 }
                 if i > start {
-                    decoded.push(value as u8);
+                    decoded.push(u8::try_from(value).unwrap_or(b'?'));
                 }
             }
             b'0'..=b'7' => {
@@ -710,16 +713,13 @@ fn decode_qt_byte_array(raw: &str) -> Option<String> {
                         .wrapping_add(u16::from(bytes[i] - b'0'));
                     i += 1;
                 }
-                decoded.push(value as u8);
+                decoded.push(u8::try_from(value).unwrap_or(b'?'));
             }
             other if other.is_ascii() => {}
             _ => return None,
         }
     }
-    if decoded.contains(&0) {
-        return None;
-    }
-    String::from_utf8(decoded).ok()
+    Some(decoded)
 }
 
 fn qt_list_has_separator(value: &str) -> bool {
@@ -743,12 +743,26 @@ fn qt_to_bool(raw: &str) -> Option<bool> {
     if let Some(value) = decode_qt_variant_value(raw)? {
         return Some(value.to_qt_bool()?);
     }
+    if let Some(value) = raw
+        .trim()
+        .strip_prefix("@ByteArray(")
+        .and_then(|v| v.strip_suffix(')'))
+    {
+        return QtVariantValue::ByteArray(decode_qt_byte_array(value)?).to_qt_bool();
+    }
     QtVariantValue::Utf16(decode_qt_text(raw)?).to_qt_bool()
 }
 
 fn qt_to_double(raw: &str) -> Option<f64> {
     if let Some(value) = decode_qt_variant_value(raw)? {
         return Some(value.to_qt_double()?);
+    }
+    if let Some(value) = raw
+        .trim()
+        .strip_prefix("@ByteArray(")
+        .and_then(|v| v.strip_suffix(')'))
+    {
+        return QtVariantValue::ByteArray(decode_qt_byte_array(value)?).to_qt_double();
     }
     QtVariantValue::Utf16(decode_qt_text(raw)?).to_qt_double()
 }
