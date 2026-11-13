@@ -1,0 +1,19 @@
+[package]
+name = "astrea-file-icons"
+version = "0.1.0"
+edition = "2024"
+description = "Extract the embedded icon of Windows executables and AppImages without running them"
+
+[lib]
+name = "astrea_file_icons"
+path = "src/lib.rs"
+
+[[bin]]
+name = "astrea-file-icon"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1.1"
+lzma-rs = "0.3"
+png = "0.18"
+ruzstd = "0.8"

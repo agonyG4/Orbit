@@ -91,6 +91,11 @@ impl ThumbnailGenerator for ProcessThumbnailGenerator {
                     .arg(output)
                     .status()
             }
+            Some("app-icon") => {
+                // Read as data: an executable's icon is never obtained by running it.
+                return astrea_file_icons::write_icon_png(input, target, output)
+                    .map_err(|error| format!("extract application icon: {error}"));
+            }
             _ => return Err("unsupported thumbnail input".to_string()),
         }
         .map_err(|error| format!("start thumbnail generator: {error}"))?;
@@ -638,6 +643,8 @@ fn mime_for_path(path: &Path) -> Option<&'static str> {
         "avi" => Some("video/x-msvideo"),
         "mov" => Some("video/quicktime"),
         "webm" => Some("video/webm"),
+        "exe" => Some("application/x-ms-dos-executable"),
+        "appimage" => Some("application/vnd.appimage"),
         _ => None,
     }
 }
@@ -651,6 +658,7 @@ fn file_media_type(path: &Path) -> Option<&'static str> {
         "mp4" | "mkv" | "avi" | "mov" | "webm" | "flv" | "wmv" | "m4v" | "ts" | "3gp" | "ogv"
         | "rm" | "rmvb" | "vob" | "divx" | "f4v" | "m2ts" | "mts" | "mpg" | "mpeg" | "asf"
         | "m2v" | "h264" | "h265" | "hevc" => Some("video"),
+        "exe" | "appimage" => Some("app-icon"),
         _ => None,
     }
 }

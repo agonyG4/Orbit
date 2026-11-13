@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+astrea-file-icons = { path = "../../../services/file-icons" }
 gio = "0.21"
 libc = "0.2"
 md5 = "0.7"

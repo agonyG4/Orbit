@@ -5,4 +5,5 @@ members = [
     "apps/explorer/backend",
     "services/launch",
     "services/filechooser-portal",
+    "services/file-icons",
 ]

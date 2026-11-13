@@ -10,6 +10,7 @@ set(ASTREA_EXPLORER_BACKEND_ROOT "${CMAKE_SOURCE_DIR}/apps/explorer/backend")
 set(ASTREA_EXPLORER_CORE_ROOT "${CMAKE_SOURCE_DIR}/apps/explorer/core")
 set(ASTREA_EXPLORER_PORTAL_ROOT "${CMAKE_SOURCE_DIR}/services/filechooser-portal")
 set(ASTREA_EXPLORER_LAUNCH_ROOT "${CMAKE_SOURCE_DIR}/services/launch")
+set(ASTREA_FILE_ICONS_ROOT "${CMAKE_SOURCE_DIR}/services/file-icons")
 set(ASTREA_EXPLORER_SESSION_SCRIPT "${CMAKE_SOURCE_DIR}/services/session/astrea-services.sh")
 
 if (CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
@@ -25,6 +26,8 @@ set(ASTREA_EXPLORER_PORTAL_ARTIFACT
     "${ASTREA_RUST_TARGET_DIR}/${ASTREA_RUST_PROFILE_DIR}/astrea-filechooser-portal")
 set(ASTREA_EXPLORER_LAUNCH_ARTIFACT
     "${ASTREA_RUST_TARGET_DIR}/${ASTREA_RUST_PROFILE_DIR}/astrea-launch")
+set(ASTREA_FILE_ICON_ARTIFACT
+    "${ASTREA_RUST_TARGET_DIR}/${ASTREA_RUST_PROFILE_DIR}/astrea-file-icon")
 set(ASTREA_EXPLORER_CORE_ARTIFACT
     "${ASTREA_RUST_TARGET_DIR}/${ASTREA_RUST_PROFILE_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}explorer_core${CMAKE_STATIC_LIBRARY_SUFFIX}")
 
@@ -47,6 +50,12 @@ orbit_add_rust_package(
     ARTIFACT "${ASTREA_EXPLORER_LAUNCH_ARTIFACT}")
 
 orbit_add_rust_package(
+    TARGET astrea_file_icon
+    PACKAGE astrea-file-icons
+    MANIFEST_DIR "${ASTREA_FILE_ICONS_ROOT}"
+    ARTIFACT "${ASTREA_FILE_ICON_ARTIFACT}")
+
+orbit_add_rust_package(
     TARGET astrea_explorer_core
     PACKAGE explorer_core
     MANIFEST_DIR "${ASTREA_EXPLORER_CORE_ROOT}"
@@ -65,6 +74,7 @@ add_custom_target(astrea_explorer_rust_components
         astrea_explorer_backend
         astrea_explorer_portal
         astrea_explorer_launch
+        astrea_file_icon
         astrea_explorer_core)
 
 file(GLOB_RECURSE ASTREA_EXPLORER_RUNTIME_SOURCES CONFIGURE_DEPENDS
@@ -995,6 +1005,10 @@ install(PROGRAMS "${ASTREA_EXPLORER_PORTAL_ARTIFACT}"
 install(PROGRAMS "${ASTREA_EXPLORER_LAUNCH_ARTIFACT}"
     DESTINATION "${ASTREA_INSTALL_RUNTIME_ROOT}/bin"
     RENAME astrea-launch)
+install(PROGRAMS "${ASTREA_FILE_ICON_ARTIFACT}"
+    DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${ASTREA_FILE_ICONS_ROOT}/astrea-file-icon.thumbnailer"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/thumbnailers")
 install(PROGRAMS
     "${ASTREA_EXPLORER_SESSION_SCRIPT}"
     DESTINATION "${ASTREA_INSTALL_RUNTIME_ROOT}/System/services")

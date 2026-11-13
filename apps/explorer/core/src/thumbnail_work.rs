@@ -509,7 +509,7 @@ pub unsafe extern "C" fn explorer_thumbnail_supported(
     let allowed = if filesystem {
         "ext4 ext3 ext2 btrfs xfs zfs f2fs bcachefs tmpfs overlay ntfs ntfs3 vfat exfat"
     } else {
-        "jpg jpeg png gif bmp webp svg avif heic heif tiff tif tga ico psd jxl exr dds ppm pbm pgm pdf mp4 mkv avi mov webm flv wmv m4v ts 3gp ogv rm rmvb vob divx f4v m2ts mts mpg mpeg asf m2v h264 h265 hevc"
+        "jpg jpeg png gif bmp webp svg avif heic heif tiff tif tga ico psd jxl exr dds ppm pbm pgm pdf mp4 mkv avi mov webm flv wmv m4v ts 3gp ogv rm rmvb vob divx f4v m2ts mts mpg mpeg asf m2v h264 h265 hevc exe appimage"
     };
     allowed
         .split_ascii_whitespace()

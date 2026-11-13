@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=astrea-file-icon
+Exec=astrea-file-icon -s %s %u %o
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-msdos-program;application/x-dosexec;application/vnd.microsoft.portable-executable;application/x-appimage;application/vnd.appimage;
