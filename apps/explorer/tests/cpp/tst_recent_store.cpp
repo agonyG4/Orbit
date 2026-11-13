@@ -153,6 +153,10 @@ void RecentStoreTest::loadRetainsDiscoveredCatalogAfterServiceIsDestroyed()
     QCOMPARE(store.records().size(), 1);
     QCOMPARE(store.records().first().entry.fileName, QStringLiteral("Original Editor"));
     QCOMPARE(store.records().first().entry.fileIconName, QStringLiteral("editor-icon"));
+    QSignalSpy loadReady(&store, &RecentStore::loadReady);
+    store.load();
+    dispatch.run(1);
+    QCOMPARE(loadReady.count(), 1);
 }
 
 void RecentStoreTest::accessFallbackMatchesQtFilesystemFacts()

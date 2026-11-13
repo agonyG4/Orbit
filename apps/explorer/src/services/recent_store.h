@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QMetaType>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QVector>
 
@@ -103,7 +104,7 @@ private:
 
     RecentSourcePaths m_paths;
     Dispatch m_dispatch;
-    Services::DesktopApplicationCatalog *m_catalog = nullptr;
+    QPointer<Services::DesktopApplicationCatalog> m_catalog;
     QVector<RecentRecord> m_records;
     QVector<RecentRecord> m_loadOverlay;
     std::unique_ptr<ExplorerRecentState, decltype(&explorer_recent_state_free)> m_core;
