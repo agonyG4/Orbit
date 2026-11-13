@@ -11,6 +11,7 @@ target_compile_definitions(tst_native_bootstrap PRIVATE
     ASTREA_EXPLORER_BIN="${ASTREA_EXPLORER_BIN}"
     ASTREA_EXPLORER_RUNTIME_ROOT="${ASTREA_EXPLORER_RUNTIME_ROOT}"
 )
+add_dependencies(tst_native_bootstrap astrea-explorer)
 
 add_test(NAME native_bootstrap COMMAND tst_native_bootstrap)
 
@@ -27,6 +28,7 @@ target_compile_definitions(tst_real_main_qml PRIVATE
     ASTREA_EXPLORER_BIN="${ASTREA_EXPLORER_BIN}"
     ASTREA_EXPLORER_RUNTIME_ROOT="${ASTREA_EXPLORER_RUNTIME_ROOT}"
 )
+add_dependencies(tst_real_main_qml astrea-explorer)
 
 add_test(NAME real_main_qml COMMAND tst_real_main_qml)
 
