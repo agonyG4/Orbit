@@ -73,6 +73,7 @@ private slots:
     void projectsArchiveCompletionThroughFilesystemActionFinished();
     void resetsArchivePresentationStateAcrossOperations();
     void retainsSelectionWhenDeleteFails();
+    void removesOnlyCompletedTrashItemsFromSelection();
     void normalizesNetworkAddressBeforeDispatch();
     void routesOnlyCurrentNetworkCompletions();
     void permanentDeletePreservesPositionalTrashMetadata();
@@ -1490,6 +1491,30 @@ void AppStateFacadeTest::retainsSelectionWhenDeleteFails()
     result.ok = true;
     fixture.client.completeUtility(2, result);
     QTRY_VERIFY(fixture.selection.selectedPaths().isEmpty());
+}
+
+void AppStateFacadeTest::removesOnlyCompletedTrashItemsFromSelection()
+{
+    FacadeFixture fixture;
+    QVERIFY(fixture.model.applyEntries({
+        facadeSelectionEntry(QStringLiteral("a"), QStringLiteral("/fixture/a")),
+        facadeSelectionEntry(QStringLiteral("b"), QStringLiteral("/fixture/b"))}, 1));
+    fixture.selection.selectAll();
+    FilesystemService filesystem(&fixture.client);
+    AppStateFacade facade(facadeDependencies(
+        fixture, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &filesystem));
+    facade.deleteSelected();
+    UtilityResult result;
+    result.requestId = 1;
+    result.operation = QStringLiteral("trash");
+    result.ok = false;
+    result.data.insert(QStringLiteral("items"), QJsonArray{
+        QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/a")},
+                    {QStringLiteral("status"), QStringLiteral("trashed")}},
+        QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/b")},
+                    {QStringLiteral("status"), QStringLiteral("failed")}}});
+    fixture.client.completeUtility(1, result);
+    QTRY_COMPARE(fixture.selection.selectedPaths(), QStringList({QStringLiteral("/fixture/b")}));
 }
 
 void AppStateFacadeTest::permanentDeletePreservesPositionalTrashMetadata()

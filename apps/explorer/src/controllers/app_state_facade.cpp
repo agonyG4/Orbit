@@ -21,6 +21,7 @@
 #include <cstring>
 #include <limits>
 #include <utility>
+#include <vector>
 
 #include "controllers/archive_controller.h"
 #include "controllers/device_controller.h"
@@ -373,19 +374,27 @@ AppStateFacade::AppStateFacade(AppStateFacadeDependencies dependencies, QObject 
                     if (effect == EXPLORER_TRASH_REFRESH_SELECTION) {
                         QStringList completedPaths;
                         const QJsonArray items = result.data.value(QStringLiteral("items")).toArray();
+                        QStringList paths, statuses;
+                        paths.reserve(items.size());
+                        statuses.reserve(items.size());
                         for (const QJsonValue &value : items) {
                             const QJsonObject item = value.toObject();
-                            const auto status = item.value(QStringLiteral("status")).toString().toUtf8();
-                            if (!explorer_facade_trash_item_completed(
-                                    reinterpret_cast<const uint8_t *>(status.constData()), size_t(status.size()))) {
-                                continue;
-                            }
-                            const QString path = item.value(QStringLiteral("path")).toString();
-                            if (!path.isEmpty()) {
-                                completedPaths.append(path);
-                            }
+                            statuses.append(item.value(QStringLiteral("status")).toString());
+                            paths.append(item.value(QStringLiteral("path")).toString());
                         }
-                        if (completedPaths.isEmpty() && result.ok) {
+                        std::vector<ExplorerFacadeTrashItem> entries;
+                        entries.reserve(size_t(paths.size()));
+                        for (qsizetype index = 0; index < paths.size(); ++index)
+                            entries.push_back({nativeString(statuses.at(index)), nativeString(paths.at(index))});
+                        std::vector<size_t> selected(entries.size());
+                        bool clear = false;
+                        const auto count = explorer_facade_trash_selection(
+                            entries.data(), entries.size(), result.ok, selected.data(), &clear);
+                        if (count == std::numeric_limits<size_t>::max())
+                            qFatal("Invalid trash completion input");
+                        for (size_t index = 0; index < count; ++index)
+                            completedPaths.append(paths.at(qsizetype(selected[index])));
+                        if (clear) {
                             m_selection->clearSelection();
                         } else {
                             m_selection->removePaths(completedPaths);

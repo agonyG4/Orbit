@@ -92,6 +92,13 @@ bool explorer_facade_is_trash(ExplorerDirectoryKey path, ExplorerDirectoryKey fi
 bool explorer_facade_is_virtual_trash(ExplorerDirectoryKey path);
 uint8_t explorer_facade_trash_completion(const uint8_t *data, size_t len);
 bool explorer_facade_trash_item_completed(const uint8_t *data, size_t len);
+typedef struct ExplorerFacadeTrashItem {
+    ExplorerDirectoryKey status;
+    ExplorerDirectoryKey path;
+} ExplorerFacadeTrashItem;
+/* Writes indices of completed nonempty paths; returns SIZE_MAX on invalid input. */
+size_t explorer_facade_trash_selection(const ExplorerFacadeTrashItem *items, size_t count,
+                                       bool ok, size_t *indices, bool *clear_selection);
 uint8_t explorer_facade_trash_action(bool in_trash, bool restore, bool has_selection);
 bool explorer_facade_trash_has_metadata(const ExplorerDirectoryKey *paths, size_t count);
 bool explorer_facade_record_recent(bool has_path, bool recent, bool trash, bool dialog);

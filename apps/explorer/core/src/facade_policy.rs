@@ -617,6 +617,56 @@ fn completed_item(status: &[u8]) -> bool {
 }
 
 #[repr(C)]
+pub struct TrashItem {
+    status: ExplorerDirectoryKey,
+    path: ExplorerDirectoryKey,
+}
+
+/// # Safety
+/// Descriptors and strings must be readable; indices must hold count entries, and
+/// clear_selection must be writable. All output ranges must be separate from input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn explorer_facade_trash_selection(
+    items: *const TrashItem,
+    count: usize,
+    ok: bool,
+    indices: *mut usize,
+    clear_selection: *mut bool,
+) -> usize {
+    if clear_selection.is_null()
+        || count > isize::MAX as usize / size_of::<TrashItem>()
+        || count > isize::MAX as usize / size_of::<usize>()
+        || (count != 0 && (items.is_null() || indices.is_null()))
+    {
+        return usize::MAX;
+    }
+    let items = if count == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(items, count) }
+    };
+    let mut selected = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let (Ok(status), Ok(path)) = (unsafe { item.status.units() }, unsafe { item.path.units() })
+        else {
+            return usize::MAX;
+        };
+        if !path.is_empty()
+            && ["trashed", "restored", "deleted"]
+                .iter()
+                .any(|s| s.encode_utf16().eq(status.iter().copied()))
+        {
+            selected.push(index);
+        }
+    }
+    for (i, index) in selected.iter().enumerate() {
+        unsafe { indices.add(i).write(*index) };
+    }
+    unsafe { clear_selection.write(ok && selected.is_empty()) };
+    selected.len()
+}
+
+#[repr(C)]
 pub struct MetricsView {
     id: u64,
     running: bool,
@@ -939,5 +989,59 @@ mod tests {
         assert!(completed_item(b"restored"));
         assert!(completed_item(b"deleted"));
         assert!(!completed_item(b"failed"));
+    }
+
+    #[test]
+    fn trash_selection_preserves_completed_paths_and_empty_success_behavior() {
+        let statuses: Vec<_> = ["trashed", "failed", "deleted", "restored", "trashed"]
+            .iter()
+            .map(|s| u16s(s))
+            .collect();
+        let paths: Vec<_> = ["/a", "/b", "", "/c", "/a"]
+            .iter()
+            .map(|s| u16s(s))
+            .collect();
+        let items: Vec<_> = statuses
+            .iter()
+            .zip(&paths)
+            .map(|(status, path)| TrashItem {
+                status: view(status),
+                path: view(path),
+            })
+            .collect();
+        let mut selected = [usize::MAX; 5];
+        let mut clear = true;
+        let count = unsafe {
+            explorer_facade_trash_selection(
+                items.as_ptr(),
+                items.len(),
+                true,
+                selected.as_mut_ptr(),
+                &mut clear,
+            )
+        };
+        assert_eq!(&selected[..count], &[0, 3, 4]);
+        assert!(!clear);
+        let count = unsafe {
+            explorer_facade_trash_selection(
+                std::ptr::null(),
+                0,
+                true,
+                std::ptr::null_mut(),
+                &mut clear,
+            )
+        };
+        assert_eq!(count, 0);
+        assert!(clear);
+        unsafe {
+            explorer_facade_trash_selection(
+                std::ptr::null(),
+                0,
+                false,
+                std::ptr::null_mut(),
+                &mut clear,
+            )
+        };
+        assert!(!clear);
     }
 }
