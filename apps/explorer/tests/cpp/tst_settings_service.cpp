@@ -995,7 +995,13 @@ void SettingsServiceTest::decodesQtStringListVariantStreamsAndMergesOnSave()
     const QList<QStringList> fixtures{
         {},
         {QStringLiteral("single")},
+        {QStringLiteral("true")},
+        {QStringLiteral("12.5")},
         {QString()},
+        {QString(QChar(0xd800))},
+        {QString(QChar(0xdc00))},
+        {QStringLiteral("before") + QChar(0) + QStringLiteral("after")},
+        {QString(QChar(0xd800)), QStringLiteral("after") + QChar(0)},
         {QString(), QStringLiteral("café"), QString::fromUtf8("文件 🚀"), QStringLiteral("0")},
     };
 
@@ -1038,8 +1044,6 @@ void SettingsServiceTest::decodesQtStringListVariantStreamsAndMergesOnSave()
         QByteArrayLiteral("\\0\\0\\0\\v\\xff\\xff\\xff\\xff"), // hostile count
         QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\1\\0\\0\\0\\1x"), // odd length
         QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\1\\0\\0\\0\\2\\0"), // truncated
-        QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\1\\0\\0\\0\\2\\xd8\\0"), // unpaired surrogate
-        QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\1\\0\\0\\0\\2\\0\\0"), // embedded NUL
         QByteArrayLiteral("\\0\\0\\0\\v\\0\\0\\0\\0x"), // trailing bytes
     };
     for (qsizetype index = 0; index < malformedStreams.size(); ++index) {

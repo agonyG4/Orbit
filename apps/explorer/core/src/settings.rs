@@ -786,7 +786,7 @@ enum QtVariantValue {
     Signed(i64),
     Unsigned(u64),
     Utf16(Vec<u16>),
-    StringList(Option<String>),
+    StringList(Option<Vec<u16>>),
     ByteArray(Vec<u8>),
     Double(f64),
     Date(String),
@@ -798,6 +798,7 @@ impl QtVariantValue {
     fn to_qt_text(&self) -> Option<Vec<u16>> {
         match self {
             Self::Utf16(value) => Some(value.clone()),
+            Self::StringList(value) => Some(value.clone().unwrap_or_default()),
             _ => Some(self.to_qt_string()?.encode_utf16().collect()),
         }
     }
@@ -809,7 +810,9 @@ impl QtVariantValue {
             Self::Signed(value) => value.to_string(),
             Self::Unsigned(value) => value.to_string(),
             Self::Utf16(value) => String::from_utf16(value).ok()?,
-            Self::StringList(single) => single.clone().unwrap_or_default(),
+            Self::StringList(single) => {
+                String::from_utf16(single.as_deref().unwrap_or_default()).ok()?
+            }
             Self::ByteArray(value) => crate::i18n::decode_utf8_catalog_name(value),
             Self::Double(value) => qt_compatible_double_string(*value)?,
             Self::Date(value) | Self::Time(value) | Self::DateTime(value) => value.clone(),
@@ -946,7 +949,7 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
                 );
                 offset = offset.checked_add(4)?;
                 if length == u32::MAX {
-                    single = Some(String::new());
+                    single = Some(Vec::new());
                     continue;
                 }
                 let length = usize::try_from(length).ok()?;
@@ -955,20 +958,13 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
                 }
                 let end = offset.checked_add(length)?;
                 let bytes = payload.get(offset..end)?;
-                let units = bytes
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
-                if units.clone().any(|unit| unit == 0) {
-                    return None;
-                }
                 if count == 1 {
-                    let mut decoded = String::new();
-                    for code_point in char::decode_utf16(units) {
-                        decoded.push(code_point.ok()?);
-                    }
-                    single = Some(decoded);
-                } else if !char::decode_utf16(units).all(|code_point| code_point.is_ok()) {
-                    return None;
+                    single = Some(
+                        bytes
+                            .chunks_exact(2)
+                            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                            .collect(),
+                    );
                 }
                 offset = end;
             }
