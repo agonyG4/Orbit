@@ -931,15 +931,19 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
         14 if payload.len() == 4 => {
             let julian_day = u32::from_be_bytes(payload.try_into().ok()?);
             // QDate uses Julian day zero for an invalid date in the Qt_4_0
-            // stream. Keep dates outside the ordinary Gregorian range on Qt's
+            // stream; QVariant conversions of that value are empty/false/zero.
+            // Keep dates outside the ordinary Gregorian range on Qt's
             // conversion path, where its extended-year formatting applies.
             if julian_day == 0 {
-                return None;
+                return Some(QtVariantValue::Date(String::new()));
             }
             Some(QtVariantValue::Date(qt_date_from_julian_day(julian_day)?))
         }
         15 if payload.len() == 4 => {
             let milliseconds = u32::from_be_bytes(payload.try_into().ok()?);
+            if milliseconds == u32::MAX {
+                return Some(QtVariantValue::Time(String::new()));
+            }
             if milliseconds > 86_399_999 {
                 return None;
             }

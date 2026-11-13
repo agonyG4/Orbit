@@ -846,6 +846,8 @@ void SettingsServiceTest::decodesQtDateAndTimeVariantStreamsAndMergesOnSave()
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QList<QVariant> supportedValues{
+        QVariant::fromValue(QDate()),
+        QVariant::fromValue(QTime()),
         QVariant::fromValue(QDate(1, 1, 1)), // Gregorian lower bound, before Unix epoch.
         QVariant::fromValue(QDate(1582, 10, 15)),
         QVariant::fromValue(QDate(2000, 2, 29)),
@@ -891,8 +893,6 @@ void SettingsServiceTest::decodesQtDateAndTimeVariantStreamsAndMergesOnSave()
     }
 
     const QList<QVariant> unsupportedValues{
-        QVariant::fromValue(QDate()),
-        QVariant::fromValue(QTime()),
         QVariant::fromValue(QDate(10000, 1, 1)),
         QVariant::fromValue(QDate(-1, 1, 1)),
         QVariant::fromValue(QDateTime()),
