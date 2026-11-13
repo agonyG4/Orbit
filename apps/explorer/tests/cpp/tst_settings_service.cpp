@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <cstring>
 #include <limits>
 #include <thread>
 
@@ -166,7 +167,7 @@ private slots:
     void decodesQtByteArrayVariantStreamsAndMergesOnSave();
     void decodesArbitraryQtByteArrayVariantText();
     void fallsBackForMalformedQtIntegerVariantPayloads();
-    void fallsBackForUnverifiedQtVariantPayloads();
+    void decodesQtDoubleVariantStreams();
     void fallsBackForOversizedQtVariantEscapes();
     void comparesQtVariantEscapingAcrossPrintablePayloads();
     void comparesEscapedAndUtf8ByteArrayConversions();
@@ -1337,27 +1338,49 @@ void SettingsServiceTest::decodesQtIniUtf16StringsWithoutLoss()
     }
 }
 
-void SettingsServiceTest::fallsBackForUnverifiedQtVariantPayloads()
+void SettingsServiceTest::decodesQtDoubleVariantStreams()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
-    const QList<QVariant> unsupportedValues{
-        QVariant(-0.0), QVariant(1.25),
-        QVariant(1.2345678), QVariant(1e-5), QVariant(1e6),
-    };
-    for (qsizetype index = 0; index < unsupportedValues.size(); ++index) {
-        const QString path = directory.filePath(QStringLiteral("variant-fallback-%1.conf").arg(index));
+    QList<double> values{-0.0, 0.5, -0.5, std::nextafter(0.5, 0.0),
+                         std::nextafter(-0.5, 0.0), 1.25, 1.2345678, 1e-5, 1e6, 1e-4, 1e-3, 1e5,
+                         1.2345678901234567, std::numeric_limits<double>::denorm_min(),
+                         std::numeric_limits<double>::max(),
+                         std::numeric_limits<double>::infinity(),
+                         -std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::quiet_NaN()};
+    const qsizetype ambiguousIndex = values.size();
+    values.append(2181495296738027.25);
+    quint64 bits = 0x243f6a8885a308d3ULL;
+    for (int i = 0; i < 10000; ++i) {
+        bits ^= bits << 13; bits ^= bits >> 7; bits ^= bits << 17;
+        double value;
+        std::memcpy(&value, &bits, sizeof(value));
+        if (std::isfinite(value)) values.append(value);
+    }
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("variant-double-%1.conf").arg(index));
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
-        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=")
-            + qtVariantIniValue(unsupportedValues[index]) + '\n';
+        const QByteArray encoded = qtVariantIniValue(QVariant(values[index]));
+        const QByteArray contents = QByteArrayLiteral("[Explorer]\ncurrentPath=") + encoded
+            + QByteArrayLiteral("\nshowPreview=") + encoded
+            + QByteArrayLiteral("\nzoomLevel=") + encoded + '\n';
         QCOMPARE(file.write(contents), contents.size());
         file.close();
-        QVERIFY2(!explorer_settings_ini_compatible(path.toUtf8().constData()),
-                 qPrintable(QString::number(index)));
+        const bool direct = explorer_settings_ini_compatible(path.toUtf8().constData());
+        if (index == 0 || index == 1 || index == 5)
+            QVERIFY2(direct, qPrintable(QString::number(index)));
+        if (index == ambiguousIndex)
+            QVERIFY(!direct);
         QSettings reference(path, QSettings::IniFormat);
-        QCOMPARE(SettingsService(path).load().currentPath,
-                 reference.value(QStringLiteral("Explorer/currentPath")).toString());
+        const auto loaded = SettingsService(path).load();
+        QCOMPARE(loaded.currentPath, reference.value(QStringLiteral("Explorer/currentPath")).toString());
+        QVERIFY2(loaded.showPreview == reference.value(QStringLiteral("Explorer/showPreview")).toBool(),
+                 qPrintable(QString::number(values[index], 'g', 17)));
+        const double expected = reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
+        if (std::isnan(expected)) QVERIFY(std::isnan(loaded.zoomLevel));
+        else QCOMPARE(loaded.zoomLevel, expected);
     }
 }
 

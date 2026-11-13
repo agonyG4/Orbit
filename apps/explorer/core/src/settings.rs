@@ -843,7 +843,7 @@ impl QtVariantValue {
             Self::ByteArray(value) => {
                 Some(!value.is_empty() && value != b"0" && !value.eq_ignore_ascii_case(b"false"))
             }
-            Self::Double(value) => Some(*value != 0.0),
+            Self::Double(value) => Some(value.abs() >= 0.5),
             Self::Date(_) | Self::Time(_) | Self::DateTime(_) => Some(false),
         }
     }
@@ -910,7 +910,7 @@ fn decode_qt_variant(raw: &str) -> Option<QtVariantValue> {
         ))),
         6 if payload.len() == 8 => {
             let value = f64::from_be_bytes(payload.try_into().ok()?);
-            value.is_finite().then_some(QtVariantValue::Double(value))
+            Some(QtVariantValue::Double(value))
         }
         10 if payload.len() >= 4 => {
             let length = u32::from_be_bytes(payload[..4].try_into().ok()?) as usize;
@@ -1059,17 +1059,84 @@ fn qt_date_from_julian_day(julian_day: u32) -> Option<String> {
         .then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
-/// Accept only integral QVariant doubles in a range where Qt's decimal form
-/// and Rust's shortest decimal have an unambiguous shared representation.
+/// Qt renders finite doubles with the shorter of fixed and scientific forms,
+/// padding the signed exponent to at least two digits and preferring fixed on ties.
 fn qt_compatible_double_string(value: f64) -> Option<String> {
-    let text = value.to_string();
-    if !value.is_finite() || value.fract() != 0.0 || text.contains(['e', 'E']) {
-        return None;
+    if value.is_nan() {
+        return Some("nan".to_owned());
     }
-    if (value == 0.0 && value.is_sign_negative()) || value.abs() >= 1e6 {
-        return None;
+    if value.is_infinite() {
+        return Some(
+            if value.is_sign_negative() {
+                "-inf"
+            } else {
+                "inf"
+            }
+            .to_owned(),
+        );
     }
-    Some(text)
+    if value == 0.0 {
+        return Some("0".to_owned());
+    }
+    let fixed = value.to_string();
+    let (sign, magnitude) = fixed
+        .strip_prefix('-')
+        .map_or(("", fixed.as_str()), |s| ("-", s));
+    let decimal = magnitude.find('.').unwrap_or(magnitude.len());
+    let digits: String = magnitude.chars().filter(|ch| *ch != '.').collect();
+    let first = digits.bytes().position(|digit| digit != b'0')?;
+    let last = digits.bytes().rposition(|digit| digit != b'0')?;
+    let significant = &digits[first..=last];
+    // Rust and Qt may choose opposite representations when adjacent shortest
+    // decimals round to the same binary value. Leave these ambiguous cases to
+    // QSettings instead of silently changing the persisted string.
+    let fraction_digits = digits.len() - decimal;
+    for increase in [false, true] {
+        let mut alternative = digits.as_bytes().to_vec();
+        if increase {
+            let mut index = last;
+            loop {
+                if alternative[index] < b'9' {
+                    alternative[index] += 1;
+                    break;
+                }
+                alternative[index] = b'0';
+                if index == 0 {
+                    alternative.insert(0, b'1');
+                    break;
+                }
+                index -= 1;
+            }
+        } else {
+            // The final significant digit is never zero.
+            alternative[last] -= 1;
+        }
+        let candidate = format!(
+            "{}e-{fraction_digits}",
+            std::str::from_utf8(&alternative).ok()?
+        )
+        .parse::<f64>()
+        .ok()?;
+        if candidate == value.abs() {
+            return None;
+        }
+    }
+    let exponent = decimal as i32 - first as i32 - 1;
+    let mantissa = if significant.len() == 1 {
+        significant.to_owned()
+    } else {
+        format!("{}.{}", &significant[..1], &significant[1..])
+    };
+    let scientific = format!(
+        "{sign}{mantissa}e{}{:02}",
+        if exponent < 0 { '-' } else { '+' },
+        exponent.unsigned_abs()
+    );
+    Some(if scientific.len() < fixed.len() {
+        scientific
+    } else {
+        fixed
+    })
 }
 
 fn decode_qt_variant_bytes(raw: &str) -> Option<Vec<u8>> {
