@@ -55,6 +55,9 @@ public:
     static DesktopApplication resolve(
         const QString &desktopId,
         const Snapshot &snapshot);
+    static DesktopApplication resolveCore(
+        const QString &desktopId,
+        const ExplorerDesktopCatalog *catalog);
 
 signals:
     void catalogReady();

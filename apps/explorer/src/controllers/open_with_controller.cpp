@@ -135,6 +135,11 @@ OpenWithApplication OpenWithController::applicationForId(const QString &desktopI
         return direct.value();
     }
     if (plan == EXPLORER_OPEN_WITH_RESOLVE_SNAPSHOT) {
+        const auto coreCatalog = m_catalogService->coreCatalog();
+        if (coreCatalog) {
+            return fromCatalogEntry(
+                Services::DesktopApplicationCatalog::resolveCore(desktopId, coreCatalog.get()));
+        }
         return fromCatalogEntry(
             Services::DesktopApplicationCatalog::resolve(
                 desktopId,

@@ -260,6 +260,17 @@ void OpenWithControllerTest::catalogReadinessSurvivesApplicationsBeforeAndAfterD
     controller.discover(fixture.filePath(QStringLiteral("image.png")));
     QTRY_VERIFY(!controller.busy());
     QCOMPARE(controller.applicationForId(QStringLiteral("foo/bar")).name, QStringLiteral("Catalog Foo"));
+    const auto retainedCatalog = catalog.coreCatalog();
+    QVERIFY(retainedCatalog);
+    for (const QString &id : {QStringLiteral("foo/bar"), file.fileName(), QStringLiteral("missing")}) {
+        const auto fromSnapshot = Services::DesktopApplicationCatalog::resolve(id, catalog.snapshot());
+        const auto fromCore = Services::DesktopApplicationCatalog::resolveCore(id, retainedCatalog.get());
+        QCOMPARE(fromCore.id, fromSnapshot.id);
+        QCOMPARE(fromCore.name, fromSnapshot.name);
+        QCOMPARE(fromCore.desktopFile, fromSnapshot.desktopFile);
+        QCOMPARE(fromCore.exec, fromSnapshot.exec);
+        QCOMPARE(fromCore.mimeTypes, fromSnapshot.mimeTypes);
+    }
 
     controller.setApplications({{
         QStringLiteral("later.desktop"), QStringLiteral("Later"), {}, QStringLiteral("/later.desktop")

@@ -126,12 +126,18 @@ DesktopApplicationCatalog::readDesktopEntry(const QString &desktopFile,
 
 DesktopApplication DesktopApplicationCatalog::resolve(const QString &desktopId,
                                                       const Snapshot &snapshot) {
-    const QByteArray id = desktopId.toUtf8();
     const auto catalog = CoreBridge::importCatalog(snapshot);
+    return resolveCore(desktopId, catalog.get());
+}
+
+DesktopApplication DesktopApplicationCatalog::resolveCore(const QString &desktopId,
+                                                          const ExplorerDesktopCatalog *catalog) {
+    if (!catalog) return {};
+    const QByteArray id = desktopId.toUtf8();
     const CoreBridge::Strings roots(DesktopFileId::applicationRoots());
     ExplorerDesktopCatalog *result = nullptr;
     CoreBridge::require(
-        explorer_desktop_resolve(CoreBridge::string(id), catalog.get(), roots.view(), &result));
+        explorer_desktop_resolve(CoreBridge::string(id), catalog, roots.view(), &result));
     const auto release = qScopeGuard([result] { explorer_desktop_catalog_free(result); });
     const auto entries = explorer_desktop_catalog_view(result);
     return entries.len ? CoreBridge::application(entries.items[0]) : DesktopApplication{};
