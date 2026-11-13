@@ -1078,18 +1078,21 @@ fn qt_compatible_double_string(value: f64) -> Option<String> {
     if value == 0.0 {
         return Some("0".to_owned());
     }
-    let fixed = value.to_string();
-    let (sign, magnitude) = fixed
+    let original = value.to_string();
+    let (sign, magnitude) = original
         .strip_prefix('-')
-        .map_or(("", fixed.as_str()), |s| ("-", s));
+        .map_or(("", original.as_str()), |s| ("-", s));
     let decimal = magnitude.find('.').unwrap_or(magnitude.len());
     let digits: String = magnitude.chars().filter(|ch| *ch != '.').collect();
     let first = digits.bytes().position(|digit| digit != b'0')?;
     let last = digits.bytes().rposition(|digit| digit != b'0')?;
     let significant = &digits[first..=last];
+    let significand = significant.parse::<u128>().ok()?;
+    let decimal_power = decimal as i32 - first as i32 - significant.len() as i32;
+    let mut fixed = original.clone();
     // Rust and Qt may choose opposite representations when adjacent shortest
-    // decimals round to the same binary value. Leave these ambiguous cases to
-    // QSettings instead of silently changing the persisted string.
+    // decimals round to the same binary value. Resolve exact midpoint ties
+    // using Qt's even decimal digit; keep other ambiguities on QSettings.
     let fraction_digits = digits.len() - decimal;
     for increase in [false, true] {
         let mut alternative = digits.as_bytes().to_vec();
@@ -1118,9 +1121,32 @@ fn qt_compatible_double_string(value: f64) -> Option<String> {
         .parse::<f64>()
         .ok()?;
         if candidate == value.abs() {
-            return None;
+            if !qt_decimal_midpoint(value, significand, decimal_power, increase) {
+                return None;
+            }
+            if significand % 2 != 0 {
+                let mut output = String::from_utf8(alternative).ok()?;
+                if fraction_digits != 0 {
+                    let split = output.len().checked_sub(fraction_digits)?;
+                    output.insert(split, '.');
+                    while output.ends_with('0') {
+                        output.pop();
+                    }
+                    if output.ends_with('.') {
+                        output.pop();
+                    }
+                }
+                fixed = format!("{sign}{output}");
+            }
+            break;
         }
     }
+    let magnitude = fixed.strip_prefix('-').unwrap_or(&fixed);
+    let decimal = magnitude.find('.').unwrap_or(magnitude.len());
+    let digits: String = magnitude.chars().filter(|ch| *ch != '.').collect();
+    let first = digits.bytes().position(|digit| digit != b'0')?;
+    let last = digits.bytes().rposition(|digit| digit != b'0')?;
+    let significant = &digits[first..=last];
     let exponent = decimal as i32 - first as i32 - 1;
     let mantissa = if significant.len() == 1 {
         significant.to_owned()
@@ -1137,6 +1163,52 @@ fn qt_compatible_double_string(value: f64) -> Option<String> {
     } else {
         fixed
     })
+}
+
+/// Compare a decimal midpoint to an f64 exactly using odd integer factors.
+fn qt_decimal_midpoint(value: f64, significand: u128, power: i32, increase: bool) -> bool {
+    let Some(mut odd) = significand.checked_mul(2).and_then(|v| {
+        if increase {
+            v.checked_add(1)
+        } else {
+            v.checked_sub(1)
+        }
+    }) else {
+        return false;
+    };
+    let binary_exponent;
+    if power >= 0 {
+        let Some(five) = 5u128.checked_pow(power as u32) else {
+            return false;
+        };
+        let Some(product) = odd.checked_mul(five) else {
+            return false;
+        };
+        odd = product;
+        binary_exponent = power - 1;
+    } else {
+        let Some(five) = 5u128.checked_pow(power.unsigned_abs()) else {
+            return false;
+        };
+        if odd % five != 0 {
+            return false;
+        }
+        odd /= five;
+        binary_exponent = power - 1;
+    }
+    let bits = value.abs().to_bits();
+    let encoded_exp = ((bits >> 52) & 0x7ff) as i32;
+    let mut mantissa = bits & ((1u64 << 52) - 1);
+    let mut exponent = if encoded_exp == 0 {
+        -1074
+    } else {
+        mantissa |= 1u64 << 52;
+        encoded_exp - 1023 - 52
+    };
+    let shift = mantissa.trailing_zeros();
+    mantissa >>= shift;
+    exponent += shift as i32;
+    u128::from(mantissa) == odd && exponent == binary_exponent
 }
 
 fn decode_qt_variant_bytes(raw: &str) -> Option<Vec<u8>> {
@@ -1648,6 +1720,19 @@ mod tests {
         assert_eq!(decode_qt_string(r#"\,b"#).as_deref(), Some("b"));
         assert_eq!(decode_qt_string(r#"a\,b"#).as_deref(), Some("ab"));
         assert_eq!(decode_qt_string(r#""a\,b",c"#).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn decimal_midpoint_comparison_handles_scales_and_signs_exactly() {
+        assert!(qt_decimal_midpoint(1.25, 12, -1, true));
+        assert!(qt_decimal_midpoint(-1.25, 13, -1, false));
+        assert!(qt_decimal_midpoint(25.0, 2, 1, true));
+        assert!(!qt_decimal_midpoint(1.25, 11, -1, true));
+        assert!(!qt_decimal_midpoint(1.25, 12, -200, true));
+        assert_eq!(
+            qt_compatible_double_string(2181495296738027.25).as_deref(),
+            Some("2181495296738027.2")
+        );
     }
 
     #[test]

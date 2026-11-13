@@ -1372,7 +1372,7 @@ void SettingsServiceTest::decodesQtDoubleVariantStreams()
         if (index == 0 || index == 1 || index == 5)
             QVERIFY2(direct, qPrintable(QString::number(index)));
         if (index == ambiguousIndex)
-            QVERIFY(!direct);
+            QVERIFY(direct);
         QSettings reference(path, QSettings::IniFormat);
         const auto loaded = SettingsService(path).load();
         QCOMPARE(loaded.currentPath, reference.value(QStringLiteral("Explorer/currentPath")).toString());
