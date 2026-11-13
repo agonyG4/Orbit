@@ -1166,17 +1166,21 @@ fn settings_to_values(settings: &SettingsView) -> Option<Vec<(String, String)>> 
     ];
     let mut values = Vec::with_capacity(13);
     for (key, value) in TEXT_KEYS.iter().zip(strings) {
-        let text = String::from_utf16(unsafe { value.units() }.ok()?).ok()?;
-        if text.chars().any(|character| {
-            character.is_control()
-                && !matches!(
-                    character,
-                    '\n' | '\r' | '\t' | '\x07' | '\x08' | '\x0b' | '\x0c'
-                )
-        }) {
-            return None;
-        }
-        values.push(((*key).to_owned(), encode_qt_string(&text)));
+        let units = unsafe { value.units() }.ok()?;
+        let normal = String::from_utf16(units).ok().filter(|text| {
+            !text.chars().any(|character| {
+                character.is_control()
+                    && !matches!(
+                        character,
+                        '\n' | '\r' | '\t' | '\x07' | '\x08' | '\x0b' | '\x0c'
+                    )
+            })
+        });
+        let encoded = match normal {
+            Some(text) => encode_qt_string(&text),
+            None => encode_qt_utf16_variant(units)?,
+        };
+        values.push(((*key).to_owned(), encoded));
     }
     for (key, bit) in BOOL_KEYS {
         values.push((
@@ -1191,6 +1195,57 @@ fn settings_to_values(settings: &SettingsView) -> Option<Vec<(String, String)>> 
     }
     values.push(("zoomLevel".to_owned(), settings.zoom.to_string()));
     Some(values)
+}
+
+fn encode_qt_utf16_variant(value: &[u16]) -> Option<String> {
+    use std::fmt::Write;
+    let len = u32::try_from(value.len().checked_mul(2)?).ok()?;
+    let mut bytes = Vec::with_capacity(value.len().checked_mul(2)?.checked_add(8)?);
+    bytes.extend_from_slice(&10u32.to_be_bytes());
+    bytes.extend_from_slice(&len.to_be_bytes());
+    for unit in value {
+        bytes.extend_from_slice(&unit.to_be_bytes());
+    }
+    let mut out = String::from("@Variant(");
+    let mut needs_quotes = false;
+    let mut escape_hex = false;
+    for byte in bytes {
+        if escape_hex && byte.is_ascii_hexdigit() {
+            write!(out, "\\x{byte:x}").ok()?;
+            continue;
+        }
+        escape_hex = false;
+        match byte {
+            0 => {
+                out.push_str("\\0");
+                escape_hex = true;
+            }
+            7 => out.push_str("\\a"),
+            8 => out.push_str("\\b"),
+            12 => out.push_str("\\f"),
+            10 => out.push_str("\\n"),
+            13 => out.push_str("\\r"),
+            9 => out.push_str("\\t"),
+            11 => out.push_str("\\v"),
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b';' | b',' | b'=' => {
+                needs_quotes = true;
+                out.push(char::from(byte));
+            }
+            1..=31 | 127..=255 => {
+                write!(out, "\\x{byte:x}").ok()?;
+                escape_hex = true;
+            }
+            _ => out.push(char::from(byte)),
+        }
+    }
+    out.push(')');
+    if needs_quotes {
+        out.insert(0, '"');
+        out.push('"');
+    }
+    Some(out)
 }
 
 fn encode_qt_string(value: &str) -> String {

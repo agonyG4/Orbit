@@ -174,7 +174,7 @@ private slots:
     void handlesBomAndPercentEncodedQtKeysWithoutQSettingsFallback();
     void decodesQtUnicodeNamesAndPreservesValuesAndAliases();
     void fallsBackForAmbiguousOrUnverifiedQtPercentEscapes();
-    void roundTripsControlCharactersUsingQtFallback();
+    void roundTripsUtf16StringsThroughRustIni();
     void matchesQtDoubleConversionForExtremeStrings();
     void fallsBackForNulAndUnpairedSurrogatePaths();
 };
@@ -1657,25 +1657,33 @@ void SettingsServiceTest::fallsBackForAmbiguousOrUnverifiedQtPercentEscapes()
     }
 }
 
-void SettingsServiceTest::roundTripsControlCharactersUsingQtFallback()
+void SettingsServiceTest::roundTripsUtf16StringsThroughRustIni()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
-    const QString path = directory.filePath(QStringLiteral("controls.conf"));
     QString value = QStringLiteral("/before");
     value.append(QChar(0));
     value.append(QChar(1));
     value.append(QStringLiteral("after"));
 
-    ExplorerSettings settings;
-    settings.currentPath = value;
-    QVERIFY(SettingsService(path).save(settings));
-
-    QSettings reference(path, QSettings::IniFormat);
-    reference.sync();
-    QCOMPARE(reference.status(), QSettings::NoError);
-    QCOMPARE(reference.value(QStringLiteral("Explorer/currentPath")).toString(), value);
-    QCOMPARE(SettingsService(path).load().currentPath, value);
+    QList<QString> values{value, QString(QChar(0xd800)), QString(QChar(0xdc00)),
+                          QStringLiteral("x,=;") + QChar(0xd800) + QStringLiteral("f0")};
+    for (ushort code = 0; code <= 0xff; ++code)
+        values.append(QString(QChar(0xd800)) + QChar(code));
+    for (qsizetype index = 0; index < values.size(); ++index) {
+        const QString path = directory.filePath(QStringLiteral("controls-%1.conf").arg(index));
+        ExplorerSettings settings;
+        settings.currentPath = values[index];
+        QVERIFY(SettingsService(path).save(settings));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.readAll().contains("@Variant("));
+        QSettings reference(path, QSettings::IniFormat);
+        reference.sync();
+        QCOMPARE(reference.status(), QSettings::NoError);
+        QCOMPARE(reference.value(QStringLiteral("Explorer/currentPath")).toString(), values[index]);
+        QCOMPARE(SettingsService(path).load().currentPath, values[index]);
+    }
 }
 
 void SettingsServiceTest::matchesQtDoubleConversionForExtremeStrings()
