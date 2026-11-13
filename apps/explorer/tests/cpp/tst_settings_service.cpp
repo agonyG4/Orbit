@@ -1430,8 +1430,7 @@ void SettingsServiceTest::comparesEscapedAndUtf8ByteArrayConversions()
         const QString expectedText = reference.value(QStringLiteral("Explorer/currentPath")).toString();
         const bool expectedBool = reference.value(QStringLiteral("Explorer/showPreview")).toBool();
         const double expectedNumber = reference.value(QStringLiteral("Explorer/zoomLevel")).toDouble();
-        if (i == 2) QVERIFY(!explorer_settings_ini_compatible(path.toUtf8().constData()));
-        else QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), values[i][0].constData());
+        QVERIFY2(explorer_settings_ini_compatible(path.toUtf8().constData()), values[i][0].constData());
         const auto actual = SettingsService(path).load();
         QCOMPARE(actual.currentPath, expectedText);
         QCOMPARE(actual.showPreview, expectedBool);
@@ -1452,9 +1451,17 @@ void SettingsServiceTest::decodesArbitraryQtIniByteArrays()
     QList<QByteArray> values{QByteArrayLiteral("\\0"), QByteArrayLiteral("\\xef\\xbb\\xbf"),
                              QByteArrayLiteral("\\xef\\xbb\\xbffalse"),
                              QByteArrayLiteral("false\\0"), QByteArrayLiteral("0\\0"),
-                             QByteArrayLiteral("\\xc0\\x80"), QByteArrayLiteral("\\xe2\\x82")};
+                             QByteArrayLiteral("\\xc0\\x80"), QByteArrayLiteral("\\xe2\\x82"),
+                             QStringLiteral("café-文件-🚀").toUtf8(),
+                             QByteArrayLiteral("\\") + QStringLiteral("é文件🚀").toUtf8()};
     for (int byte = 0; byte <= 255; ++byte)
         values.append(QByteArrayLiteral("\\x") + QByteArray::number(byte, 16));
+    for (ushort scalar = 0x80; scalar <= 0xff; ++scalar)
+        values.append(QString(QChar(scalar)).toUtf8());
+    for (char32_t scalar : {char32_t(0x100), char32_t(0x7ff), char32_t(0x800),
+                            char32_t(0xd7ff), char32_t(0xe000), char32_t(0xfeff),
+                            char32_t(0x10000), char32_t(0x10ffff)})
+        values.append(QString::fromUcs4(&scalar, 1).toUtf8());
     for (qsizetype index = 0; index < values.size(); ++index) {
         const QString path = directory.filePath(QStringLiteral("ini-bytes-%1.conf").arg(index));
         const auto encoded = QByteArrayLiteral("@ByteArray(") + values[index] + ')';

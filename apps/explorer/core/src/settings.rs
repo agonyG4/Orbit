@@ -666,10 +666,16 @@ fn decode_qt_byte_array(raw: &str) -> Option<Vec<u8>> {
             if bytes[i] == b'"' {
                 return None;
             }
-            // QSettings' @ByteArray reader does not reliably preserve literal
-            // UTF-8 in this format; only escaped byte sequences are proven.
             if !bytes[i].is_ascii() {
-                return None;
+                // QSettings decodes the INI as UTF-8 and converts the
+                // resulting QString to Latin-1 for the byte array.
+                let character = raw[i..].chars().next()?;
+                let mut units = [0u16; 2];
+                for unit in character.encode_utf16(&mut units) {
+                    decoded.push(u8::try_from(*unit).unwrap_or(b'?'));
+                }
+                i += character.len_utf8();
+                continue;
             }
             decoded.push(bytes[i]);
             i += 1;
@@ -716,7 +722,13 @@ fn decode_qt_byte_array(raw: &str) -> Option<Vec<u8>> {
                 decoded.push(u8::try_from(value).unwrap_or(b'?'));
             }
             other if other.is_ascii() => {}
-            _ => return None,
+            _ => {
+                // The INI escape parser consumes the first UTF-8 byte and
+                // replaces each remaining continuation byte before Latin-1.
+                let character = raw[i - 1..].chars().next()?;
+                decoded.extend(std::iter::repeat_n(b'?', character.len_utf8() - 1));
+                i += character.len_utf8() - 1;
+            }
         }
     }
     Some(decoded)
