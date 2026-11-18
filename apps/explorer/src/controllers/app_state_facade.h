@@ -432,6 +432,10 @@ public:
     Q_INVOKABLE QVariantList openWithApplications(const QString &path);
     Q_INVOKABLE bool launchOpenWith(const QString &path, const QString &desktopFile);
     Q_INVOKABLE bool setDefaultOpenWith(const QString &path, const QString &desktopFile);
+    Q_INVOKABLE QVariantMap windowsLaunchProfile(const QString &path) const;
+    Q_INVOKABLE QString saveWindowsLaunchProfile(const QString &path, const QVariantMap &profile);
+    Q_INVOKABLE QVariantMap windowsProtonVersions() const;
+    Q_INVOKABLE bool launchWindows(const QString &path);
     Q_INVOKABLE void openItem(const QString &path, bool isDirectory, const QString &fileUrl = QString());
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void refreshPreviewMetadata();

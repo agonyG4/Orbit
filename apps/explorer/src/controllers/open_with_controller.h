@@ -50,6 +50,7 @@ public:
     bool busy() const;
     QString error() const;
 
+    static QStringList mimeCandidates(const QString &path);
     static DesktopCatalog buildDesktopCatalog(const QStringList &roots = {});
     static OpenWithApplication resolveDesktopEntry(
         const QString &desktopId,

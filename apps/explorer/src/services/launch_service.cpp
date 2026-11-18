@@ -5,6 +5,8 @@
 
 #include <utility>
 
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 
 namespace Astrea::Explorer::Native::Services {
@@ -28,6 +30,29 @@ LaunchSpec makeLaunch(const QString &program, uint8_t kind, const QString &path,
     for (size_t i = 0; i < count; ++i)
         args.append(Bridge::string(explorer_backend_argument(arguments.get(), i)));
     return {program, args};
+}
+
+QByteArray runLauncher(const QString &program, const QStringList &arguments, QString *error)
+{
+    QProcess process;
+    process.setProgram(program);
+    process.setArguments(arguments);
+    process.start();
+    if (!process.waitForFinished(5000)) {
+        process.kill();
+        process.waitForFinished(500);
+        if (error)
+            *error = QStringLiteral("launcher_timeout");
+        return {};
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        if (error) {
+            const QString message = QString::fromUtf8(process.readAllStandardError()).trimmed();
+            *error = message.isEmpty() ? QStringLiteral("launcher_failed") : message;
+        }
+        return {};
+    }
+    return process.readAllStandardOutput();
 }
 
 } // namespace
@@ -70,6 +95,43 @@ LaunchSpec LaunchService::desktopLaunch(
 LaunchSpec LaunchService::windowsLaunch(const QString &path) const
 {
     return makeLaunch(m_astreaLaunchProgram, EXPLORER_LAUNCH_WINDOWS, path);
+}
+
+QVariantMap LaunchService::windowsProfile(const QString &path) const
+{
+    if (m_astreaLaunchProgram.isEmpty() || path.isEmpty())
+        return {};
+    return QJsonDocument::fromJson(
+               runLauncher(m_astreaLaunchProgram, {QStringLiteral("exe-profile"), path}, nullptr))
+        .object()
+        .toVariantMap();
+}
+
+bool LaunchService::saveWindowsProfile(
+    const QString &path, const QVariantMap &profile, QString *error) const
+{
+    if (m_astreaLaunchProgram.isEmpty() || path.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("launcher_missing");
+        return false;
+    }
+    const QString json = QString::fromUtf8(
+        QJsonDocument(QJsonObject::fromVariantMap(profile)).toJson(QJsonDocument::Compact));
+    QString failure;
+    runLauncher(m_astreaLaunchProgram, {QStringLiteral("exe-profile-set"), path, json}, &failure);
+    if (error)
+        *error = failure;
+    return failure.isEmpty();
+}
+
+QVariantMap LaunchService::protonVersions() const
+{
+    if (m_astreaLaunchProgram.isEmpty())
+        return {};
+    return QJsonDocument::fromJson(
+               runLauncher(m_astreaLaunchProgram, {QStringLiteral("proton-list")}, nullptr))
+        .object()
+        .toVariantMap();
 }
 
 LaunchResult LaunchService::launch(const LaunchSpec &spec) const

@@ -2,6 +2,7 @@
 
 #include <QFileInfo>
 #include <QMimeDatabase>
+#include <QMimeType>
 
 #include <QPointer>
 
@@ -207,6 +208,25 @@ void OpenWithController::setApplications(
         emit selectionChanged();
 }
 
+QStringList OpenWithController::mimeCandidates(const QString &path)
+{
+    const QMimeDatabase database;
+    const QMimeType type = database.mimeTypeForFile(path);
+    QStringList names;
+    const auto append = [&names](const QMimeType &value) {
+        if (!value.isValid())
+            return;
+        for (const QString &name : QStringList {value.name()} + value.aliases()) {
+            if (!name.isEmpty() && !names.contains(name))
+                names.append(name);
+        }
+    };
+    append(type);
+    for (const QString &ancestor : type.allAncestors())
+        append(database.mimeTypeForName(ancestor));
+    return names;
+}
+
 void OpenWithController::discover(const QString &path)
 {
     const auto generation = explorer_open_with_begin(m_openWith.get());
@@ -222,8 +242,8 @@ void OpenWithController::discover(const QString &path)
     if (!current())
         return;
 
-    const QString mime = QMimeDatabase().mimeTypeForFile(path).name();
-    const auto applyCatalog = [this, mime, generation, current]() {
+    const QStringList mimes = mimeCandidates(path);
+    const auto applyCatalog = [this, mimes, generation, current]() {
         if (!current() || m_catalogService == nullptr) {
             return;
         }
@@ -233,13 +253,24 @@ void OpenWithController::discover(const QString &path)
         }
         explorer_open_with_set_catalog_ready(m_openWith.get(), true);
 
-        const QStringList associated = m_mimeAppsService == nullptr
-            ? QStringList {}
-            : m_mimeAppsService->associationsForMime(mime);
-        const QStringList defaults = m_mimeAppsService == nullptr
-            ? QStringList {}
-            : m_mimeAppsService->defaultsForMime(mime);
-        const QString defaultId = defaults.value(0);
+        // Desktop entries declare broad types (text/plain, application/x-ms-dos-executable)
+        // while the file's own type is often a more specific one or a newer alias, so
+        // walk the whole MIME chain from the most specific type outwards.
+        QStringList associated;
+        QString defaultId;
+        if (m_mimeAppsService != nullptr) {
+            for (const QString &mime : mimes) {
+                const QStringList found = m_mimeAppsService->associationsForMime(mime);
+                if (found.isEmpty())
+                    continue;
+                if (defaultId.isEmpty())
+                    defaultId = m_mimeAppsService->defaultsForMime(mime).value(0);
+                for (const QString &id : found) {
+                    if (!associated.contains(id))
+                        associated.append(id);
+                }
+            }
+        }
         QList<ExplorerDirectoryKey> associationKeys;
         associationKeys.reserve(associated.size());
         for (const auto &id : associated)

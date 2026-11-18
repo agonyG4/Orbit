@@ -2,6 +2,8 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
 
 namespace Astrea::Explorer::Native::Services {
 
@@ -34,6 +36,11 @@ public:
         const QStringList &targetUrls = {}) const;
     LaunchSpec windowsLaunch(const QString &path) const;
     LaunchResult launch(const LaunchSpec &spec) const;
+
+    // Per-executable Windows options, stored and applied by astrea-launch.
+    QVariantMap windowsProfile(const QString &path) const;
+    bool saveWindowsProfile(const QString &path, const QVariantMap &profile, QString *error = nullptr) const;
+    QVariantMap protonVersions() const;
 
 private:
     QString m_astreaLaunchProgram;

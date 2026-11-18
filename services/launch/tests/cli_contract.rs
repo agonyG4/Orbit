@@ -343,3 +343,91 @@ fn doctor_reports_windows_capabilities_without_printing_gaming_values() {
     );
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn windows_launch_applies_the_per_executable_profile() {
+    let root = std::env::temp_dir().join(format!(
+        "astrea-launch-windows-exe-profile-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let bin = root.join("bin");
+    let config = root.join("config/AstreaOS/gaming");
+    let launch_config = root.join("config/AstreaOS/system");
+    let steam = root.join("steam");
+    let proton = steam.join("compatibilitytools.d/GE-Proton-Test");
+    let output = root.join("launch.txt");
+    let target = root.join("Games/game.exe");
+    for directory in [&bin, &config, &launch_config, &proton, &root.join("data"), &root.join("state")] {
+        fs::create_dir_all(directory).unwrap();
+    }
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(proton.join("proton"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(proton.join("proton"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut pe = vec![0u8; 0x90];
+    pe[0..2].copy_from_slice(b"MZ");
+    pe[0x3c..0x40].copy_from_slice(&(0x80u32).to_le_bytes());
+    pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+    pe[0x84..0x86].copy_from_slice(&(0x8664u16).to_le_bytes());
+    fs::write(&target, pe).unwrap();
+    let umu = bin.join("umu-run");
+    fs::write(
+        &umu,
+        "#!/bin/sh\nprintf 'ARG=%s\\n' \"$@\" > \"$ASTREA_WINDOWS_RECORD\"\nfor name in PROTONPATH DXVK_FRAME_RATE MANGOHUD_CONFIG EXTRA; do eval \"printf '$name=%s\\\\n' \\\"\\$$name\\\"\" >> \"$ASTREA_WINDOWS_RECORD\"; done\n",
+    )
+    .unwrap();
+    fs::set_permissions(&umu, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        config.join("compatibility.json"),
+        r#"{"runner":"proton","use_proton_profile":false,"gamemode":false,"mangohud":false,"gamescope":false}"#,
+    )
+    .unwrap();
+    fs::write(
+        launch_config.join("launch.json"),
+        r#"{"isolate_launches":false,"latency":{"enabled":false}}"#,
+    )
+    .unwrap();
+    fs::write(bin.join("mangohud"), "#!/bin/sh\nexec \"$@\"\n").unwrap();
+    fs::set_permissions(bin.join("mangohud"), fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_astrea-launch"))
+            .args(args)
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("XDG_RUNTIME_DIR", root.join("runtime"))
+            .env("ASTREA_STEAM_ROOT", &steam)
+            .env("ASTREA_WINDOWS_RECORD", &output)
+            .env("PATH", &bin)
+            .output()
+            .expect("run astrea-launch")
+    };
+    let saved = run(&[
+        "exe-profile-set",
+        target.to_str().unwrap(),
+        r#"{"proton":"GE-Proton-Test","launch_args":"-windowed \"-name=A B\"","fps_limit":72,"mangohud":true,"custom_env":"EXTRA=1"}"#,
+    ]);
+    assert!(saved.status.success(), "{}", String::from_utf8_lossy(&saved.stderr));
+    let listed = run(&["proton-list"]);
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("GE-Proton-Test"));
+
+    let result = run(&["--windows", target.to_str().unwrap()]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    for _ in 0..40 {
+        if output.is_file() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    thread::sleep(Duration::from_millis(100));
+    let recorded = fs::read_to_string(&output).unwrap();
+    let canonical = target.canonicalize().unwrap();
+    assert!(recorded.contains(&format!("ARG={}\nARG=-windowed\nARG=-name=A B\n", canonical.display())), "{recorded}");
+    assert!(recorded.contains(&format!("PROTONPATH={}", proton.display())), "{recorded}");
+    assert!(recorded.contains("DXVK_FRAME_RATE=72"), "{recorded}");
+    assert!(recorded.contains("MANGOHUD_CONFIG=fps_limit=72"), "{recorded}");
+    assert!(recorded.contains("EXTRA=1"), "{recorded}");
+    let _ = fs::remove_dir_all(root);
+}

@@ -33,7 +33,19 @@ private slots:
     void excludesHiddenAndDirectorySymlinksButKeepsFileSymlinks();
     void keepsSnapshotLookupKeysSeparateFromApplicationIds();
     void keepsIdentityForUnreadableDesktopFiles();
+    void mimeCandidatesWalkAliasesAndAncestors();
 };
+
+void OpenWithControllerTest::mimeCandidatesWalkAliasesAndAncestors()
+{
+    // Files with a specific type must still offer apps registered for the broad one.
+    const QStringList markdown = OpenWithController::mimeCandidates(QStringLiteral("/tmp/notes.md"));
+    QVERIFY2(markdown.contains(QStringLiteral("text/plain")), qPrintable(markdown.join(QLatin1Char(' '))));
+    QVERIFY(markdown.indexOf(QStringLiteral("text/plain")) > 0);
+    QCOMPARE(markdown.count(QStringLiteral("text/plain")), 1);
+    const QStringList exe = OpenWithController::mimeCandidates(QStringLiteral("/tmp/game.exe"));
+    QVERIFY2(exe.size() > 1, qPrintable(exe.join(QLatin1Char(' '))));
+}
 
 void OpenWithControllerTest::desktopEntryFilePlanMatchesQt()
 {

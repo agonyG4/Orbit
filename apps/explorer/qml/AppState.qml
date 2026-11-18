@@ -579,6 +579,12 @@ QtObject {
     function setDefaultOpenWith(path, desktopFile) {
         return nativeAppState.setDefaultOpenWith(path, desktopFile)
     }
+    function windowsLaunchProfile(path) { return nativeAppState.windowsLaunchProfile(path) }
+    function saveWindowsLaunchProfile(path, profile) {
+        return nativeAppState.saveWindowsLaunchProfile(path, profile)
+    }
+    function windowsProtonVersions() { return nativeAppState.windowsProtonVersions() }
+    function launchWindows(path) { return nativeAppState.launchWindows(path) }
     function writePortalResult(json) { return nativeAppState.writePortalResult(json) }
     signal contextMenuOpening(string owner)
 

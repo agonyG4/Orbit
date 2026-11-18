@@ -19,6 +19,76 @@ Item {
     property bool loading: false
     property bool targetIsDirectory: false
     property string pendingDefaultDesktopFile: ""
+    readonly property bool windowsTarget: /\.(exe|msi)$/i.test(targetPath)
+    property var protonChoices: []
+    property bool wineAvailable: true
+    property int gamemodeState: 0
+    property int mangohudState: 0
+    property int gamescopeState: 0
+
+    function loadWindowsProfile() {
+        var listing = AppState.windowsProtonVersions() || {}
+        var choices = [{ label: "Default (automatic)", value: "" }]
+        if (listing.wine !== false)
+            choices.push({ label: "System Wine", value: "wine" })
+        var versions = listing.versions || []
+        for (var i = 0; i < versions.length; i++)
+            choices.push({ label: versions[i].name, value: versions[i].name })
+        var profile = AppState.windowsLaunchProfile(targetPath) || {}
+        var saved = profile.proton || ""
+        var index = -1
+        for (var j = 0; j < choices.length; j++)
+            if (choices[j].value === saved)
+                index = j
+        if (index < 0) {
+            choices.push({ label: saved + " (not installed)", value: saved })
+            index = choices.length - 1
+        }
+        protonChoices = choices
+        protonBox.currentIndex = index
+        argsField.text = profile.launch_args || ""
+        fpsField.text = profile.fps_limit > 0 ? String(profile.fps_limit) : ""
+        envField.text = profile.custom_env || ""
+        gamemodeState = triFrom(profile.gamemode)
+        mangohudState = triFrom(profile.mangohud)
+        gamescopeState = triFrom(profile.gamescope)
+    }
+
+    function triFrom(value) {
+        return value === true ? 1 : (value === false ? 2 : 0)
+    }
+
+    function triTo(state) {
+        return state === 1 ? true : (state === 2 ? false : null)
+    }
+
+    function windowsProfileValue() {
+        var choice = protonChoices[protonBox.currentIndex]
+        return {
+            proton: choice ? choice.value : "",
+            launch_args: argsField.text.trim(),
+            fps_limit: parseInt(fpsField.text) || 0,
+            gamemode: triTo(gamemodeState),
+            mangohud: triTo(mangohudState),
+            gamescope: triTo(gamescopeState),
+            custom_env: envField.text.trim()
+        }
+    }
+
+    function saveWindowsProfile() {
+        var failure = AppState.saveWindowsLaunchProfile(targetPath, windowsProfileValue())
+        errorText = failure
+        return failure === ""
+    }
+
+    function runWindows() {
+        if (!saveWindowsProfile())
+            return
+        if (AppState.launchWindows(targetPath))
+            closeMenu()
+        else
+            errorText = "Could not start the Windows launcher"
+    }
 
     function openAt(x, y, path) {
         openForPath(path)
@@ -33,6 +103,8 @@ Item {
         pendingDefaultDesktopFile = ""
         appsModel.clear()
         loading = true
+        if (windowsTarget)
+            loadWindowsProfile()
         openWithWindow.show()
         openWithWindow.raise()
         openWithWindow.requestActivate()
@@ -87,7 +159,7 @@ Item {
         id: openWithWindow
         title: root.targetIsDirectory ? ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.title.open_folder"]) || "Open Folder") : ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.title.open_with"]) || "Open With")
         width: 430
-        height: Math.min(720, Math.max(520, 220 + appsList.contentHeight))
+        height: Math.min(root.windowsTarget ? 900 : 720, Math.max(520, 220 + appsList.contentHeight + (root.windowsTarget ? 360 : 0)))
         color: Theme.bg
         flags: Qt.Window | Qt.Dialog
 
@@ -169,6 +241,241 @@ Item {
                     color: root.errorText !== "" ? "#ff6b6b" : Theme.textSec
                     font.pixelSize: 13
                     wrapMode: Text.WordWrap
+                }
+
+
+                Rectangle {
+                    id: windowsPanel
+                    visible: root.windowsTarget
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: visible ? windowsColumn.implicitHeight + 28 : 0
+                    radius: 10
+                    color: Qt.rgba(1, 1, 1, 0.045)
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.075)
+
+                    component PanelLabel: Text {
+                        color: Theme.textSec
+                        font.pixelSize: 12
+                        Layout.preferredWidth: 96
+                    }
+
+                    component PanelField: TextField {
+                        Layout.fillWidth: true
+                        implicitHeight: 32
+                        color: Theme.text
+                        placeholderTextColor: Theme.textTer
+                        selectionColor: Theme.accent
+                        font.pixelSize: 13
+                        leftPadding: 10
+                        rightPadding: 10
+                        selectByMouse: true
+                        background: Rectangle {
+                            radius: 7
+                            color: Qt.rgba(0, 0, 0, 0.22)
+                            border.width: 1
+                            border.color: parent.activeFocus ? Theme.accent : Qt.rgba(1, 1, 1, 0.10)
+                        }
+                    }
+
+                    component TriChip: Rectangle {
+                        id: chip
+                        property string label: ""
+                        property int state: 0
+                        signal toggled()
+                        Layout.fillWidth: true
+                        implicitHeight: 32
+                        radius: 7
+                        color: state === 1 ? Qt.rgba(0.25, 0.55, 1.0, 0.20) : Qt.rgba(1, 1, 1, 0.06)
+                        border.width: 1
+                        border.color: state === 1 ? Qt.rgba(0.25, 0.55, 1.0, 0.45) : Qt.rgba(1, 1, 1, 0.10)
+                        Text {
+                            anchors.centerIn: parent
+                            text: chip.label + ": " + (chip.state === 1 ? "On" : (chip.state === 2 ? "Off" : "Default"))
+                            color: chip.state === 0 ? Theme.textSec : Theme.text
+                            font.pixelSize: 11
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: chip.toggled()
+                        }
+                    }
+
+                    ColumnLayout {
+                        id: windowsColumn
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 14
+                        spacing: 10
+
+                        Text {
+                            text: "Windows compatibility"
+                            color: Theme.text
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            PanelLabel { text: "Proton version" }
+                            ComboBox {
+                                id: protonBox
+                                Layout.fillWidth: true
+                                implicitHeight: 32
+                                model: root.protonChoices
+                                textRole: "label"
+                                font.pixelSize: 13
+                                contentItem: Text {
+                                    leftPadding: 10
+                                    text: protonBox.displayText
+                                    color: Theme.text
+                                    font: protonBox.font
+                                    verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideRight
+                                }
+                                background: Rectangle {
+                                    radius: 7
+                                    color: Qt.rgba(0, 0, 0, 0.22)
+                                    border.width: 1
+                                    border.color: protonBox.visualFocus ? Theme.accent : Qt.rgba(1, 1, 1, 0.10)
+                                }
+                                delegate: ItemDelegate {
+                                    width: protonBox.width
+                                    height: 30
+                                    contentItem: Text {
+                                        text: modelData.label
+                                        color: Theme.text
+                                        font.pixelSize: 13
+                                        verticalAlignment: Text.AlignVCenter
+                                        elide: Text.ElideRight
+                                    }
+                                    background: Rectangle {
+                                        color: parent.highlighted ? Qt.rgba(0.25, 0.55, 1.0, 0.35) : "transparent"
+                                    }
+                                    highlighted: protonBox.highlightedIndex === index
+                                }
+                                popup: Popup {
+                                    y: protonBox.height + 2
+                                    width: protonBox.width
+                                    implicitHeight: Math.min(contentItem.implicitHeight + 8, 240)
+                                    padding: 4
+                                    contentItem: ListView {
+                                        clip: true
+                                        implicitHeight: contentHeight
+                                        model: protonBox.popup.visible ? protonBox.delegateModel : null
+                                        currentIndex: protonBox.highlightedIndex
+                                    }
+                                    background: Rectangle {
+                                        radius: 8
+                                        color: Theme.bg
+                                        border.width: 1
+                                        border.color: Qt.rgba(1, 1, 1, 0.14)
+                                    }
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            PanelLabel { text: "Launch options" }
+                            PanelField {
+                                id: argsField
+                                placeholderText: "-windowed -skipintro"
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            PanelLabel { text: "FPS limit" }
+                            PanelField {
+                                id: fpsField
+                                Layout.preferredWidth: 110
+                                Layout.fillWidth: false
+                                placeholderText: "Unlimited"
+                                validator: IntValidator { bottom: 0; top: 1000 }
+                                inputMethodHints: Qt.ImhDigitsOnly
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "DXVK + MangoHud"
+                                color: Theme.textTer
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            PanelLabel { text: "Environment" }
+                            PanelField {
+                                id: envField
+                                placeholderText: "KEY=value OTHER=value"
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            TriChip {
+                                label: "GameMode"
+                                state: root.gamemodeState
+                                onToggled: root.gamemodeState = (root.gamemodeState + 1) % 3
+                            }
+                            TriChip {
+                                label: "MangoHud"
+                                state: root.mangohudState
+                                onToggled: root.mangohudState = (root.mangohudState + 1) % 3
+                            }
+                            TriChip {
+                                label: "Gamescope"
+                                state: root.gamescopeState
+                                onToggled: root.gamescopeState = (root.gamescopeState + 1) % 3
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Saved for this file; applies to double-click too."
+                                color: Theme.textTer
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                            }
+                            Rectangle {
+                                Layout.preferredWidth: 72
+                                Layout.preferredHeight: 32
+                                radius: 8
+                                color: Qt.rgba(1, 1, 1, saveMouse.containsMouse ? 0.12 : 0.07)
+                                border.width: 1
+                                border.color: Qt.rgba(1, 1, 1, 0.10)
+                                Text { anchors.centerIn: parent; text: "Save"; color: Theme.text; font.pixelSize: 13 }
+                                MouseArea {
+                                    id: saveMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.saveWindowsProfile()
+                                }
+                            }
+                            Rectangle {
+                                Layout.preferredWidth: 96
+                                Layout.preferredHeight: 32
+                                radius: 8
+                                color: runMouse.containsMouse ? Qt.lighter(Theme.accent, 1.15) : Theme.accent
+                                Text { anchors.centerIn: parent; text: "Save & Run"; color: "white"; font.pixelSize: 13; font.weight: Font.Medium }
+                                MouseArea {
+                                    id: runMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.runWindows()
+                                }
+                            }
+                        }
+                    }
                 }
 
                 ListView {

@@ -1639,6 +1639,32 @@ bool AppStateFacade::launchOpenWith(const QString &path, const QString &desktopF
     return result.started;
 }
 
+QVariantMap AppStateFacade::windowsLaunchProfile(const QString &path) const
+{
+    return m_launchService == nullptr ? QVariantMap {} : m_launchService->windowsProfile(path);
+}
+
+QString AppStateFacade::saveWindowsLaunchProfile(const QString &path, const QVariantMap &profile)
+{
+    if (m_launchService == nullptr)
+        return QStringLiteral("launcher_missing");
+    QString error;
+    m_launchService->saveWindowsProfile(path, profile, &error);
+    return error;
+}
+
+QVariantMap AppStateFacade::windowsProtonVersions() const
+{
+    return m_launchService == nullptr ? QVariantMap {} : m_launchService->protonVersions();
+}
+
+bool AppStateFacade::launchWindows(const QString &path)
+{
+    if (m_launchService == nullptr || m_windowsLaunchController == nullptr)
+        return false;
+    return m_windowsLaunchController->launch(m_launchService->windowsLaunch(path));
+}
+
 bool AppStateFacade::setDefaultOpenWith(const QString &path, const QString &desktopFile)
 {
     if (path.isEmpty() || desktopFile.isEmpty() || m_mimeAppsService == nullptr) {

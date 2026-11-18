@@ -1,4 +1,5 @@
 use astrea_launch::{
+    WindowsExeProfile, list_proton_versions, load_exe_profile, save_exe_profile,
     config_path, default_config_text, ensure_default_config, history_path, launchd_socket_path,
     load_config, parse_cli_request, read_history, run_launch_via_daemon, serve_launchd,
     windows_doctor_lines,
@@ -19,6 +20,30 @@ fn main() {
                 println!("{line}");
             }
             Ok(empty_record())
+        }
+        Some("proton-list") if args.len() == 1 => {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "versions": list_proton_versions(),
+                    "wine": astrea_launch::wine_available(),
+                })
+            );
+            Ok(empty_record())
+        }
+        Some("exe-profile") if args.len() == 2 => {
+            println!(
+                "{}",
+                serde_json::to_string(&load_exe_profile(std::path::Path::new(&args[1])))
+                    .unwrap_or_else(|_| "{}".into())
+            );
+            Ok(empty_record())
+        }
+        Some("exe-profile-set") if args.len() == 3 => {
+            serde_json::from_str::<WindowsExeProfile>(&args[2])
+                .map_err(|error| format!("invalid profile: {error}"))
+                .and_then(|profile| save_exe_profile(std::path::Path::new(&args[1]), profile))
+                .map(|_| empty_record())
         }
         Some("--desktop") | Some("--command") | Some("--argv-json") | Some("--windows")
         | Some("--file") | Some("--url") | Some("--steam") => {
@@ -97,6 +122,9 @@ fn usage() {
     eprintln!("  astrea-launch --file <path>");
     eprintln!("  astrea-launch --url <url>");
     eprintln!("  astrea-launch --steam <steam-uri>");
+    eprintln!("  astrea-launch proton-list");
+    eprintln!("  astrea-launch exe-profile <path>");
+    eprintln!("  astrea-launch exe-profile-set <path> <json>");
     eprintln!("  astrea-launch daemon");
     eprintln!("  astrea-launch doctor");
     eprintln!("  astrea-launch history");

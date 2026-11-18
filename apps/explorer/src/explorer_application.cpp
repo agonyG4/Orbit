@@ -276,7 +276,8 @@ int ExplorerApplication::run(int argc, char **argv)
     ClipboardService clipboard(QGuiApplication::clipboard());
     LaunchService launchService(runtimePaths.launcherProgram);
     WindowsLaunchController windowsLaunchController(&application);
-    DesktopApplicationCatalog applicationCatalog({}, &application);
+    // An empty XdgPaths would scan no application directories at all.
+    DesktopApplicationCatalog applicationCatalog(XdgPaths::fromEnvironment(), &application);
     MimeAppsService mimeApps;
     mimeApps.setCatalog(&applicationCatalog);
     FileOperationService fileOperationService(&backendClient, &application);

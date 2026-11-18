@@ -12,6 +12,12 @@ use std::process::{self, Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod exe_profile;
+pub use exe_profile::{
+    ProtonVersion, WINE_SELECTION, WindowsExeProfile, exe_profiles_path, list_proton_versions,
+    load_exe_profile, resolve_proton_selection, save_exe_profile,
+};
+
 const DEFAULT_BOOST_MS: u64 = 3000;
 pub const DEFAULT_UMU_ID: &str = "umu-default";
 
@@ -693,7 +699,8 @@ pub fn plan_windows_launch(path: &Path) -> Result<WindowsLaunchPlan, String> {
     let target = validate_windows_target(path)?;
     let compatibility =
         normalize_compatibility_config(&read_json_object(&compatibility_config_path()));
-    let profile = if compatibility.use_proton_profile {
+    let exe_profile = load_exe_profile(&target.path);
+    let mut profile = if compatibility.use_proton_profile {
         normalize_proton_config(&read_json_object(&proton_config_path()))
     } else {
         WindowsProtonConfig {
@@ -705,6 +712,7 @@ pub fn plan_windows_launch(path: &Path) -> Result<WindowsLaunchPlan, String> {
             ..WindowsProtonConfig::default()
         }
     };
+    exe_profile.apply_to_profile(&mut profile);
     let gamescope = if profile.use_gamescope_profile {
         normalize_gamescope_config(&read_json_object(&gamescope_config_path()))
     } else {
@@ -737,14 +745,24 @@ pub fn plan_windows_launch(path: &Path) -> Result<WindowsLaunchPlan, String> {
         }
     };
     let runtime = discover_windows_runtime();
+    let runner_policy = if exe_profile.proton == WINE_SELECTION {
+        WindowsRunnerPolicy::Wine
+    } else if !exe_profile.proton.is_empty() {
+        WindowsRunnerPolicy::Proton
+    } else {
+        compatibility.runner
+    };
     let selected = select_windows_runner(
-        compatibility.runner,
+        runner_policy,
         runtime.umu_run.is_some(),
         runtime.wine.is_some(),
     )?;
+    let chosen_proton = resolve_proton_selection(&exe_profile.proton)?;
     let mut environment = windows_base_environment(&runtime);
     let mut warnings = Vec::new();
     apply_windows_profile_environment(&mut environment, &profile)?;
+    exe_profile.apply_to_environment(&mut environment, profile.mangohud);
+    let program_arguments = exe_profile.launch_arguments()?;
 
     let runner_command = match selected {
         SelectedWindowsRunner::Umu => {
@@ -755,10 +773,15 @@ pub fn plan_windows_launch(path: &Path) -> Result<WindowsLaunchPlan, String> {
             );
             environment.insert(
                 "PROTONPATH".into(),
-                runtime
-                    .proton
-                    .as_ref()
-                    .map(|path| path.parent().unwrap_or(path).to_string_lossy().to_string())
+                chosen_proton
+                    .clone()
+                    .or_else(|| {
+                        runtime
+                            .proton
+                            .as_ref()
+                            .map(|path| path.parent().unwrap_or(path).to_path_buf())
+                    })
+                    .map(|path| path.to_string_lossy().to_string())
                     .unwrap_or_else(|| "GE-Proton".into()),
             );
             let identity = env::var("UMU_ID")
@@ -771,6 +794,7 @@ pub fn plan_windows_launch(path: &Path) -> Result<WindowsLaunchPlan, String> {
             environment.insert("STORE".into(), "none".into());
             let mut command = vec![umu.to_string_lossy().to_string()];
             append_windows_target_args(&mut command, &target);
+            command.extend(program_arguments.iter().cloned());
             command
         }
         SelectedWindowsRunner::Wine => {
@@ -781,6 +805,7 @@ pub fn plan_windows_launch(path: &Path) -> Result<WindowsLaunchPlan, String> {
             let wine = runtime.wine.as_ref().expect("Wine selection has a path");
             let mut command = vec![wine.to_string_lossy().to_string()];
             append_windows_target_args(&mut command, &target);
+            command.extend(program_arguments.iter().cloned());
             command
         }
     };
@@ -917,6 +942,10 @@ fn discover_windows_runtime() -> WindowsRuntime {
         gamescope: find_command_path("gamescope"),
         runtime_interface: find_runtime_interface(),
     }
+}
+
+pub fn wine_available() -> bool {
+    find_command_path("wine").is_some()
 }
 
 pub fn windows_doctor_lines() -> Vec<String> {
