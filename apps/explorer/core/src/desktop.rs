@@ -90,7 +90,10 @@ pub fn read_desktop(path: &str, roots: &[String]) -> DesktopApplication {
         path: absolute,
         exec: get("Exec"),
         kind: get("Type"),
-        mime_types: get("MimeType")
+        mime_types: values
+            .get("MimeType")
+            .map(|value| value.list_value.clone())
+            .unwrap_or_default()
             .split(';')
             .filter(|part| !part.is_empty())
             .map(str::to_owned)
@@ -218,6 +221,9 @@ fn lexical_relative(root: &str, file: &str) -> Option<String> {
 struct IniValue {
     value: String,
     string_list: bool,
+    /// Same value decoded per the freedesktop spec, where `;` separates list
+    /// items instead of starting a comment (QSettings truncates there).
+    list_value: String,
 }
 
 impl IniValue {
@@ -263,10 +269,34 @@ fn parse_desktop_ini(text: &str) -> HashMap<String, IniValue> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        let (value, string_list) = decode_ini_value(value.trim());
-        values.insert(key.trim().to_owned(), IniValue { value, string_list });
+        let value = value.trim();
+        let (decoded, string_list) = decode_ini_value(value);
+        values.insert(
+            key.trim().to_owned(),
+            IniValue {
+                value: decoded,
+                string_list,
+                // A comma-bearing value is a QSettings string list; MIME types never
+                // contain commas, so keep treating it as unreadable like before.
+                list_value: if string_list {
+                    String::new()
+                } else {
+                    decode_ini_list_value(value)
+                },
+            },
+        );
     }
     values
+}
+
+fn decode_ini_list_value(value: &str) -> String {
+    // Lists such as MimeType hold many `;`-separated items; keep all of them.
+    // Drop the separators' comment meaning by quoting-free decoding of each part.
+    value
+        .split(';')
+        .map(|part| decode_ini_value(part).0)
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 fn decode_ini_value(value: &str) -> (String, bool) {
@@ -464,12 +494,26 @@ mod tests {
         );
     }
     #[test]
+    fn mime_lists_keep_every_semicolon_separated_type() {
+        let temp = Temp::new();
+        let file = temp.file(
+            "player.desktop",
+            "[Desktop Entry]\nType=Application\nName=Player\nExec=player %U\nMimeType=application/ogg;audio/aac;video/mp4;video/x-matroska;\n",
+        );
+        let app = read_desktop(file.to_str().unwrap(), &[]);
+        assert_eq!(
+            app.mime_types,
+            ["application/ogg", "audio/aac", "video/mp4", "video/x-matroska"]
+        );
+        assert_eq!(decode_ini_list_value("a;b;"), "a;b;");
+    }
+    #[test]
     fn reads_ini_fields_duplicates_and_resolves_external_file() {
         let temp = Temp::new();
         let file = temp.file("outside.desktop", "\u{feff}[Desktop Entry]\r\nType=Application\r\nName=Old\r\nName=\"A\\sName\"\r\nIcon=app\r\nExec=\"/bin/a\\\"b\"\r\nHidden=false\r\nNoDisplay=1\r\nMimeType=text/plain;;image/png;\r\n");
         let app = read_desktop(file.to_str().unwrap(), &[]);
         assert_eq!(app.name, "AName");
-        assert_eq!(app.mime_types, ["text/plain"]);
+        assert_eq!(app.mime_types, ["text/plain", "image/png"]);
         assert!(app.no_display);
         assert!(!app.hidden);
         assert!(app.usable());
@@ -539,21 +583,24 @@ mod tests {
         assert!(
             IniValue {
                 value: "yes".to_owned(),
-                string_list: false
+                string_list: false,
+                list_value: String::new()
             }
             .to_bool()
         );
         assert!(
             !IniValue {
                 value: "0".to_owned(),
-                string_list: false
+                string_list: false,
+                list_value: String::new()
             }
             .to_bool()
         );
         assert!(
             !IniValue {
                 value: String::new(),
-                string_list: true
+                string_list: true,
+                list_value: String::new()
             }
             .to_bool()
         );

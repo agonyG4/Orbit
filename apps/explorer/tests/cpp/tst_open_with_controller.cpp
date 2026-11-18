@@ -199,7 +199,10 @@ void OpenWithControllerTest::matchesQtDesktopEntryValueSemantics()
     QCOMPARE(actual.name, name.isEmpty() ? actual.id : name);
     QCOMPARE(actual.exec, oracle.value(QStringLiteral("Exec")).toString());
     QCOMPARE(actual.icon, oracle.value(QStringLiteral("Icon")).toString());
-    QCOMPARE(actual.mimeTypes, oracle.value(QStringLiteral("MimeType")).toString().split(QLatin1Char(';'),Qt::SkipEmptyParts));
+    // QSettings treats ';' as a comment; the desktop-entry spec makes it a list separator.
+    const QString mimeValue = value.contains(';')
+        ? QString::fromUtf8(value) : oracle.value(QStringLiteral("MimeType")).toString();
+    QCOMPARE(actual.mimeTypes, mimeValue.split(QLatin1Char(';'),Qt::SkipEmptyParts));
     QCOMPARE(actual.hidden, oracle.value(QStringLiteral("Hidden"),false).toBool());
     QCOMPARE(actual.noDisplay, oracle.value(QStringLiteral("NoDisplay"),false).toBool());
     QCOMPARE(actual.usable(), !actual.hidden && !actual.exec.trimmed().isEmpty());

@@ -129,6 +129,8 @@ Item {
                     item_type: "app",
                     name: application.name || application.id,
                     icon: application.icon || "application-x-executable",
+                    icon_source: AppState.portalIconSource(
+                        application.icon || "application-x-executable", 44, Screen.devicePixelRatio) || "",
                     desktop_id: application.id || "",
                     desktop_file: application.desktopFile || "",
                     is_default: application.isDefault === true
@@ -552,6 +554,7 @@ Item {
                                     entry: ({
                                         "name": model.name,
                                         "icon": model.icon,
+                                        "iconSource": model.icon_source,
                                         "desktopId": model.desktop_id
                                     })
                                     fallbackRadius: 6
