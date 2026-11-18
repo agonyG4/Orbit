@@ -176,7 +176,11 @@ Item {
 
             root.dragInProgress = true
             iconDragProxy.Drag.active = true
-            iconDragProxy.Drag.startDrag(Qt.MoveAction)
+            // The argument is the set of actions the source offers, not the
+            // preferred one. Offering only Move left copy-only targets (egui /
+            // winit apps such as FilmCraft) with an empty action intersection,
+            // so the compositor never delivered the drop.
+            iconDragProxy.Drag.startDrag(Qt.CopyAction | Qt.MoveAction)
             iconDragProxy.Drag.active = false
             root.dragInProgress = false
             root.cancelQueuedIconDrag()
