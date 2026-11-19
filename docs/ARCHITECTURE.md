@@ -4,6 +4,11 @@ Orbit has one active production application: Explorer. The source tree is
 organized by ownership rather than by the historical AstreaOS filesystem
 image.
 
+Explorer's [CMakeLists.txt](../apps/explorer/CMakeLists.txt) defines the app and
+loads the native targets next to their code in `src/`. The `cmake/` directory
+contains Rust integration, runtime staging, and install rules. C++ and parity
+test targets live alongside their test sources.
+
 ## Ownership
 
 - QML owns presentation, layout, delegates, animation, and transient visual
