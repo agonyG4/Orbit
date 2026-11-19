@@ -37,5 +37,5 @@ artifacts are under `share/Astrea`.
 For an isolated qualification build, run:
 
 ```sh
-python3 scripts/verify_explorer_clean_install.py
+python3 tools/verification/verify_explorer_clean_install.py
 ```

@@ -3,7 +3,8 @@ import pathlib
 import unittest
 
 
-ROOT = pathlib.Path(__file__).resolve().parent
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+ROOT = REPO_ROOT / "shared/qml/Astrea/Components"
 
 
 class NotificationClientQmlContractTests(unittest.TestCase):

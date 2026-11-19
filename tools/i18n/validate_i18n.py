@@ -6,8 +6,7 @@ import json
 import re
 from pathlib import Path
 
-I18N_ROOT = Path(__file__).resolve().parent
-ORBIT_ROOT = I18N_ROOT.parents[3]
+ORBIT_ROOT = Path(__file__).resolve().parents[2]
 CATALOG_ROOT = ORBIT_ROOT / "shared" / "qml" / "Astrea" / "I18n"
 ACTIVE_PRODUCTION_QML_ROOTS = (
     ORBIT_ROOT / "apps" / "explorer" / "qml",

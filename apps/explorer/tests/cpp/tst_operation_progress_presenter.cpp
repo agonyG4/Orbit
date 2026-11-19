@@ -55,7 +55,7 @@ QByteArray presenterFixture(const QString &presenterUrl)
 QString presenterPath()
 {
     return QStringLiteral(ASTREA_EXPLORER_RUNTIME_ROOT)
-        + QStringLiteral("/Apps/Explorer/components/common/OperationProgressPresenter.qml");
+        + QStringLiteral("/Apps/Explorer/components/operations/OperationProgressPresenter.qml");
 }
 
 QObject *createRoot(QQmlEngine *engine, const QString &path, QString *error)

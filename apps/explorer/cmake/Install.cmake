@@ -71,7 +71,7 @@ install(PROGRAMS "${ASTREA_EXPLORER_LAUNCH_ARTIFACT}"
     RENAME astrea-launch)
 install(PROGRAMS "${ASTREA_FILE_ICON_ARTIFACT}"
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(FILES "${ASTREA_FILE_ICONS_ROOT}/astrea-file-icon.thumbnailer"
+install(FILES "${ASTREA_FILE_ICONS_ROOT}/packaging/astrea-file-icon.thumbnailer"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/thumbnailers")
 install(PROGRAMS
     "${ASTREA_EXPLORER_SESSION_SCRIPT}"

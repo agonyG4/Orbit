@@ -8,10 +8,10 @@ cmake --build --preset debug
 ctest --preset debug --output-on-failure
 cargo test --workspace --locked
 python3 -m unittest discover -s apps/explorer/tests/qml -p 'test*.py'
-python3 -m unittest discover -s shared/qml/Astrea/I18n -p 'test*.py'
-python3 shared/qml/Astrea/I18n/validate_i18n.py
-python3 scripts/verify_orbit_source_gate.py
-python3 scripts/verify_explorer_clean_install.py
+python3 -m unittest discover -s shared/tests/i18n -p 'test*.py'
+python3 tools/i18n/validate_i18n.py
+python3 tools/verification/verify_orbit_source_gate.py
+python3 tools/verification/verify_explorer_clean_install.py
 ```
 
 CTest covers the native controllers, runtime resolver, QML compatibility

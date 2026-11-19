@@ -313,9 +313,9 @@ class ExplorerRecentPersistenceTests(unittest.TestCase):
 
     def test_operation_progress_uses_presenter_for_priority_and_lifecycle(self):
         main_qml = (APP_ROOT / "Main.qml").read_text(encoding="utf-8")
-        presenter_qml = (APP_ROOT / "components" / "common" / "OperationProgressPresenter.qml").read_text(encoding="utf-8")
+        presenter_qml = (APP_ROOT / "components" / "operations" / "OperationProgressPresenter.qml").read_text(encoding="utf-8")
 
-        self.assertIn("CommonComponents.OperationProgressPresenter", main_qml)
+        self.assertIn("OperationComponents.OperationProgressPresenter", main_qml)
         self.assertIn("operationState: AppState.fileOps", main_qml)
         self.assertIn("visible: operationProgressPresenter.cardVisible", main_qml)
         self.assertIn("opacity: operationProgressPresenter.cardOpacity", main_qml)
@@ -327,7 +327,7 @@ class ExplorerRecentPersistenceTests(unittest.TestCase):
 
 
 class ExplorerCompressDialogContractTests(unittest.TestCase):
-    DIALOG = "components/common/CompressArchiveDialog.qml"
+    DIALOG = "components/operations/CompressArchiveDialog.qml"
 
     def test_dialog_is_built_from_astrea_sdk_parts(self):
         dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")
@@ -393,7 +393,7 @@ class ExplorerCompressDialogContractTests(unittest.TestCase):
     def test_every_dialog_string_uses_a_literal_i18n_key(self):
         dialog = (APP_ROOT / self.DIALOG).read_text(encoding="utf-8")
 
-        # Literal keys keep tools/validate_i18n.py able to see every string.
+        # Literal keys keep tools/i18n/validate_i18n.py able to see every string.
         self.assertNotIn("t(key", dialog.replace("function t(key, fallback)", ""))
         self.assertGreaterEqual(
             dialog.count('t("apps.explorer.components.common.compress_archive_dialog.'),
@@ -447,7 +447,7 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn("Common.CompressArchiveDialog {", menu)
+        self.assertIn("OperationComponents.CompressArchiveDialog {", menu)
         self.assertNotIn("compressionArchiveName", menu)
         self.assertNotIn("compressionProfile", menu)
         self.assertNotIn("compressionDialogOpen", menu)
@@ -532,7 +532,7 @@ class ExplorerArchiveAdmissionTests(unittest.TestCase):
         self.assertIn("active: dialog.pickerOpen && !dialog.inlineHost", file_dialog)
 
     def test_clean_install_requires_the_file_dialog_runtime_asset(self):
-        verifier = (REPO_ROOT / "scripts/verify_explorer_clean_install.py").read_text(
+        verifier = (REPO_ROOT / "tools/verification/verify_explorer_clean_install.py").read_text(
             encoding="utf-8"
         )
         self.assertIn('runtime / "Apps/Explorer/FileDialog.qml"', verifier)

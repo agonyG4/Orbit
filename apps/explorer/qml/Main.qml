@@ -4,6 +4,7 @@ import QtQuick.Layouts 1.15
 import "components/layout" as LayoutComponents
 import "components/views" as ViewComponents
 import "components/common" as CommonComponents
+import "components/operations" as OperationComponents
 import Astrea.Files 1.0 as AstreaFiles
 import Astrea.I18n 1.0 as AstreaI18n
 
@@ -628,7 +629,7 @@ ApplicationWindow {
                         visible: AppState.loadError !== ""
                     }
 
-                CommonComponents.OperationProgressPresenter {
+                OperationComponents.OperationProgressPresenter {
                     id: operationProgressPresenter
                     operationState: AppState.fileOps
                 }

@@ -53,10 +53,10 @@ Run the Python/QML checks with:
 
 ```sh
 python3 -m unittest discover -s apps/explorer/tests/qml -p 'test*.py'
-python3 -m unittest discover -s shared/qml/Astrea/I18n -p 'test*.py'
-python3 shared/qml/Astrea/I18n/validate_i18n.py
-python3 scripts/verify_orbit_source_gate.py
-python3 scripts/verify_explorer_clean_install.py
+python3 -m unittest discover -s shared/tests/i18n -p 'test*.py'
+python3 tools/i18n/validate_i18n.py
+python3 tools/verification/verify_orbit_source_gate.py
+python3 tools/verification/verify_explorer_clean_install.py
 ```
 
 The clean-install check builds from the repository root into an isolated
@@ -74,11 +74,12 @@ Production ownership is explicit:
 ```text
 apps/explorer/       Explorer QML, C++, Rust backend, and tests
 shared/qml/Astrea/   Astrea.Components, Astrea.Files, Astrea.I18n modules
-services/            launch, file chooser portal, and session integration
-scripts/             permanent source and clean-install gates
-docs/                repository architecture, build, and test guidance
+shared/tests/        shared component and translation tests
+services/            launch, file chooser portal, file icons, and session integration
+tools/               source checks, clean-install verification, and i18n validation
+docs/                architecture, development guides, and historical plans
 old/                 legacy source archive
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/BUILDING.md](docs/BUILDING.md),
-and [docs/TESTING.md](docs/TESTING.md) for the living repository contract.
+See the [documentation index](docs/README.md) for architecture, build, and
+testing guidance.

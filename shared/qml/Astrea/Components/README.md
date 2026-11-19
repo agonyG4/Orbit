@@ -2,6 +2,8 @@
 
 This directory is the public Astrea QML component module.
 
+See the [window controls guide](../../../docs/components/WINDOW_CONTROLS.md).
+
 ## Contract
 
 Root-level QML files are the compatibility API used by apps through

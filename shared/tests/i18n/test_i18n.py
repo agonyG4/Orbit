@@ -10,7 +10,8 @@ from pathlib import Path
 import importlib.util
 import sys
 
-I18N_PATH = Path(__file__).with_name("i18n.py")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+I18N_PATH = REPO_ROOT / "shared/qml/Astrea/I18n/i18n.py"
 spec = importlib.util.spec_from_file_location("i18n_under_test", I18N_PATH)
 i18n = importlib.util.module_from_spec(spec)
 sys.modules["i18n_under_test"] = i18n

@@ -8,9 +8,8 @@ import unittest
 from pathlib import Path
 
 
-I18N_ROOT = Path(__file__).resolve().parent
-REPOSITORY_ROOT = I18N_ROOT.parents[3]
-VALIDATOR = I18N_ROOT / "validate_i18n.py"
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+VALIDATOR = REPOSITORY_ROOT / "tools/i18n/validate_i18n.py"
 
 
 class I18nValidatorTests(unittest.TestCase):

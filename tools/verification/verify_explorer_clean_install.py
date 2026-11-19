@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
@@ -25,6 +25,7 @@ def required_files(prefix: Path) -> list[Path]:
     runtime = prefix / "share/Astrea"
     return [
         prefix / "bin/astrea-explorer",
+        prefix / "share/thumbnailers/astrea-file-icon.thumbnailer",
         runtime / "bin/astrea-launch",
         runtime / "bin/astrea-filechooser-portal",
         runtime / "Core/bridge/apps/explorer_backend",
@@ -32,6 +33,8 @@ def required_files(prefix: Path) -> list[Path]:
         runtime / "Apps/Explorer/qmldir",
         runtime / "Apps/Explorer/FileDialog.qml",
         runtime / "Apps/Explorer/PortalDialog.qml",
+        runtime / "Apps/Explorer/components/operations/CompressArchiveDialog.qml",
+        runtime / "Apps/Explorer/components/operations/OperationProgressPresenter.qml",
         runtime / "Astrea/Components/qmldir",
         runtime / "Astrea/Files/qmldir",
         runtime / "Astrea/I18n/qmldir",

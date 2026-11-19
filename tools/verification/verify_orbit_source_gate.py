@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 GENERATED_PARTS = {
     "target",
     "__pycache__",
@@ -46,10 +46,10 @@ REQUIRED_PATHS = (
     "shared/qml/Astrea/Components/qmldir",
     "shared/qml/Astrea/Files/qmldir",
     "shared/qml/Astrea/I18n/qmldir",
-    "shared/qml/Astrea/I18n/test_i18n.py",
-    "shared/qml/Astrea/I18n/test_validate_i18n.py",
-    "shared/qml/Astrea/I18n/validate_i18n.py",
-    "scripts/verify_explorer_clean_install.py",
+    "shared/tests/i18n/test_i18n.py",
+    "shared/tests/i18n/test_validate_i18n.py",
+    "tools/i18n/validate_i18n.py",
+    "tools/verification/verify_explorer_clean_install.py",
 )
 FORBIDDEN_MARKERS = (
     "import Quickshell",

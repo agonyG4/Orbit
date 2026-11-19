@@ -634,7 +634,7 @@ void AppStateCompatibilityTest::appStatePublishesArchiveOperationSnapshots()
     const QString fileOperationsStatePath = runtimeRoot
         + QStringLiteral("state/FileOperationsState.qml");
     const QString presenterPath = runtimeRoot
-        + QStringLiteral("components/common/OperationProgressPresenter.qml");
+        + QStringLiteral("components/operations/OperationProgressPresenter.qml");
     QQmlComponent pipelineComponent(&engine);
     pipelineComponent.setData(
         QStringLiteral(
