@@ -197,6 +197,9 @@ int ExplorerApplication::run(int argc, char **argv)
     QCoreApplication::setApplicationName(QString::fromLatin1(kApplicationName));
     QCoreApplication::setOrganizationName(QString::fromLatin1(kOrganizationName));
     QCoreApplication::setOrganizationDomain(QString::fromLatin1(kOrganizationDomain));
+    // Wayland app_id must equal the launcher's desktop ID so the Dock groups
+    // this window under the pinned astrea-explorer.desktop entry.
+    QGuiApplication::setDesktopFileName(QStringLiteral("astrea-explorer"));
 
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
 #ifdef ASTREA_ORBIT_DEVELOPMENT_RUNTIME_ROOT

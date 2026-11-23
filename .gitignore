@@ -6,13 +6,9 @@ Thumbs.db
 *.swp
 *.swo
 
-# Local configuration and secrets
-.env
-.env.*
-!.env.example
-
 # Codex / local tooling
 .superpowers/
+/docs/superpowers/
 
 # Python caches and local environments
 __pycache__/
