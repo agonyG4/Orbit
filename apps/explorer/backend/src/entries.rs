@@ -130,7 +130,19 @@ pub fn run_search(args: &[String]) -> Result<(), String> {
     let preview_mode = parse_preview_mode_arg(&args[6..])?;
 
     let profile = path_listing_profile(dir);
-    let mut entries = if profile.remote {
+    // The file index answers names and contents at once; it skips hidden
+    // items, so showing them needs the walk.
+    let indexed = if !profile.remote && !show_hidden && query.chars().count() >= 2 {
+        crate::index_search::search(dir, args[1].trim(), SEARCH_MAX_RESULTS as u32)
+    } else {
+        None
+    };
+    let mut entries = if let Some(paths) = indexed {
+        paths
+            .iter()
+            .filter_map(|path| entry_for_path(path, preview_mode))
+            .collect()
+    } else if profile.remote {
         read_dir_sequential(dir, show_hidden, &profile)?
             .into_iter()
             .filter(|entry| query.is_empty() || entry.name.to_lowercase().contains(&query))
@@ -438,6 +450,30 @@ fn search_dir_recursive_with_preview(
     }
 
     Ok(())
+}
+
+/// The listing entry for one path, following a symlink to describe its target.
+fn entry_for_path(path: &Path, preview_mode: PreviewMode) -> Option<Entry> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let is_hidden = name.starts_with('.');
+    let link = fs::symlink_metadata(path).ok()?;
+    let is_symlink = link.file_type().is_symlink();
+    let (meta, symlink_broken) = match is_symlink.then(|| fs::metadata(path)) {
+        Some(Ok(target)) => (target, false),
+        Some(Err(_)) => (link, true),
+        None => (link, false),
+    };
+    let is_dir = meta.is_dir();
+    Some(entry_from_parts_with_link_state(
+        name,
+        path,
+        meta,
+        is_dir,
+        is_hidden,
+        preview_mode,
+        is_symlink,
+        symlink_broken,
+    ))
 }
 
 fn should_prune_search_dir(root: &Path, path: &Path) -> bool {

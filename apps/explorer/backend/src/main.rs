@@ -5,6 +5,7 @@ mod directory_metrics;
 mod entries;
 mod file_ops;
 mod file_visual_metadata;
+mod index_search;
 mod json;
 mod thumbnail_cache;
 mod thumbnails;
