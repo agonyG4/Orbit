@@ -1701,8 +1701,7 @@ void AppStateFacade::openItem(
         m_launchService->launch(m_launchService->desktopLaunch(path));
         break;
     case EXPLORER_LAUNCH_WINDOWS:
-        if (m_windowsLaunchController)
-            m_windowsLaunchController->launch(m_launchService->windowsLaunch(path));
+        launchWindows(path);
         break;
     default:
         m_launchService->launch(m_launchService->fileLaunch(path));

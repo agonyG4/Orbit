@@ -17,6 +17,29 @@ ApplicationWindow {
     color: Theme.bg
     flags: Qt.Window | Qt.FramelessWindowHint
 
+    Dialog {
+        id: windowsLaunchFailure
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(500, window.width - 48)
+        title: "Não foi possível abrir o aplicativo Windows"
+        modal: true
+        standardButtons: Dialog.Ok
+        contentItem: Label {
+            text: AppState.windowsLaunchError
+            wrapMode: Text.Wrap
+            color: Theme.text
+        }
+    }
+
+    Connections {
+        target: AppState
+        function onWindowsLaunchErrorChanged() {
+            if (AppState.windowsLaunchError !== "" && !AppState.windowsLaunchRunning)
+                windowsLaunchFailure.open()
+        }
+    }
+
     LayoutComponents.WindowResizeHandles {
         anchors.fill: parent
         targetWindow: window

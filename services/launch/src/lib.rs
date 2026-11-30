@@ -760,6 +760,8 @@ pub fn plan_windows_launch(path: &Path) -> Result<WindowsLaunchPlan, String> {
     let chosen_proton = resolve_proton_selection(&exe_profile.proton)?;
     let mut environment = windows_base_environment(&runtime);
     let mut warnings = Vec::new();
+    let (prefix_environment, _) = split_windows_prefix(&profile.custom_prefix)?;
+    environment.extend(prefix_environment);
     apply_windows_profile_environment(&mut environment, &profile)?;
     exe_profile.apply_to_environment(&mut environment, profile.mangohud);
     let program_arguments = exe_profile.launch_arguments()?;
@@ -989,6 +991,25 @@ fn config_status_line(label: &str, path: &Path) -> String {
     )
 }
 
+// Accept shell-style leading assignments without executing a shell.
+fn split_windows_prefix(text: &str) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
+    let tokens = parse_argv_tokens(text)?;
+    let mut environment = BTreeMap::new();
+    let mut first_command = 0;
+    for token in &tokens {
+        let Some((key, value)) = token.split_once('=') else { break };
+        let mut chars = key.bytes();
+        if !chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+            || !chars.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            break;
+        }
+        environment.insert(key.to_owned(), value.to_owned());
+        first_command += 1;
+    }
+    Ok((environment, tokens.into_iter().skip(first_command).collect()))
+}
+
 fn compose_windows_wrappers(
     mut command: Vec<String>,
     profile: &WindowsProtonConfig,
@@ -997,7 +1018,7 @@ fn compose_windows_wrappers(
     runtime: &WindowsRuntime,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<String>, String> {
-    let custom_prefix = parse_argv_tokens(&profile.custom_prefix)?;
+    let (_, custom_prefix) = split_windows_prefix(&profile.custom_prefix)?;
     if !custom_prefix.is_empty() {
         let mut prefixed = custom_prefix;
         prefixed.append(&mut command);
@@ -2486,6 +2507,18 @@ mod tests {
                 "--flag".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn extracts_windows_prefix_environment_without_shell() {
+        let (env, argv) = split_windows_prefix(
+            r#"WINEDLLOVERRIDES="winhttp=n,b" A="x y" custom --flag B=2"#,
+        ).unwrap();
+        assert_eq!(env.get("WINEDLLOVERRIDES").map(String::as_str), Some("winhttp=n,b"));
+        assert_eq!(env.get("A").map(String::as_str), Some("x y"));
+        assert_eq!(argv, vec!["custom", "--flag", "B=2"]);
+        let (_, argv) = split_windows_prefix("WINEDLLOVERRIDES=winhttp=n,b").unwrap();
+        assert!(argv.is_empty());
     }
 
     #[test]
