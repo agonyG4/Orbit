@@ -189,9 +189,9 @@ Item {
                         Layout.preferredWidth: 52
                         Layout.preferredHeight: 52
                         radius: 10
-                        color: Qt.rgba(1, 1, 1, 0.06)
+                        color: Theme.ink(0.06)
                         border.width: 1
-                        border.color: Qt.rgba(1, 1, 1, 0.08)
+                        border.color: Theme.ink(0.08)
 
                         Text {
                             anchors.centerIn: parent
@@ -240,7 +240,7 @@ Item {
                             : appsModel.count === 0
                                 ? AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.text.no_compatible_apps_for_file", "No compatible app found for this file.")
                                 : AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.text.choose_app_to_open", "Choose an app to open ") + (root.targetName || AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.text.this_item", "this item"))
-                    color: root.errorText !== "" ? "#ff6b6b" : Theme.textSec
+                    color: root.errorText !== "" ? Theme.errorText : Theme.textSec
                     font.pixelSize: 13
                     wrapMode: Text.WordWrap
                 }
@@ -252,9 +252,9 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: visible ? windowsColumn.implicitHeight + 28 : 0
                     radius: 10
-                    color: Qt.rgba(1, 1, 1, 0.045)
+                    color: Theme.ink(0.045)
                     border.width: 1
-                    border.color: Qt.rgba(1, 1, 1, 0.075)
+                    border.color: Theme.ink(0.075)
 
                     component PanelLabel: Text {
                         color: Theme.textSec
@@ -274,9 +274,9 @@ Item {
                         selectByMouse: true
                         background: Rectangle {
                             radius: 7
-                            color: Qt.rgba(0, 0, 0, 0.22)
+                            color: Theme.fieldInset
                             border.width: 1
-                            border.color: parent.activeFocus ? Theme.accent : Qt.rgba(1, 1, 1, 0.10)
+                            border.color: parent.activeFocus ? Theme.accent : Theme.ink(0.10)
                         }
                     }
 
@@ -288,9 +288,9 @@ Item {
                         Layout.fillWidth: true
                         implicitHeight: 32
                         radius: 7
-                        color: state === 1 ? Qt.rgba(0.25, 0.55, 1.0, 0.20) : Qt.rgba(1, 1, 1, 0.06)
+                        color: state === 1 ? Qt.rgba(0.25, 0.55, 1.0, 0.20) : Theme.ink(0.06)
                         border.width: 1
-                        border.color: state === 1 ? Qt.rgba(0.25, 0.55, 1.0, 0.45) : Qt.rgba(1, 1, 1, 0.10)
+                        border.color: state === 1 ? Qt.rgba(0.25, 0.55, 1.0, 0.45) : Theme.ink(0.10)
                         Text {
                             anchors.centerIn: parent
                             text: chip.label + ": " + (chip.state === 1 ? "On" : (chip.state === 2 ? "Off" : "Default"))
@@ -339,9 +339,9 @@ Item {
                                 }
                                 background: Rectangle {
                                     radius: 7
-                                    color: Qt.rgba(0, 0, 0, 0.22)
+                                    color: Theme.fieldInset
                                     border.width: 1
-                                    border.color: protonBox.visualFocus ? Theme.accent : Qt.rgba(1, 1, 1, 0.10)
+                                    border.color: protonBox.visualFocus ? Theme.accent : Theme.ink(0.10)
                                 }
                                 delegate: ItemDelegate {
                                     width: protonBox.width
@@ -373,7 +373,7 @@ Item {
                                         radius: 8
                                         color: Theme.bg
                                         border.width: 1
-                                        border.color: Qt.rgba(1, 1, 1, 0.14)
+                                        border.color: Theme.ink(0.14)
                                     }
                                 }
                             }
@@ -450,9 +450,9 @@ Item {
                                 Layout.preferredWidth: 72
                                 Layout.preferredHeight: 32
                                 radius: 8
-                                color: Qt.rgba(1, 1, 1, saveMouse.containsMouse ? 0.12 : 0.07)
+                                color: Theme.ink(saveMouse.containsMouse ? 0.12 : 0.07)
                                 border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.10)
+                                border.color: Theme.ink(0.10)
                                 Text { anchors.centerIn: parent; text: "Save"; color: Theme.text; font.pixelSize: 13 }
                                 MouseArea {
                                     id: saveMouse
@@ -495,16 +495,16 @@ Item {
                         color: model.item_type === "section"
                             ? "transparent"
                             : appMouse.containsMouse
-                                ? Qt.rgba(1, 1, 1, 0.09)
+                                ? Theme.ink(0.09)
                                 : model.is_default
                                     ? Qt.rgba(0.25, 0.55, 1.0, 0.12)
-                                    : Qt.rgba(1, 1, 1, 0.045)
+                                    : Theme.ink(0.045)
                         border.width: model.item_type === "section" ? 0 : 1
                         border.color: model.item_type === "section"
                             ? "transparent"
                             : appMouse.containsMouse
                                 ? Qt.rgba(0.25, 0.55, 1.0, 0.36)
-                                : Qt.rgba(1, 1, 1, 0.075)
+                                : Theme.ink(0.075)
 
                         Behavior on color { ColorAnimation { duration: 80 } }
                         Behavior on border.color { ColorAnimation { duration: 80 } }
@@ -544,9 +544,9 @@ Item {
                                 Layout.preferredWidth: 44
                                 Layout.preferredHeight: 44
                                 radius: 8
-                                color: Qt.rgba(1, 1, 1, 0.08)
+                                color: Theme.ink(0.08)
                                 border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.08)
+                                border.color: Theme.ink(0.08)
 
                                 ShellComponents.AppIcon {
                                     anchors.fill: parent
@@ -558,7 +558,7 @@ Item {
                                         "desktopId": model.desktop_id
                                     })
                                     fallbackRadius: 6
-                                    fallbackColor: "#22FFFFFF"
+                                    fallbackColor: Theme.ink(0.13)
                                     fallbackTextColor: Theme.text
                                 }
                             }
@@ -590,9 +590,9 @@ Item {
                                 Layout.preferredHeight: 28
                                 Layout.preferredWidth: setDefaultText.implicitWidth + 22
                                 radius: 8
-                                color: Qt.rgba(1, 1, 1, 0.06)
+                                color: Theme.ink(0.06)
                                 border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.12)
+                                border.color: Theme.ink(0.12)
 
                                 Text {
                                     id: setDefaultText
@@ -622,7 +622,7 @@ Item {
                                     id: defaultText
                                     anchors.centerIn: parent
                                     text: AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.label.default", "Default")
-                                    color: "#9fd0ff"
+                                    color: Theme.infoText
                                     font.pixelSize: 11
                                     font.weight: Font.Medium
                                 }
@@ -640,9 +640,9 @@ Item {
                         Layout.preferredWidth: 112
                         Layout.preferredHeight: 38
                         radius: 8
-                        color: cancelMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(1, 1, 1, 0.06)
+                        color: cancelMouse.containsMouse ? Theme.ink(0.10) : Theme.ink(0.06)
                         border.width: 1
-                        border.color: Qt.rgba(1, 1, 1, 0.08)
+                        border.color: Theme.ink(0.08)
 
                         Text {
                             anchors.centerIn: parent

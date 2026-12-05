@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import "../.."
 
 Rectangle {
     id: popup
@@ -15,9 +16,9 @@ Rectangle {
     width: menuWidth
     height: menuColumn.implicitHeight + 8
     radius: 10
-    color: "#1e1e20"
+    color: Theme.popup
     border.width: 1
-    border.color: "#3a3a3c"
+    border.color: Theme.border
 
     Column {
         id: menuColumn

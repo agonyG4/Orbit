@@ -762,7 +762,7 @@ Item {
                 radius: 5; color: "transparent"
                 border {
                     color: dropTarget.containsDrag
-                           ? "#7eb8f7"
+                           ? Theme.infoText
                            : (AppState.isPathSelected(itemPath) ? Theme.selectedBdr : "transparent")
                     width: 1
                 }

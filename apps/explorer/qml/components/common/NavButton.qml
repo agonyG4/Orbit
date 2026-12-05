@@ -24,7 +24,7 @@ ToolButton {
     background: Rectangle {
         radius: 8
         color: parent.active   ? Qt.rgba(0.25, 0.55, 1.0, 0.18)
-             : parent.hovered  ? Qt.rgba(1, 1, 1, 0.09)
+             : parent.hovered  ? Theme.ink(0.09)
                                : "transparent"
         Behavior on color { ColorAnimation { duration: 80 } }
     }

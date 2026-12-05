@@ -56,7 +56,7 @@ Rectangle {
 
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            color: AppState.fileOperationError !== "" ? "#ff8b8b" : Theme.textTer
+            color: AppState.fileOperationError !== "" ? Theme.errorText : Theme.textTer
             font.pixelSize: 11
             text: operationText
             visible: operationText !== ""
@@ -64,7 +64,7 @@ Rectangle {
 
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            color: AppState.windowsLaunchError !== "" ? "#ff8b8b" : Theme.textTer
+            color: AppState.windowsLaunchError !== "" ? Theme.errorText : Theme.textTer
             font.pixelSize: 11
             text: windowsLaunchText
             visible: windowsLaunchText !== ""

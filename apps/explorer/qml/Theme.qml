@@ -31,4 +31,22 @@ Item {
     readonly property color selected: isLight ? Qt.rgba(0.0, 0.48, 1.0, 0.14) : "#1a3a5c"
     readonly property color selectedBdr: Components.Theme.accent
     readonly property color statusBar: isLight ? Qt.rgba(0.955, 0.958, 0.97, 1) : "#1a1a1c"
+
+    // Surfaces and inks for popups, dialogs and overlays. In dark mode these
+    // equal the literals they replaced.
+    readonly property color popup: isLight ? Qt.rgba(0.98, 0.98, 0.99, 1) : "#1e1e20"
+    readonly property color popupHeader: isLight ? Qt.rgba(0.955, 0.958, 0.97, 1) : "#252527"
+    readonly property color previewBackdrop: isLight ? Qt.rgba(0, 0, 0, 0.05) : "#141416"
+    readonly property color separator: isLight ? Qt.rgba(0, 0, 0, 0.08) : "#2c2c2c"
+    readonly property color borderStrong: isLight ? Qt.rgba(0, 0, 0, 0.16) : "#48484a"
+    readonly property color fieldInset: isLight ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(0, 0, 0, 0.22)
+    readonly property color errorText: isLight ? "#b3261e" : "#ff8b8b"
+    readonly property color errorTextStrong: isLight ? "#8c1d18" : "#ffb3b3"
+    readonly property color infoText: isLight ? "#0a5cc2" : "#9fd0ff"
+
+    // A neutral wash for hover, pressed and hairline fills: white ink on dark
+    // surfaces, black ink (a little lighter, to read the same) on light ones.
+    function ink(alpha) {
+        return isLight ? Qt.rgba(0, 0, 0, alpha * 0.7) : Qt.rgba(1, 1, 1, alpha)
+    }
 }

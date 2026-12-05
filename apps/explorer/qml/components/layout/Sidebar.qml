@@ -376,7 +376,7 @@ Item {
             x: 14
             visible: AppState.deviceError !== ""
             text:    AppState.deviceError
-            color:   "#ff9a9a"
+            color:   Theme.errorText
             wrapMode: Text.WordWrap
             font.pixelSize: 11
         }
@@ -554,7 +554,7 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 8
-        color: "#ff9a9a"
+        color: Theme.errorText
         font.pixelSize: 11
         text: root.desktopLinkError
         wrapMode: Text.WordWrap
@@ -568,7 +568,7 @@ Item {
         height: 340
         minimumWidth: 380
         minimumHeight: 300
-        color: "#1c1c1e"
+        color: Theme.bg
         flags: Qt.Window | Qt.Dialog
 
         property string targetPath: ""
@@ -640,7 +640,7 @@ Item {
             id: propTitleBar
             anchors { top: parent.top; left: parent.left; right: parent.right }
             height: 44
-            color: "#252527"
+            color: Theme.popupHeader
 
             Text {
                 anchors {
@@ -651,7 +651,7 @@ Item {
                     verticalCenter: parent.verticalCenter
                 }
                 text: sidebarProperties.targetPath.split("/").pop() || sidebarProperties.targetPath
-                color: "#f2f2f7"
+                color: Theme.text
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
                 elide: Text.ElideMiddle
@@ -660,7 +660,7 @@ Item {
             Rectangle {
                 anchors { bottom: parent.bottom; left: parent.left; right: parent.right }
                 height: 1
-                color: "#2c2c2c"
+                color: Theme.separator
             }
         }
 
@@ -694,14 +694,14 @@ Item {
 
                     Text {
                         text: modelData.lbl
-                        color: "#8e8e93"
+                        color: Theme.textSec
                         font.pixelSize: 12
                         width: 90
                     }
 
                     Text {
                         text: modelData.val
-                        color: "#f2f2f7"
+                        color: Theme.text
                         font.pixelSize: 12
                         width: sidebarPropInfo.width - 102
                         wrapMode: Text.WrapAnywhere
@@ -712,7 +712,7 @@ Item {
             Text {
                 visible: sidebarProperties.errorText !== ""
                 text: sidebarProperties.errorText
-                color: "#ff6b6b"
+                color: Theme.errorText
                 font.pixelSize: 12
                 wrapMode: Text.WordWrap
                 width: sidebarPropInfo.width
@@ -723,12 +723,12 @@ Item {
             id: propFooter
             anchors { bottom: parent.bottom; left: parent.left; right: parent.right }
             height: 48
-            color: "#252527"
+            color: Theme.popupHeader
 
             Rectangle {
                 anchors { top: parent.top; left: parent.left; right: parent.right }
                 height: 1
-                color: "#2c2c2c"
+                color: Theme.separator
             }
 
             Rectangle {
@@ -736,14 +736,14 @@ Item {
                 width: 80
                 height: 30
                 radius: 7
-                color: propCloseMouse.containsMouse ? "#3a3a3c" : "#2c2c2e"
-                border.color: "#48484a"
+                color: propCloseMouse.containsMouse ? Theme.hover : Theme.panel
+                border.color: Theme.borderStrong
                 border.width: 1
 
                 Text {
                     anchors.centerIn: parent
                     text: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.text.fechar", "Close")
-                    color: "#f2f2f7"
+                    color: Theme.text
                     font.pixelSize: 13
                 }
 

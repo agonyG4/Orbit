@@ -163,11 +163,11 @@ Rectangle {
             iconOutlineSize: 30
             iconOutlineRadius: 15
             iconOutlineBorderWidth: 0
-            iconOutlineFillColor: Qt.rgba(1, 1, 1, 0.13)
-            iconOutlinePressedFillColor: Qt.rgba(1, 1, 1, 0.19)
+            iconOutlineFillColor: Theme.ink(0.13)
+            iconOutlinePressedFillColor: Theme.ink(0.19)
             separatorVisible: true
             separatorInset: 10
-            separatorColor: Qt.rgba(1, 1, 1, 0.12)
+            separatorColor: Theme.ink(0.12)
             leftEnabled: AppState.historyIdx > 0
             rightEnabled: AppState.historyIdx < AppState.history.length - 1
             onLeftClicked: AppState.goBack()
@@ -182,11 +182,11 @@ Rectangle {
             visible: toolbar.editingPath && !toolbar.searching
             radius: toolbar.locationFieldRadius
             color: pathField.activeFocus
-                ? Qt.rgba(1, 1, 1, 0.07)
-                : Qt.rgba(1, 1, 1, 0.05)
+                ? Theme.ink(0.07)
+                : Theme.ink(0.05)
             border.color: pathField.activeFocus
                 ? Qt.rgba(0.25, 0.55, 1.0, 0.72)
-                : Qt.rgba(1, 1, 1, 0.12)
+                : Theme.ink(0.12)
             border.width: 1
 
             Behavior on color { ColorAnimation { duration: 100 } }
@@ -258,7 +258,7 @@ Rectangle {
                     height: 20
                     radius: 10
                     color: pathDismissMouse.containsMouse
-                        ? Qt.rgba(1, 1, 1, 0.12)
+                        ? Theme.ink(0.12)
                         : "transparent"
 
                     Behavior on color { ColorAnimation { duration: 80 } }
@@ -289,13 +289,13 @@ Rectangle {
             opacity: visible ? 1 : 0
             radius: toolbar.locationFieldRadius
             color: toolbar.searching
-                ? Qt.rgba(1, 1, 1, 0.07)
+                ? Theme.ink(0.07)
                 : pillHover.hovered
-                    ? Qt.rgba(1, 1, 1, 0.07)
-                    : Qt.rgba(1, 1, 1, 0.04)
+                    ? Theme.ink(0.07)
+                    : Theme.ink(0.04)
             border.color: toolbar.searching
                 ? Qt.rgba(0.25, 0.55, 1.0, 0.72)
-                : Qt.rgba(1, 1, 1, 0.1)
+                : Theme.ink(0.1)
             border.width: 1
 
             Behavior on color { ColorAnimation { duration: 100 } }
@@ -360,16 +360,16 @@ Rectangle {
                                 color: {
                                     if (crumbMouse.containsMouse)
                                         return index === AppState.breadcrumbParts.length - 1
-                                            ? Qt.rgba(1, 1, 1, 0.18)
-                                            : Qt.rgba(1, 1, 1, 0.12)
+                                            ? Theme.ink(0.18)
+                                            : Theme.ink(0.12)
                                     return index === AppState.breadcrumbParts.length - 1
-                                        ? Qt.rgba(1, 1, 1, 0.14)
-                                        : Qt.rgba(1, 1, 1, 0.07)
+                                        ? Theme.ink(0.14)
+                                        : Theme.ink(0.07)
                                 }
                                 border.width: 1
                                 border.color: index === AppState.breadcrumbParts.length - 1
-                                    ? Qt.rgba(1, 1, 1, 0.16)
-                                    : Qt.rgba(1, 1, 1, 0.10)
+                                    ? Theme.ink(0.16)
+                                    : Theme.ink(0.10)
 
                                 Behavior on color { ColorAnimation { duration: 100 } }
                                 Behavior on border.color { ColorAnimation { duration: 100 } }
@@ -465,7 +465,7 @@ Rectangle {
                 Rectangle {
                     width: 20; height: 20; radius: 10
                     color: searchDismissHover.containsMouse
-                        ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                        ? Theme.ink(0.12) : "transparent"
                     visible: toolbar.searching
 
                     Text {
@@ -504,7 +504,7 @@ Rectangle {
                 id: restoreTrashLabel
                 anchors.centerIn: parent
                 text: AstreaI18n.I18n.tr("apps.explorer.components.layout.toolbar.text.restaurar", "Restore")
-                color: "#9fd0ff"
+                color: Theme.infoText
                 font.pixelSize: 12
                 font.weight: Font.Normal
             }
@@ -535,7 +535,7 @@ Rectangle {
                 id: emptyTrashLabel
                 anchors.centerIn: parent
                 text: AstreaI18n.I18n.tr("apps.explorer.components.layout.toolbar.text.esvaziar_lixeira", "Empty Trash")
-                color: "#ffb3b3"
+                color: Theme.errorTextStrong
                 font.pixelSize: 12
                 font.weight: Font.Normal
             }
@@ -555,7 +555,7 @@ Rectangle {
             width: 32; height: 32
             radius: 8
             color: settingsBtnMouse.containsMouse
-                ? Qt.rgba(1, 1, 1, 0.1)
+                ? Theme.ink(0.1)
                 : "transparent"
 
             Behavior on color { ColorAnimation { duration: 80 } }
@@ -607,8 +607,8 @@ Rectangle {
 
         background: Rectangle {
             radius: 10
-            color: Qt.rgba(0.14, 0.14, 0.16, 0.97)
-            border.color: Qt.rgba(1, 1, 1, 0.1)
+            color: Theme.popup
+            border.color: Theme.ink(0.1)
             border.width: 1
         }
 
@@ -627,7 +627,7 @@ Rectangle {
                 color: index === toolbar.selectedSuggestionIndex
                     ? Qt.rgba(0.25, 0.55, 1.0, 0.22)
                     : suggItemMouse.containsMouse
-                        ? Qt.rgba(1, 1, 1, 0.07)
+                        ? Theme.ink(0.07)
                         : "transparent"
 
                 Behavior on color { ColorAnimation { duration: 70 } }
@@ -721,7 +721,7 @@ Rectangle {
                     width: 88
                     height: 34
                     radius: 8
-                    color: cancelTrashMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(1, 1, 1, 0.06)
+                    color: cancelTrashMouse.containsMouse ? Theme.ink(0.10) : Theme.ink(0.06)
 
                     Text {
                         anchors.centerIn: parent
@@ -748,7 +748,7 @@ Rectangle {
                     Text {
                         anchors.centerIn: parent
                         text: AstreaI18n.I18n.tr("apps.explorer.components.layout.toolbar.text.esvaziar", "Empty")
-                        color: "#ffd6d6"
+                        color: Theme.errorTextStrong
                         font.pixelSize: 12
                         font.weight: Font.Normal
                     }
@@ -836,7 +836,7 @@ Rectangle {
             }
 
             Item { width: parent.width; height: 6 }
-            Rectangle { width: parent.width; height: 1; color: Qt.rgba(1,1,1,0.07) }
+            Rectangle { width: parent.width; height: 1; color: Theme.ink(0.07) }
 
             Text {
                 text: AstreaI18n.I18n.tr("explorer.toolbar.sorting", "SORTING")
@@ -862,7 +862,7 @@ Rectangle {
                 }
             }
 
-            Rectangle { width: parent.width; height: 1; color: Qt.rgba(1,1,1,0.07) }
+            Rectangle { width: parent.width; height: 1; color: Theme.ink(0.07) }
 
             Text {
                 text: AstreaI18n.I18n.tr("explorer.toolbar.options", "OPTIONS")
@@ -1026,7 +1026,7 @@ Rectangle {
             anchors.fill: parent
             radius: 7
             color: sa_mouse.containsMouse && saRoot.isEnabled
-                ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+                ? Theme.ink(0.08) : "transparent"
             Behavior on color { ColorAnimation { duration: 70 } }
         }
 

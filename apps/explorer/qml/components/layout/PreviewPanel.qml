@@ -86,7 +86,7 @@ Rectangle {
                 height: parent.height
                 radius: 10
                 visible: root.selectedPreviewSource !== ""
-                color: Qt.rgba(1, 1, 1, 0.035)
+                color: Theme.ink(0.035)
                 border.width: 1
                 border.color: Theme.border
             }

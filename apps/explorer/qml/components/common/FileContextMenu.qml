@@ -344,7 +344,7 @@ Item {
         width: 440
         minimumWidth: 380
         minimumHeight: 300
-        color: "#1c1c1e"
+        color: Theme.bg
         flags: Qt.Window | Qt.Dialog
 
         property string targetPath: ""
@@ -437,7 +437,7 @@ Item {
             id: propTitleBar
             anchors { top: parent.top; left: parent.left; right: parent.right }
             height: 44
-            color: "#252527"
+            color: Theme.popupHeader
 
             Text {
                 anchors {
@@ -448,14 +448,14 @@ Item {
                 text: propertiesWin.isMulti
                     ? (propertiesWin.targetPaths.length + " itens selecionados")
                     : (propertiesWin.targetPath.split("/").pop() || propertiesWin.targetPath)
-                color: "#f2f2f7"
+                color: Theme.text
                 font { pixelSize: 13; weight: Font.DemiBold }
                 elide: Text.ElideMiddle
             }
 
             Rectangle {
                 anchors { bottom: parent.bottom; left: parent.left; right: parent.right }
-                height: 1; color: "#2c2c2c"
+                height: 1; color: Theme.separator
             }
         }
 
@@ -464,7 +464,7 @@ Item {
             anchors { top: propTitleBar.bottom; left: parent.left; right: parent.right }
             height: propertiesWin.isImageFile ? 160 : 0
             visible: propertiesWin.isImageFile
-            color: "#141416"
+            color: Theme.previewBackdrop
 
             Image {
                 anchors { fill: parent; margins: 8 }
@@ -478,7 +478,7 @@ Item {
 
             Rectangle {
                 anchors { bottom: parent.bottom; left: parent.left; right: parent.right }
-                height: 1; color: "#2c2c2c"
+                height: 1; color: Theme.separator
             }
         }
 
@@ -521,14 +521,14 @@ Item {
 
                         Text {
                             text: modelData.lbl
-                            color: "#8e8e93"
+                            color: Theme.textSec
                             font.pixelSize: 12
                             width: 90
                         }
 
                         Text {
                             text: modelData.val
-                            color: "#f2f2f7"
+                            color: Theme.text
                             font.pixelSize: 12
                             width: infoCol.width - 90 - 12
                             wrapMode: Text.WrapAnywhere
@@ -539,7 +539,7 @@ Item {
                 Text {
                     visible: propertiesWin.errorText !== ""
                     text: propertiesWin.errorText
-                    color: "#ff6b6b"
+                    color: Theme.errorText
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
                     width: infoCol.width
@@ -551,23 +551,23 @@ Item {
             id: propFooter
             anchors { bottom: parent.bottom; left: parent.left; right: parent.right }
             height: 48
-            color: "#252527"
+            color: Theme.popupHeader
 
             Rectangle {
                 anchors { top: parent.top; left: parent.left; right: parent.right }
-                height: 1; color: "#2c2c2c"
+                height: 1; color: Theme.separator
             }
 
             Rectangle {
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 14 }
                 width: 80; height: 30; radius: 7
-                color: propCloseMouse.containsMouse ? "#3a3a3c" : "#2c2c2e"
-                border.color: "#48484a"; border.width: 1
+                color: propCloseMouse.containsMouse ? Theme.hover : Theme.panel
+                border.color: Theme.borderStrong; border.width: 1
 
                 Text {
                     anchors.centerIn: parent
                     text: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.text.fechar", "Close")
-                    color: "#f2f2f7"
+                    color: Theme.text
                     font.pixelSize: 13
                 }
 
@@ -638,8 +638,8 @@ Item {
             anchors.centerIn: parent
             height: createCol.implicitHeight + 24
             radius: 10
-            color: "#1e1e20"
-            border.color: "#3a3a3c"; border.width: 1
+            color: Theme.popup
+            border.color: Theme.border; border.width: 1
 
             Column {
                 id: createCol
@@ -648,7 +648,7 @@ Item {
 
                 Text {
                     text: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.nova_pasta", "New Folder")
-                    color: "#f2f2f7"
+                    color: Theme.text
                     font { pixelSize: 14; weight: Font.DemiBold }
                 }
 
@@ -656,14 +656,14 @@ Item {
                     id: nameField
                     width: parent.width
                     text: menuRoot.pendingFolderName
-                    color: "#f2f2f7"
+                    color: Theme.text
                     placeholderText: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.placeholderText.nome_da_pasta", "Folder name")
-                    placeholderTextColor: "#636366"
+                    placeholderTextColor: Theme.textTer
                     selectByMouse: true
                     font.pixelSize: 13
                     background: Rectangle {
-                        radius: 7; color: "#2c2c2e"
-                        border.color: nameField.activeFocus ? "#636366" : "#3a3a3c"; border.width: 1
+                        radius: 7; color: Theme.panel
+                        border.color: nameField.activeFocus ? Theme.textTer : Theme.border; border.width: 1
                     }
                     onTextChanged: menuRoot.pendingFolderName = text
                     onAccepted: menuRoot.confirmCreateFolder()
@@ -697,8 +697,8 @@ Item {
             anchors.centerIn: parent
             height: renameCol.implicitHeight + 24
             radius: 10
-            color: "#1e1e20"
-            border.color: "#3a3a3c"; border.width: 1
+            color: Theme.popup
+            border.color: Theme.border; border.width: 1
 
             Column {
                 id: renameCol
@@ -707,7 +707,7 @@ Item {
 
                 Text {
                     text: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.renomear", "Rename")
-                    color: "#f2f2f7"
+                    color: Theme.text
                     font { pixelSize: 14; weight: Font.DemiBold }
                 }
 
@@ -715,14 +715,14 @@ Item {
                     id: renameField
                     width: parent.width
                     text: menuRoot.pendingRenameName
-                    color: "#f2f2f7"
+                    color: Theme.text
                     placeholderText: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.placeholderText.novo_nome", "New name")
-                    placeholderTextColor: "#636366"
+                    placeholderTextColor: Theme.textTer
                     selectByMouse: true
                     font.pixelSize: 13
                     background: Rectangle {
-                        radius: 7; color: "#2c2c2e"
-                        border.color: renameField.activeFocus ? "#636366" : "#3a3a3c"; border.width: 1
+                        radius: 7; color: Theme.panel
+                        border.color: renameField.activeFocus ? Theme.textTer : Theme.border; border.width: 1
                     }
                     onTextChanged: menuRoot.pendingRenameName = text
                     onAccepted: menuRoot.confirmRename()
@@ -745,15 +745,15 @@ Item {
 
         width: 88; height: 30; radius: 7
         color: fbMouse.containsMouse
-            ? "#3a3a3c"
-            : (primary ? "#2c2c2e" : "#232325")
-        border.color: "#3a3a3c"; border.width: 1
+            ? Theme.hover
+            : (primary ? Theme.panel : Theme.toolbar)
+        border.color: Theme.border; border.width: 1
         Behavior on color { ColorAnimation { duration: 60 } }
 
         Text {
             anchors.centerIn: parent
             text: fbRoot.label
-            color: "#f2f2f7"
+            color: Theme.text
             font { pixelSize: 13; weight: fbRoot.primary ? Font.DemiBold : Font.Normal }
         }
 

@@ -469,7 +469,7 @@ ApplicationWindow {
                                 width: parent.width
                                 height: parent.height
                                 radius: 6
-                                color: tabItem.activeTab ? Qt.rgba(1, 1, 1, 0.1) : "transparent"
+                                color: tabItem.activeTab ? Theme.ink(0.1) : "transparent"
                                 opacity: 1
                                 scale: tabItem.draggedTab ? 1.015 : 1
 
@@ -478,7 +478,7 @@ ApplicationWindow {
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 6
-                                    color: Qt.rgba(1, 1, 1, 0.05)
+                                    color: Theme.ink(0.05)
                                     visible: tabHover.hovered && !tabItem.activeTab
                                 }
 
@@ -506,7 +506,7 @@ ApplicationWindow {
                                         radius: 9
                                         visible: AppState.tabs.length > 1
                                         color: closeMouse.containsMouse
-                                            ? Qt.rgba(1, 1, 1, 0.10)
+                                            ? Theme.ink(0.10)
                                             : "transparent"
 
                                         Text {
@@ -648,7 +648,7 @@ ApplicationWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: AppState.loadError; color: "#ff8b8b"; font.pixelSize: 15
+                        text: AppState.loadError; color: Theme.errorText; font.pixelSize: 15
                         visible: AppState.loadError !== ""
                     }
 
@@ -682,7 +682,7 @@ ApplicationWindow {
                         secondaryTextColor: Theme.textTer
                         trackColor: Theme.hover
                         fillColor: Theme.text
-                        errorColor: "#ff8b8b"
+                        errorColor: Theme.errorText
                         cancelable: operationProgressPresenter.activeKind === "archive"
                             && AppState.archiveExtractionRunning
                         cancelText: AstreaI18n.I18n.tr("apps.explorer.label.cancelar", "Cancel")
@@ -769,8 +769,8 @@ ApplicationWindow {
                 width: parent.width
                 height: Math.min(conflictColumn.implicitHeight + 12, 140)
                 radius: 10
-                color: Qt.rgba(1, 1, 1, 0.04)
-                border.color: Qt.rgba(1, 1, 1, 0.08)
+                color: Theme.ink(0.04)
+                border.color: Theme.ink(0.08)
                 border.width: 1
 
                 Flickable {
@@ -889,7 +889,7 @@ ApplicationWindow {
                 font.pixelSize: 13
                 background: Rectangle {
                     radius: 8
-                    color: Qt.rgba(1, 1, 1, 0.06)
+                    color: Theme.ink(0.06)
                     border.color: archivePasswordField.activeFocus ? Theme.accent : Theme.border
                     border.width: 1
                 }
@@ -901,7 +901,7 @@ ApplicationWindow {
                 visible: AppState.archivePasswordError !== ""
                 width: parent.width
                 wrapMode: Text.WordWrap
-                color: "#ff9a9a"
+                color: Theme.errorText
                 font.pixelSize: 12
                 text: AppState.archivePasswordError
             }
@@ -963,8 +963,8 @@ ApplicationWindow {
                 width: parent.width
                 height: 38
                 radius: 10
-                color: Qt.rgba(1, 1, 1, 0.04)
-                border.color: Qt.rgba(1, 1, 1, 0.08)
+                color: Theme.ink(0.04)
+                border.color: Theme.ink(0.08)
                 border.width: 1
 
                 Text {
@@ -1089,7 +1089,7 @@ ApplicationWindow {
                 font.pixelSize: 13
                 background: Rectangle {
                     radius: 8
-                    color: Qt.rgba(1, 1, 1, 0.06)
+                    color: Theme.ink(0.06)
                     border.color: networkAddressField.activeFocus ? Theme.accent : Theme.border
                     border.width: 1
                 }
@@ -1105,7 +1105,7 @@ ApplicationWindow {
                 visible: AppState.networkError !== ""
                 width: parent.width
                 wrapMode: Text.WordWrap
-                color: "#ff9a9a"
+                color: Theme.errorText
                 font.pixelSize: 12
                 text: AppState.networkError
             }
@@ -1117,7 +1117,7 @@ ApplicationWindow {
                     width: 96
                     height: 32
                     radius: 8
-                    color: cancelNetworkMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.05)
+                    color: cancelNetworkMouse.containsMouse ? Theme.ink(0.08) : Theme.ink(0.05)
                     border.color: Theme.border
                     border.width: 1
 
