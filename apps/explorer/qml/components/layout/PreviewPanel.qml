@@ -136,9 +136,9 @@ Rectangle {
             width: parent.width; spacing: 6
             Repeater {
                 model: [
-                    { label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.preview_panel.label.tipo"]) || "Kind"),       value: root.selectedKind },
+                    { label: AstreaI18n.I18n.tr("apps.explorer.components.layout.preview_panel.label.tipo", "Kind"),       value: root.selectedKind },
                     { label: "Tamanho", value: root.selectedIsDir ? "—" : AppState.formatSize(root.selectedItem ? root.selectedItem.fileSize : -1) },
-                    { label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.preview_panel.label.modificado"]) || "Modified"), value: AppState.formatDate(root.selectedItem ? root.selectedItem.fileModified : "") },
+                    { label: AstreaI18n.I18n.tr("apps.explorer.components.layout.preview_panel.label.modificado", "Modified"), value: AppState.formatDate(root.selectedItem ? root.selectedItem.fileModified : "") },
                     { label: "Local", value: root.selectedPath },
                 ]
                 Column {
@@ -161,7 +161,7 @@ Rectangle {
     // ── Placeholder ───────────────────────────────────────────
     Text {
         anchors.centerIn: parent
-        text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.preview_panel.text.nenhum_item_selecionado"]) || "No item\\nselected")
+        text: AstreaI18n.I18n.tr("apps.explorer.components.layout.preview_panel.text.nenhum_item_selecionado", "No item\\nselected")
         color: Theme.textTer; font.pixelSize: 13
         horizontalAlignment: Text.AlignHCenter
         visible: !root.hasSelection

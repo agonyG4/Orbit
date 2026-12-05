@@ -162,7 +162,7 @@ Item {
                     rightMargin: 10
                     verticalCenter: parent.verticalCenter
                 }
-                text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.text.finder"]) || "Finder")
+                text: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.text.finder", "Finder")
                 color: UI.Theme.textPrimary
                 font.family: UI.Theme.fontFamily
                 font.pixelSize: UI.Theme.fontSizeLarge
@@ -213,14 +213,14 @@ Item {
         Item { width: 1; height: 8 }
 
         // ── Pessoal ───────────────────────────────────────────────────
-        SidebarSection { label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.pessoal"]) || "PERSONAL") }
-        SidebarItem { icon: "user-home";            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.pasta_pessoal"]) || "Home Folder"); path: AppState.homePath }
-        SidebarItem { icon: "document-open-recent"; label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.recentes"]) || "Recents");      path: AppState.recentVirtualPath }
+        SidebarSection { label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.pessoal", "PERSONAL") }
+        SidebarItem { icon: "user-home";            label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.pasta_pessoal", "Home Folder"); path: AppState.homePath }
+        SidebarItem { icon: "document-open-recent"; label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.recentes", "Recents");      path: AppState.recentVirtualPath }
 
         Item { width: 1; height: 4 }
 
         // ── Favoritos ─────────────────────────────────────────────────
-        SidebarSection { label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.favoritos"]) || "FAVORITES") }
+        SidebarSection { label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.favoritos", "FAVORITES") }
         Item {
             id: favoritesArea
             width: parent.width
@@ -346,8 +346,8 @@ Item {
         Item { width: 1; height: 4 }
 
         // ── Dispositivos ──────────────────────────────────────────────
-        SidebarSection { label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.dispositivos"]) || "DEVICES") }
-        SidebarItem { icon: "computer"; label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.sistema"]) || "System"); path: "/" }
+        SidebarSection { label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.dispositivos", "DEVICES") }
+        SidebarItem { icon: "computer"; label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.sistema", "System"); path: "/" }
         Repeater {
             model: AppState.deviceModel
             DeviceSidebarItem {
@@ -367,7 +367,7 @@ Item {
         }
         SidebarItem {
             icon:   "network-workgroup"
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.rede"]) || "Network")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.rede", "Network")
             action: "network"
             path:   AppState.networkRootPath
         }
@@ -384,10 +384,10 @@ Item {
         Item { width: 1; height: 4 }
 
         // ── Outro ─────────────────────────────────────────────────────
-        SidebarSection { label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.outro"]) || "OTHER") }
+        SidebarSection { label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.outro", "OTHER") }
         SidebarItem {
             icon:  "user-trash"
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.lixeira"]) || "Trash")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.lixeira", "Trash")
             path:  AppState.trashVirtualPath
         }
 
@@ -424,7 +424,7 @@ Item {
             z:           1
 
             Common.ContextMenuAction {
-                label: root.driveMenuMounted ? (((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.open"]) || "Open")) : (((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.mount"]) || "Mount"))
+                label: root.driveMenuMounted ? (AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.open", "Open")) : (AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.mount", "Mount"))
                 actionEnabled: !root.driveMenuBusy && (root.driveMenuMounted || root.driveMenuCanMount)
                 onTriggered: {
                     root.closeDriveMenu()
@@ -436,7 +436,7 @@ Item {
             }
 
             Common.ContextMenuAction {
-                label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.desmontar"]) || "Unmount")
+                label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.desmontar", "Unmount")
                 actionEnabled: !root.driveMenuBusy && root.driveMenuMounted && root.driveMenuCanUnmount
                 onTriggered: {
                     root.closeDriveMenu()
@@ -445,7 +445,7 @@ Item {
             }
 
             Common.ContextMenuAction {
-                label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.remontar_com_nome"]) || "Remount with name")
+                label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.remontar_com_nome", "Remount with name")
                 visible: root.driveMenuCanRemount
                 actionEnabled: !root.driveMenuBusy && root.driveMenuCanRemount
                 onTriggered: {
@@ -457,7 +457,7 @@ Item {
             Common.ContextMenuDivider {}
 
             Common.ContextMenuAction {
-                label: root.driveMenuAutoMount ? (((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.do_not_always_mount"]) || "Do not always mount")) : (((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.always_mount"]) || "Always mount"))
+                label: root.driveMenuAutoMount ? (AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.do_not_always_mount", "Do not always mount")) : (AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.always_mount", "Always mount"))
                 actionEnabled: !root.driveMenuBusy
                 onTriggered: {
                     root.closeDriveMenu()
@@ -475,7 +475,7 @@ Item {
             z:           1
 
             Common.ContextMenuAction {
-                label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.open"]) || "Open")
+                label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.open", "Open")
                 actionEnabled: root.sidebarMenuPath !== ""
                 onTriggered: {
                     root.closeSidebarMenu()
@@ -487,7 +487,7 @@ Item {
             }
 
             Common.ContextMenuAction {
-                label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.open_in_new_tab"]) || "Open in new tab")
+                label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.open_in_new_tab", "Open in new tab")
                 actionEnabled: root.sidebarMenuPath !== "" && root.sidebarMenuPath.indexOf("/") === 0
                 onTriggered: {
                     root.closeSidebarMenu()
@@ -498,7 +498,7 @@ Item {
             Common.ContextMenuDivider { visible: root.sidebarMenuCanPin }
 
             Common.ContextMenuAction {
-                label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.pin_to_sidebar"]) || "Pin to sidebar")
+                label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.pin_to_sidebar", "Pin to sidebar")
                 visible: root.sidebarMenuCanPin && !root.sidebarMenuIsFavorite
                 actionEnabled: true
                 onTriggered: {
@@ -510,13 +510,13 @@ Item {
             Common.ContextMenuDivider {}
 
             Common.ContextMenuAction {
-                label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.create_desktop_shortcut"]) || "Create desktop shortcut")
+                label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.create_desktop_shortcut", "Create desktop shortcut")
                 actionEnabled: root.sidebarMenuPath !== "" && root.sidebarMenuPath.indexOf("/") === 0
                 onTriggered: root.putSidebarItemOnDesktop()
             }
 
             Common.ContextMenuAction {
-                label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.propriedades"]) || "Properties")
+                label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.propriedades", "Properties")
                 actionEnabled: root.sidebarMenuPath !== ""
                 onTriggered: root.showSidebarProperties()
             }
@@ -524,7 +524,7 @@ Item {
             Common.ContextMenuDivider { visible: root.sidebarMenuCanPin && root.sidebarMenuIsFavorite }
 
             Common.ContextMenuAction {
-                label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.remove_from_favorites"]) || "Remove from favorites")
+                label: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.remove_from_favorites", "Remove from favorites")
                 visible: root.sidebarMenuCanPin && root.sidebarMenuIsFavorite
                 actionEnabled: true
                 destructive: true
@@ -543,7 +543,7 @@ Item {
                 return
             root.desktopLinkError = ok
                 ? ""
-                : (error || ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.error.failed_to_create_shortcut"]) || "Failed to create shortcut"))
+                : (error || AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.error.failed_to_create_shortcut", "Failed to create shortcut"))
             if (ok && AppState.currentPath === AppState.defaultSidebarFavoritePaths[0])
                 AppState.refreshCurrentFolder()
         }
@@ -563,7 +563,7 @@ Item {
 
     Window {
         id: sidebarProperties
-        title: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.propriedades"]) || "Properties")
+        title: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.propriedades", "Properties")
         width: 440
         height: 340
         minimumWidth: 380
@@ -590,7 +590,7 @@ Item {
         }
 
         function metricsText(key, fallback, values) {
-            var text = (AstreaI18n.I18n.messages && AstreaI18n.I18n.messages[key]) || fallback
+            var text = AstreaI18n.I18n.tr(key, fallback)
             for (var i = 0; i < values.length; ++i)
                 text = text.replace("%" + (i + 1), values[i])
             return text
@@ -624,9 +624,9 @@ Item {
             propType = ""
             propSize = targetIsDir
                 ? metricsText("apps.explorer.properties.text.calculating", "Calculating…", [])
-                : ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.text.loading"]) || "Loading...")
-            propModified = ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.text.loading"]) || "Loading...")
-            propPerms = ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.text.loading"]) || "Loading...")
+                : AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.text.loading", "Loading...")
+            propModified = AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.text.loading", "Loading...")
+            propPerms = AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.text.loading", "Loading...")
             propContains = targetIsDir ? metricsText("apps.explorer.properties.text.calculating", "Calculating…", []) : ""
             sidebarProperties.propertiesRequestId = AppState.requestProperties(sidebarProperties.targetPath)
             sidebarProperties.metricsRequestId = targetIsDir
@@ -680,12 +680,12 @@ Item {
 
             Repeater {
                 model: [
-                    { lbl: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.path"]) || "Path"), val: sidebarProperties.targetPath },
-                    { lbl: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.type"]) || "Type"), val: sidebarProperties.propType },
-                    { lbl: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.size"]) || "Size"), val: sidebarProperties.propSize },
-                    { lbl: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.content"]) || "Content"), val: sidebarProperties.propContains },
-                    { lbl: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.modified"]) || "Modified"), val: sidebarProperties.propModified },
-                    { lbl: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.label.permissions"]) || "Permissions"), val: sidebarProperties.propPerms }
+                    { lbl: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.path", "Path"), val: sidebarProperties.targetPath },
+                    { lbl: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.type", "Type"), val: sidebarProperties.propType },
+                    { lbl: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.size", "Size"), val: sidebarProperties.propSize },
+                    { lbl: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.content", "Content"), val: sidebarProperties.propContains },
+                    { lbl: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.modified", "Modified"), val: sidebarProperties.propModified },
+                    { lbl: AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.label.permissions", "Permissions"), val: sidebarProperties.propPerms }
                 ]
 
                 Row {
@@ -742,7 +742,7 @@ Item {
 
                 Text {
                     anchors.centerIn: parent
-                    text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.text.fechar"]) || "Close")
+                    text: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.text.fechar", "Close")
                     color: "#f2f2f7"
                     font.pixelSize: 13
                 }
@@ -763,7 +763,7 @@ Item {
                 if (operation !== "properties" || requestId !== sidebarProperties.propertiesRequestId)
                     return
                 if (!ok) {
-                    sidebarProperties.errorText = error || ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.layout.sidebar.error.failed_to_load"]) || "Failed to load.")
+                    sidebarProperties.errorText = error || AstreaI18n.I18n.tr("apps.explorer.components.layout.sidebar.error.failed_to_load", "Failed to load.")
                     return
                 }
                 if (!sidebarProperties.targetIsDir

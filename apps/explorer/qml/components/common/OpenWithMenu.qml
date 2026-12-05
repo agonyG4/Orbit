@@ -159,7 +159,7 @@ Item {
 
     Window {
         id: openWithWindow
-        title: root.targetIsDirectory ? ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.title.open_folder"]) || "Open Folder") : ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.title.open_with"]) || "Open With")
+        title: root.targetIsDirectory ? AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.title.open_folder", "Open Folder") : AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.title.open_with", "Open With")
         width: 430
         height: Math.min(root.windowsTarget ? 900 : 720, Math.max(520, 220 + appsList.contentHeight + (root.windowsTarget ? 360 : 0)))
         color: Theme.bg
@@ -208,7 +208,7 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            text: root.targetIsDirectory ? ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.title.open_folder"]) || "Open Folder") : ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.title.open_with"]) || "Open With")
+                            text: root.targetIsDirectory ? AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.title.open_folder", "Open Folder") : AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.title.open_with", "Open With")
                             color: Theme.text
                             font.pixelSize: 20
                             font.weight: Font.DemiBold
@@ -234,12 +234,12 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     text: root.loading
-                        ? ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.text.searching_compatible_apps"]) || "Searching for compatible apps...")
+                        ? AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.text.searching_compatible_apps", "Searching for compatible apps...")
                         : root.errorText !== ""
                             ? root.errorText
                             : appsModel.count === 0
-                                ? ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.text.no_compatible_apps_for_file"]) || "No compatible app found for this file.")
-                                : ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.text.choose_app_to_open"]) || "Choose an app to open ") + (root.targetName || ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.text.this_item"]) || "this item"))
+                                ? AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.text.no_compatible_apps_for_file", "No compatible app found for this file.")
+                                : AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.text.choose_app_to_open", "Choose an app to open ") + (root.targetName || AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.text.this_item", "this item"))
                     color: root.errorText !== "" ? "#ff6b6b" : Theme.textSec
                     font.pixelSize: 13
                     wrapMode: Text.WordWrap
@@ -597,7 +597,7 @@ Item {
                                 Text {
                                     id: setDefaultText
                                     anchors.centerIn: parent
-                                    text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.label.set_as_default"]) || "Set as default")
+                                    text: AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.label.set_as_default", "Set as default")
                                     color: Theme.textSec
                                     font.pixelSize: 11
                                 }
@@ -621,7 +621,7 @@ Item {
                                 Text {
                                     id: defaultText
                                     anchors.centerIn: parent
-                                    text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.label.default"]) || "Default")
+                                    text: AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.label.default", "Default")
                                     color: "#9fd0ff"
                                     font.pixelSize: 11
                                     font.weight: Font.Medium
@@ -646,7 +646,7 @@ Item {
 
                         Text {
                             anchors.centerIn: parent
-                            text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.open_with_menu.label.cancel"]) || "Cancel")
+                            text: AstreaI18n.I18n.tr("apps.explorer.components.common.open_with_menu.label.cancel", "Cancel")
                             color: Theme.text
                             font.pixelSize: 13
                         }

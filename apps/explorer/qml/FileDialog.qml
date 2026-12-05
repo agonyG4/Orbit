@@ -21,15 +21,15 @@ Item {
     property string mode: "open_file" // open_file | save_file | select_folder
     property string startFolder: AppState.currentPath || AppState.homePath
     property string acceptLabel: mode === "save_file"
-        ? ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.accept.save"]) || "Save")
+        ? AstreaI18n.I18n.tr("apps.explorer.file_dialog.accept.save", "Save")
         : mode === "select_folder"
-            ? ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.accept.select_folder"]) || "Select folder")
-            : ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.accept.open"]) || "Open")
+            ? AstreaI18n.I18n.tr("apps.explorer.file_dialog.accept.select_folder", "Select folder")
+            : AstreaI18n.I18n.tr("apps.explorer.file_dialog.accept.open", "Open")
     property string dialogTitle: mode === "save_file"
-        ? ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.title.save"]) || "Save file")
+        ? AstreaI18n.I18n.tr("apps.explorer.file_dialog.title.save", "Save file")
         : mode === "select_folder"
-            ? ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.title.select_folder"]) || "Select folder")
-            : ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.title.open"]) || "Open file")
+            ? AstreaI18n.I18n.tr("apps.explorer.file_dialog.title.select_folder", "Select folder")
+            : AstreaI18n.I18n.tr("apps.explorer.file_dialog.title.open", "Open file")
     property string initialViewMode: "icon"
     property string selectedName: ""
     property var nameFilters: []
@@ -190,7 +190,7 @@ Item {
 
                                 UI.TextLabel {
                                     anchors.centerIn: parent
-                                    text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.text.pasta_vazia"]) || "Empty folder")
+                                    text: AstreaI18n.I18n.tr("apps.explorer.file_dialog.text.pasta_vazia", "Empty folder")
                                     textColor: UI.Theme.textTertiary
                                     font.pixelSize: UI.Theme.fontSizeLarge
                                     visible: !AppState.loadingDir && AppState.fileModel.count === 0 && AppState.loadError === ""
@@ -198,7 +198,7 @@ Item {
 
                                 UI.TextLabel {
                                     anchors.centerIn: parent
-                                    text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.text.carregando"]) || "Loading...")
+                                    text: AstreaI18n.I18n.tr("apps.explorer.file_dialog.text.carregando", "Loading...")
                                     textColor: UI.Theme.textTertiary
                                     font.pixelSize: UI.Theme.fontSizeLarge
                                     visible: AppState.loadingDir
@@ -229,7 +229,7 @@ Item {
                             spacing: 10
 
                             UI.TextLabel {
-                                text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.text.nome"]) || "Name:")
+                                text: AstreaI18n.I18n.tr("apps.explorer.file_dialog.text.nome", "Name:")
                                 textColor: UI.Theme.textTertiary
                                 font.pixelSize: UI.Theme.fontSizeSmall
                                 Layout.alignment: Qt.AlignVCenter
@@ -243,7 +243,7 @@ Item {
                                 showClearButton: false
                                 controlHeight: 38
                                 text: dialog.selectedName
-                                placeholderText: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.placeholderText.arquivo"]) || "file")
+                                placeholderText: AstreaI18n.I18n.tr("apps.explorer.file_dialog.placeholderText.arquivo", "file")
                                 onTextEdited: dialog.selectedName = text
                                 onAccepted: if (dialog.canAccept()) dialog.chooseCurrentSelection()
                             }
@@ -262,7 +262,7 @@ Item {
                             }
 
                             UI.Button {
-                                text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.file_dialog.text.cancelar"]) || "Cancel")
+                                text: AstreaI18n.I18n.tr("apps.explorer.file_dialog.text.cancelar", "Cancel")
                                 flat: true
                                 controlHeight: 34
                                 onClicked: dialog.reject()

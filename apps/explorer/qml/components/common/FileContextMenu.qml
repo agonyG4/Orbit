@@ -216,7 +216,7 @@ Item {
         anchors.fill: parent
 
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.abrir"]) || "Open")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.abrir", "Open")
             actionEnabled: true
             visible: !menuRoot.isBackgroundTarget
             onTriggered: menuRoot.runOpen()
@@ -228,13 +228,13 @@ Item {
             onTriggered: menuRoot.runOpenWith()
         }
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.nova_pasta"]) || "New Folder")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.nova_pasta", "New Folder")
             actionEnabled: true
             onTriggered: menuRoot.runCreateFolder()
         }
         Common.ContextMenuDivider {}
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.copiar_caminho"]) || "Copy Path")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.copiar_caminho", "Copy Path")
             actionEnabled: true
             onTriggered: menuRoot.runCopyPath()
         }
@@ -246,57 +246,57 @@ Item {
             onTriggered: menuRoot.runToggleSidebarFavorite()
         }
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.renomear"]) || "Rename")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.renomear", "Rename")
             actionEnabled: true
             visible: !menuRoot.isBackgroundTarget
             onTriggered: menuRoot.runRename()
         }
         Common.ContextMenuAction {
             id: compressAction
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.compactar"]) || "Compress")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.compactar", "Compress")
             actionEnabled: menuRoot.canCompressTarget
             hasSubmenu: false
             visible: menuRoot.canCompressTarget
             onTriggered: menuRoot.openCompressionDialog()
         }
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.extrair"]) || "Extract")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.extrair", "Extract")
             actionEnabled: menuRoot.archiveOperationAvailable
             visible: menuRoot.isArchiveTarget
             onTriggered: menuRoot.runExtract()
         }
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.extrair_para"]) || "Extract to…")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.extrair_para", "Extract to…")
             actionEnabled: menuRoot.archiveOperationAvailable
             visible: menuRoot.isArchiveTarget
             onTriggered: menuRoot.runExtractTo()
         }
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.install"]) || "Install")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.install", "Install")
             actionEnabled: !AppState.appImageInstallRunning
             visible: menuRoot.isAppImageTarget
             onTriggered: menuRoot.runInstallAppImage()
         }
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.definir_como_wallpaper"]) || "Definir como wallpaper")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.definir_como_wallpaper", "Definir como wallpaper")
             actionEnabled: !AppState.wallpaperApplyRunning
             visible: menuRoot.isWallpaperImageTarget
             onTriggered: menuRoot.runSetAsWallpaper()
         }
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.restaurar"]) || "Restore")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.restaurar", "Restore")
             actionEnabled: true
             visible: AppState.inTrashView && !menuRoot.isBackgroundTarget
             onTriggered: menuRoot.runRestore()
         }
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.propriedades"]) || "Properties")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.propriedades", "Properties")
             actionEnabled: true
             onTriggered: menuRoot.runShowProperties()
         }
         Common.ContextMenuDivider { visible: !menuRoot.isBackgroundTarget }
         Common.ContextMenuAction {
-            label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.mover_para_lixeira"]) || "Move to Trash")
+            label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.mover_para_lixeira", "Move to Trash")
             actionEnabled: true
             visible: !menuRoot.isBackgroundTarget && !AppState.inTrashView
             destructive: true
@@ -340,7 +340,7 @@ Item {
 
     Window {
         id: propertiesWin
-        title: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.propriedades"]) || "Properties")
+        title: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.propriedades", "Properties")
         width: 440
         minimumWidth: 380
         minimumHeight: 300
@@ -377,7 +377,7 @@ Item {
         }
 
         function metricsText(key, fallback, values) {
-            var text = (AstreaI18n.I18n.messages && AstreaI18n.I18n.messages[key]) || fallback
+            var text = AstreaI18n.I18n.tr(key, fallback)
             for (var i = 0; i < values.length; ++i)
                 text = text.replace("%" + (i + 1), values[i])
             return text
@@ -566,7 +566,7 @@ Item {
 
                 Text {
                     anchors.centerIn: parent
-                    text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.text.fechar"]) || "Close")
+                    text: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.text.fechar", "Close")
                     color: "#f2f2f7"
                     font.pixelSize: 13
                 }
@@ -647,7 +647,7 @@ Item {
                 spacing: 12
 
                 Text {
-                    text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.nova_pasta"]) || "New Folder")
+                    text: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.nova_pasta", "New Folder")
                     color: "#f2f2f7"
                     font { pixelSize: 14; weight: Font.DemiBold }
                 }
@@ -657,7 +657,7 @@ Item {
                     width: parent.width
                     text: menuRoot.pendingFolderName
                     color: "#f2f2f7"
-                    placeholderText: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.placeholderText.nome_da_pasta"]) || "Folder name")
+                    placeholderText: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.placeholderText.nome_da_pasta", "Folder name")
                     placeholderTextColor: "#636366"
                     selectByMouse: true
                     font.pixelSize: 13
@@ -671,8 +671,8 @@ Item {
 
                 Row {
                     spacing: 8
-                    FlatButton { id: cancelCreate; label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.cancelar"]) || "Cancel"); onClicked: menuRoot.creatingFolder = false }
-                    FlatButton { label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.criar"]) || "Create"); primary: true; onClicked: menuRoot.confirmCreateFolder() }
+                    FlatButton { id: cancelCreate; label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.cancelar", "Cancel"); onClicked: menuRoot.creatingFolder = false }
+                    FlatButton { label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.criar", "Create"); primary: true; onClicked: menuRoot.confirmCreateFolder() }
                 }
             }
         }
@@ -706,7 +706,7 @@ Item {
                 spacing: 12
 
                 Text {
-                    text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.renomear"]) || "Rename")
+                    text: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.renomear", "Rename")
                     color: "#f2f2f7"
                     font { pixelSize: 14; weight: Font.DemiBold }
                 }
@@ -716,7 +716,7 @@ Item {
                     width: parent.width
                     text: menuRoot.pendingRenameName
                     color: "#f2f2f7"
-                    placeholderText: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.placeholderText.novo_nome"]) || "New name")
+                    placeholderText: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.placeholderText.novo_nome", "New name")
                     placeholderTextColor: "#636366"
                     selectByMouse: true
                     font.pixelSize: 13
@@ -730,8 +730,8 @@ Item {
 
                 Row {
                     spacing: 8
-                    FlatButton { label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.cancelar"]) || "Cancel"); onClicked: menuRoot.renamingItem = false }
-                    FlatButton { label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.components.common.file_context_menu.label.renomear"]) || "Rename"); primary: true; onClicked: menuRoot.confirmRename() }
+                    FlatButton { label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.cancelar", "Cancel"); onClicked: menuRoot.renamingItem = false }
+                    FlatButton { label: AstreaI18n.I18n.tr("apps.explorer.components.common.file_context_menu.label.renomear", "Rename"); primary: true; onClicked: menuRoot.confirmRename() }
                 }
             }
         }

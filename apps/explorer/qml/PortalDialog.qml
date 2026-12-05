@@ -9,7 +9,7 @@ ApplicationWindow {
     width: 1080
     height: 720
     color: "transparent"
-    title: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.portal_dialog.title.astrea_file_dialog"]) || "Astrea File Dialog")
+    title: AstreaI18n.I18n.tr("apps.explorer.portal_dialog.title.astrea_file_dialog", "Astrea File Dialog")
 
     property var options: ({})
     property string resultFile: ""

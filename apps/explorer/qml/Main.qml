@@ -13,7 +13,7 @@ ApplicationWindow {
     visible: true
     width: 1100; height: 680
     minimumWidth: 700; minimumHeight: 450
-    title: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.title.finder"]) || "Finder")
+    title: AstreaI18n.I18n.tr("apps.explorer.title.finder", "Finder")
     color: Theme.bg
     flags: Qt.Window | Qt.FramelessWindowHint
 
@@ -685,7 +685,7 @@ ApplicationWindow {
                         errorColor: "#ff8b8b"
                         cancelable: operationProgressPresenter.activeKind === "archive"
                             && AppState.archiveExtractionRunning
-                        cancelText: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.cancelar"]) || "Cancel")
+                        cancelText: AstreaI18n.I18n.tr("apps.explorer.label.cancelar", "Cancel")
                         onCancelRequested: AppState.cancelArchiveOperation()
                     }
                 }
@@ -732,7 +732,7 @@ ApplicationWindow {
             padding: 16
 
             Text {
-                text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.text.arquivos_com_o_mesmo_nome"]) || "Files with the same name")
+                text: AstreaI18n.I18n.tr("apps.explorer.text.arquivos_com_o_mesmo_nome", "Files with the same name")
                 color: Theme.text
                 font.pixelSize: 15
                 font.weight: Font.DemiBold
@@ -753,7 +753,7 @@ ApplicationWindow {
                 width: parent.width
                 text: AppState.pendingPasteRename
                 color: Theme.text
-                placeholderText: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.placeholderText.novo_nome"]) || "New name")
+                placeholderText: AstreaI18n.I18n.tr("apps.explorer.placeholderText.novo_nome", "New name")
                 selectByMouse: true
                 background: Rectangle {
                     radius: 8
@@ -804,29 +804,29 @@ ApplicationWindow {
                 spacing: 8
 
                 DialogButton {
-                    label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.cancelar"]) || "Cancel")
+                    label: AstreaI18n.I18n.tr("apps.explorer.label.cancelar", "Cancel")
                     onClicked: AppState.cancelPasteConflict()
                 }
 
                 DialogButton {
-                    label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.ignorar"]) || "Skip")
+                    label: AstreaI18n.I18n.tr("apps.explorer.label.ignorar", "Skip")
                     onClicked: AppState.resolvePasteConflict("skip")
                 }
 
                 DialogButton {
                     visible: AppState.pasteConflictItems.length === 1
-                    label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.renomear"]) || "Rename")
+                    label: AstreaI18n.I18n.tr("apps.explorer.label.renomear", "Rename")
                     onClicked: AppState.renamePasteConflict(AppState.pendingPasteRename)
                 }
 
                 DialogButton {
-                    label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.manter_ambos"]) || "Keep both")
+                    label: AstreaI18n.I18n.tr("apps.explorer.label.manter_ambos", "Keep both")
                     emphasized: true
                     onClicked: AppState.resolvePasteConflict("keep-both")
                 }
 
                 DialogButton {
-                    label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.mesclar"]) || "Merge")
+                    label: AstreaI18n.I18n.tr("apps.explorer.label.mesclar", "Merge")
                     emphasized: true
                     onClicked: AppState.resolvePasteConflict("merge")
                 }
@@ -910,7 +910,7 @@ ApplicationWindow {
                 spacing: 8
 
                 DialogButton {
-                    label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.cancelar"]) || "Cancel")
+                    label: AstreaI18n.I18n.tr("apps.explorer.label.cancelar", "Cancel")
                     onClicked: AppState.cancelArchivePassword()
                 }
 
@@ -984,7 +984,7 @@ ApplicationWindow {
                 spacing: 8
 
                 DialogButton {
-                    label: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.cancelar"]) || "Cancel")
+                    label: AstreaI18n.I18n.tr("apps.explorer.label.cancelar", "Cancel")
                     onClicked: AppState.cancelArchiveConflict()
                 }
 
@@ -1063,7 +1063,7 @@ ApplicationWindow {
             padding: 16
 
             Text {
-                text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.text.conectar_ao_servidor"]) || "Connect to server")
+                text: AstreaI18n.I18n.tr("apps.explorer.text.conectar_ao_servidor", "Connect to server")
                 color: Theme.text
                 font.pixelSize: 15
                 font.weight: Font.DemiBold
@@ -1074,7 +1074,7 @@ ApplicationWindow {
                 wrapMode: Text.WordWrap
                 color: Theme.textSec
                 font.pixelSize: 12
-                text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.text.network_address_help"]) || "Use an address like smb://server/share or sftp://user@host/path.")
+                text: AstreaI18n.I18n.tr("apps.explorer.text.network_address_help", "Use an address like smb://server/share or sftp://user@host/path.")
             }
 
             TextField {
@@ -1083,7 +1083,7 @@ ApplicationWindow {
                 text: AppState.networkAddress
                 enabled: !AppState.networkConnecting
                 color: Theme.text
-                placeholderText: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.placeholder.network_address"]) || "smb://server/share")
+                placeholderText: AstreaI18n.I18n.tr("apps.explorer.placeholder.network_address", "smb://server/share")
                 placeholderTextColor: Theme.textTer
                 selectByMouse: true
                 font.pixelSize: 13
@@ -1123,7 +1123,7 @@ ApplicationWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["apps.explorer.label.cancelar"]) || "Cancel")
+                        text: AstreaI18n.I18n.tr("apps.explorer.label.cancelar", "Cancel")
                         color: Theme.text
                         font.pixelSize: 13
                     }

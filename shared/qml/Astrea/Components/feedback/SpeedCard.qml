@@ -115,7 +115,7 @@ Rectangle {
         }
 
         Text {
-            text: ((AstreaI18n.I18n.messages && AstreaI18n.I18n.messages["core.components.feedback.speed_card.text.per_second"]) || "per second")
+            text: AstreaI18n.I18n.tr("core.components.feedback.speed_card.text.per_second", "per second")
             color: Components.Theme.textSecondary
             opacity: 0.5
             font.family: Components.Theme.fontFamily
